@@ -4,11 +4,18 @@
 
 LabNote 是一款面向个人的离线实验记录工具。手机和电脑各自保存一份实验记录，回到同一局域网后可以双向同步。无需注册账号，也无需搭建常驻服务器。仪器导出的原始数据可以留在电脑上。
 
-[界面预览](#界面预览) · [记录一次实验](#记录一次实验) · [配对与同步](#配对与同步) · [仪器文件归档](#仪器文件归档) · [备份与换机](#备份与换机) · [从源码运行](#从源码运行)
+## 下载安装
 
-| 版本 | 手机端 | 电脑端 | 本地存储 |
-| --- | --- | --- | --- |
-| 1.2.0+7 | Android 7.0 及以上 | Windows x64 | SQLite 和本地文件 |
+| 平台 | 直接下载 | 如何安装 |
+| --- | --- | --- |
+| Android 7.0 及以上 | [**下载安卓 APK**](https://github.com/haonanqumingz/LabNote/releases/download/v1.2.0/LabNote-1.2.0-Android.apk) · 77.2 MiB | 在手机上打开 APK，按系统提示安装。 |
+| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v1.2.0/LabNote-1.2.0-Windows-x64.zip) · 14.2 MiB | 完整解压后，进入 `Windows` 文件夹，双击 `LabNote.exe`。请保留同目录的 DLL 和 `data` 文件夹。 |
+
+当前版本 **v1.2.0** · [查看更新说明和文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v1.2.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
+
+已有实验记录时，请先[备份两端数据](#备份与换机)。安卓请直接覆盖安装，Windows 请先退出旧版，再把新版解压到新目录。两端版本一致后再同步。
+
+[界面预览](#界面预览) · [记录一次实验](#记录一次实验) · [配对与同步](#配对与同步) · [仪器文件归档](#仪器文件归档) · [备份与换机](#备份与换机) · [从源码运行](#从源码运行)
 
 ## 界面预览
 
