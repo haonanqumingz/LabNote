@@ -14,6 +14,7 @@ import 'package:record/record.dart';
 
 import 'draft_destination.dart';
 import 'lab_platform.dart';
+import 'harmony_media.dart';
 import 'model.dart';
 import 'sample_picker.dart';
 
@@ -113,8 +114,9 @@ Future<bool> _pickPhotos(
   if (r == null || _picking) return false;
   _picking = true;
   final marker = _pending(store);
+  HarmonyCapture? captured;
   try {
-    final source = LabPlatform.current.mobileMedia && !gallery
+    final source = LabPlatform.current.mobile && !gallery
         ? await showModalBottomSheet<ImageSource>(
             context: context,
             showDragHandle: true,
@@ -139,6 +141,21 @@ Future<bool> _pickPhotos(
           )
         : ImageSource.gallery;
     if (source == null) return false;
+    if (LabPlatform.current == LabPlatform.harmony) {
+      captured = await HarmonyCapture.pick(
+        gallery: source == ImageSource.gallery,
+      );
+      if (captured == null || !context.mounted) return false;
+      final picked = [for (final file in captured.files) XFile(file.path)];
+      if (source == ImageSource.camera &&
+          picked.length == 1 &&
+          r.participants.length == 1) {
+        if (!_activeRecord(store, r)) throw StateError('实验已变更，请重新选择。');
+        await _attachPhoto(store, r.id, picked.single);
+        return true;
+      }
+      return await _reviewPhotos(context, store, r, picked);
+    }
     if (source == ImageSource.gallery) {
       if (LabPlatform.current == LabPlatform.android)
         await marker.writeAsString('gallery:' + r.id, flush: true);
@@ -168,6 +185,7 @@ Future<bool> _pickPhotos(
     if (context.mounted) _notice(context, '照片未保存：$e');
     return false;
   } finally {
+    await captured?.release();
     if (LabPlatform.current == LabPlatform.android) await _clearPending(marker);
     _picking = false;
   }
@@ -426,8 +444,64 @@ class _Recording extends StatefulWidget {
   State<_Recording> createState() => _RecordingState();
 }
 
-class _RecordingState extends State<_Recording> {
-  final _recorder = AudioRecorder();
+class _RecordingState extends State<_Recording> with WidgetsBindingObserver {
+  AudioRecorder? _recorder;
+  HarmonyAudio? _harmony;
+  bool _background = false;
+  bool _interrupted = false;
+  bool _pausePending = false;
+  StreamSubscription<RecordState>? _stateChanges;
+  @override
+  void initState() {
+    super.initState();
+    if (LabPlatform.current == LabPlatform.harmony) {
+      _harmony = HarmonyAudio.recording(_keepInterrupted);
+    } else {
+      _recorder = AudioRecorder();
+      if (LabPlatform.current == LabPlatform.ios) {
+        WidgetsBinding.instance.addObserver(this);
+        _stateChanges = _recorder!.onStateChanged().listen((state) {
+          if (state == RecordState.pause) _requestPause();
+        }, onError: (Object _) => _requestPause());
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _background = false;
+    if (state != AppLifecycleState.paused) return;
+    _background = true;
+    _requestPause();
+  }
+
+  void _requestPause() {
+    if (!mounted || _marker == null || _interrupted) return;
+    // A phone call may arrive during startup or a discard confirmation.
+    if (_busy) {
+      _pausePending = true;
+    } else if (_watch.isRunning) {
+      unawaited(_run(_pauseRecording));
+    }
+  }
+
+  Future<void> _pauseRecording() async {
+    try {
+      await _recorder!.stop();
+    } finally {
+      _keepInterrupted();
+    }
+  }
+
+  void _keepInterrupted() {
+    if (!mounted || _marker == null) return;
+    _watch.stop();
+    setState(() {
+      _interrupted = true;
+      _error = '录音已中断，已保留草稿。请从语音入口试听后再保存。';
+    });
+  }
+
   late List<String> _scope = widget.record.participants.length == 1
       ? [widget.record.participants.single.id]
       : [];
@@ -462,16 +536,18 @@ class _RecordingState extends State<_Recording> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_stateChanges?.cancel());
     _watch.stop();
-    unawaited(_recorder.dispose());
+    unawaited(_harmony?.dispose() ?? _recorder!.dispose());
     super.dispose();
   }
 
   Future<void> _start() async {
-    if (!await _recorder.hasPermission()) {
+    if (!await (_harmony?.hasPermission() ?? _recorder!.hasPermission())) {
       throw StateError('请在系统设置中允许 LabNote 使用麦克风。');
     }
-    if (!mounted) return;
+    if (!mounted || _background) return;
     final key = _audioKey(widget.record);
     if (widget.store.readDraft(key) != null) {
       throw StateError('请退出后重新打开语音，先处理上次的录音。');
@@ -483,16 +559,25 @@ class _RecordingState extends State<_Recording> {
     // Write the association before handing control to the native recorder.
     _writeMarker(started);
     try {
-      await _recorder.start(
-        const RecordConfig(encoder: AudioEncoder.aacLc, numChannels: 1),
-        path: _stage.path,
-      );
-      _watch.start();
+      if (_harmony != null) {
+        await _harmony!.start(_stage.path);
+      } else {
+        await _recorder!.start(
+          const RecordConfig(encoder: AudioEncoder.aacLc, numChannels: 1),
+          path: _stage.path,
+        );
+      }
+      if (!mounted) return;
       _started = started;
+      if (!_interrupted) _watch.start();
+      if (_background) _pausePending = true;
     } catch (_) {
       if (!_stage.existsSync() || _stage.lengthSync() == 0) {
         await _clearPending(_stage);
         _writeMarker(null);
+      } else {
+        _started = started;
+        _keepInterrupted();
       }
       rethrow;
     }
@@ -500,7 +585,20 @@ class _RecordingState extends State<_Recording> {
 
   Future<void> _save() async {
     if (_recorded == null) {
-      final path = await _recorder.stop();
+      String? path;
+      try {
+        path = await (_harmony?.stop() ?? _recorder!.stop());
+      } catch (_) {
+        _keepInterrupted();
+        rethrow;
+      }
+      if (_pausePending ||
+          _interrupted ||
+          path == null ||
+          !p.equals(path, _stage.path)) {
+        _keepInterrupted();
+        return;
+      }
       _watch.stop();
       if (!_stage.existsSync() || _stage.lengthSync() == 0) {
         await _clearPending(_stage);
@@ -510,9 +608,6 @@ class _RecordingState extends State<_Recording> {
         throw StateError('没有收到有效录音，请检查麦克风后重试。');
       }
       _recorded = _stage;
-      if (path == null) {
-        throw StateError('录音可能不完整。可保留录音，稍后从语音入口试听。');
-      }
     }
     _writeMarker(_started!, seconds: _watch.elapsed.inSeconds);
     final file = await widget.store.importFile(_recorded!);
@@ -547,7 +642,7 @@ class _RecordingState extends State<_Recording> {
       if (_recorded != null) {
         if (await _recorded!.exists()) await _recorded!.delete();
       } else {
-        await _recorder.cancel();
+        await (_harmony?.cancel() ?? _recorder!.cancel());
       }
       _writeMarker(null);
     }
@@ -565,7 +660,13 @@ class _RecordingState extends State<_Recording> {
     } catch (e) {
       _error = '录音操作失败：$e';
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_pausePending) {
+          _pausePending = false;
+          if (_watch.isRunning) _requestPause();
+        }
+      }
     }
   }
 
@@ -619,30 +720,31 @@ class _RecordingState extends State<_Recording> {
               else
                 Text(active ? '正在录音，请保持应用在前台。' : '录音将保存到本机。'),
               const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => _run(_started == null ? _start : _save),
-                icon: Icon(
-                  active
-                      ? Icons.stop
-                      : _recorded != null
-                      ? Icons.save_outlined
-                      : Icons.mic_none,
+              if (!_interrupted)
+                FilledButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(_started == null ? _start : _save),
+                  icon: Icon(
+                    active
+                        ? Icons.stop
+                        : _recorded != null
+                        ? Icons.save_outlined
+                        : Icons.mic_none,
+                  ),
+                  label: Text(
+                    active
+                        ? '停止并保存'
+                        : _recorded != null
+                        ? '重试保存'
+                        : '开始录音',
+                  ),
                 ),
-                label: Text(
-                  active
-                      ? '停止并保存'
-                      : _recorded != null
-                      ? '重试保存'
-                      : '开始录音',
-                ),
-              ),
               TextButton(
                 onPressed: _busy ? null : () => _run(_discard),
                 child: Text(_started == null ? '取消' : '放弃录音'),
               ),
-              if (_recorded != null)
+              if (_interrupted || _recorded != null)
                 TextButton(
                   onPressed: _busy ? null : () => Navigator.pop(context, false),
                   child: const Text('保留录音，稍后处理'),
@@ -669,10 +771,6 @@ Future<void> previewFile(
     return;
   }
   if (fileName.endsWith('.m4a') || fileName.endsWith('.wav')) {
-    if (LabPlatform.current == LabPlatform.harmony) {
-      _notice(context, '此版本暂不支持播放录音，原件已保留，可同步到电脑试听。');
-      return;
-    }
     await showDialog<void>(
       context: context,
       builder: (_) => _AudioPreview(file),
@@ -749,13 +847,44 @@ class _AudioPreview extends StatefulWidget {
 }
 
 class _AudioPreviewState extends State<_AudioPreview> {
-  final _player = AudioPlayer();
+  AudioPlayer? _player;
+  HarmonyAudio? _harmony;
   String? _error;
   bool _busy = false;
+  Duration _position = Duration.zero;
+  PlayerState _state = PlayerState.stopped;
+
+  @override
+  void initState() {
+    super.initState();
+    if (LabPlatform.current == LabPlatform.harmony) {
+      _harmony = HarmonyAudio.playback(
+        onPosition: (d) {
+          if (mounted) setState(() => _position = d);
+        },
+        onCompleted: () {
+          if (mounted)
+            setState(() {
+              _state = PlayerState.completed;
+              _position = Duration.zero;
+            });
+        },
+        onError: (message) {
+          if (mounted)
+            setState(() {
+              _state = PlayerState.stopped;
+              _error = message;
+            });
+        },
+      );
+    } else {
+      _player = AudioPlayer();
+    }
+  }
 
   @override
   void dispose() {
-    unawaited(_player.dispose());
+    unawaited(_harmony?.dispose() ?? _player!.dispose());
     super.dispose();
   }
 
@@ -765,14 +894,21 @@ class _AudioPreviewState extends State<_AudioPreview> {
       _error = null;
     });
     try {
-      if (_player.state == PlayerState.playing) {
-        await _player.pause();
-      } else if (_player.state == PlayerState.paused) {
-        await _player.resume();
+      final state = _player?.state ?? _state;
+      if (state == PlayerState.playing) {
+        await (_harmony?.pause() ?? _player!.pause());
+        _state = PlayerState.paused;
+      } else if (state == PlayerState.paused) {
+        await (_harmony?.resume() ?? _player!.resume());
+        _state = PlayerState.playing;
       } else {
-        await _player.play(DeviceFileSource(widget.file.path));
+        await (_harmony?.play(widget.file.path) ??
+            _player!.play(DeviceFileSource(widget.file.path)));
+        _state = PlayerState.playing;
       }
     } catch (e) {
+      _state = PlayerState.stopped;
+      _position = Duration.zero;
       _error = '无法播放录音：$e';
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -787,17 +923,18 @@ class _AudioPreviewState extends State<_AudioPreview> {
       mainAxisSize: MainAxisSize.min,
       children: [
         StreamBuilder<Duration>(
-          stream: _player.onPositionChanged,
+          stream: _player?.onPositionChanged,
           builder: (_, snap) => Text(
-            _duration(snap.data ?? Duration.zero),
+            _duration(snap.data ?? _position),
             style: Theme.of(context).textTheme.headlineMedium,
           ),
         ),
         const SizedBox(height: 12),
         StreamBuilder<PlayerState>(
-          stream: _player.onPlayerStateChanged,
+          stream: _player?.onPlayerStateChanged,
           builder: (_, snap) {
-            final playing = (snap.data ?? _player.state) == PlayerState.playing;
+            final playing =
+                (snap.data ?? _player?.state ?? _state) == PlayerState.playing;
             return FilledButton.icon(
               onPressed: _busy ? null : _toggle,
               icon: Icon(playing ? Icons.pause : Icons.play_arrow),

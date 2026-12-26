@@ -66,8 +66,9 @@ final class LabNoteDocuments: NSObject, UIDocumentPickerDelegate, UIAdaptivePres
     exportName = name
     dialog.delegate = self
     dialog.allowsMultipleSelection = false
-    dialog.presentationController?.delegate = self
     presenter.present(dialog, animated: true)
+    // UIKit may create the presentation controller only when the sheet opens.
+    dialog.presentationController?.delegate = self
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -113,18 +114,34 @@ final class LabNoteDocuments: NSObject, UIDocumentPickerDelegate, UIAdaptivePres
     reply?(value)
   }
 
+  nonisolated private static func documentSize(_ url: URL) throws -> Int {
+    let values = try url.resourceValues(forKeys: [
+      .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey
+    ])
+    guard values.isRegularFile == true, values.isSymbolicLink == false,
+      let size = values.fileSize, size > 0
+    else { throw CocoaError(.fileReadCorruptFile) }
+    return size
+  }
+
   // path_provider_foundation uses Library/Caches for getTemporaryDirectory().
   nonisolated static func exportFile(_ path: String, report: Bool) -> URL? {
     guard path.hasPrefix("/"),
       let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
     else { return nil }
-    let file = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+    let file = URL(fileURLWithPath: path)
     let folder = file.deletingLastPathComponent()
+    let prefix = report ? "labnote-report-" : "labnote-export-"
     let allowed = report ? ["csv", "html"] : ["labnote"]
-    guard folder.deletingLastPathComponent().path == cache.resolvingSymlinksInPath().standardizedFileURL.path,
-      folder.lastPathComponent.hasPrefix(report ? "labnote-report-" : "labnote-export-"),
+    // Only resolve aliases above the cache (e.g. /var and /private/var).
+    // Resolving the entire path first would hide a link in the export folder.
+    guard folder.deletingLastPathComponent().resolvingSymlinksInPath().path ==
+        cache.resolvingSymlinksInPath().path,
+      folder.lastPathComponent.hasPrefix(prefix), folder.lastPathComponent != prefix,
       allowed.contains(file.pathExtension),
-      (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+      let values = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+      values.isDirectory == true, values.isSymbolicLink == false,
+      (try? documentSize(file)) != nil
     else { return nil }
     return file
   }
@@ -135,6 +152,10 @@ final class LabNoteDocuments: NSObject, UIDocumentPickerDelegate, UIAdaptivePres
     }
     let scoped = source.startAccessingSecurityScopedResource()
     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+    // A coordinator can hand the accessor the target URL of a symbolic link.
+    if try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+      throw CocoaError(.fileReadCorruptFile)
+    }
     let manager = FileManager.default
     let cache = try manager.url(
       for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true
@@ -146,16 +167,18 @@ final class LabNoteDocuments: NSObject, UIDocumentPickerDelegate, UIAdaptivePres
       readingItemAt: source, options: .withoutChanges, error: &error
     ) { url in
       do {
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true else { return }
+        let size = try documentSize(url)
         try manager.copyItem(at: url, to: copy)
-        copied = true
+        copied = try documentSize(copy) == size
       } catch {
-        try? manager.removeItem(at: copy)
+        copied = false
       }
     }
-    if let error = error, !copied { throw error }
-    guard copied else { throw CocoaError(.fileReadUnknown) }
+    guard copied, error == nil else {
+      try? manager.removeItem(at: copy)
+      if let error = error { throw error }
+      throw CocoaError(.fileReadUnknown)
+    }
     return copy
   }
 }

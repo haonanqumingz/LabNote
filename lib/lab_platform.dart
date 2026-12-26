@@ -28,7 +28,4 @@ enum LabPlatform {
   bool get desktop => this == windows;
 
   bool get mobile => this == android || this == ios || this == harmony;
-
-  // These plugins have no OHOS implementation in the current dependency set.
-  bool get mobileMedia => this == android || this == ios;
 }

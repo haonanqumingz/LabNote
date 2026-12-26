@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "LabNote"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "用于录制实验过程中的语音笔记。"
     }
   ]
 }

@@ -213,23 +213,29 @@ void main() {
           await t.pumpWidget(LabNoteApp(store: store));
           await t.pumpAndSettle();
           expect(find.text('随记'), findsOneWidget);
-          if (platform == LabPlatform.ios) {
-            await t.tap(find.text('拍照'));
-            await t.pumpAndSettle();
-            expect(find.text('从相册选择'), findsOneWidget);
-            await t.binding.handlePopRoute();
-            await t.pumpAndSettle();
-          } else {
-            expect(find.text('拍照'), findsNothing);
-            expect(find.text('语音'), findsNothing);
-          }
+          expect(find.text('语音'), findsOneWidget);
+          await t.tap(find.text('拍照'));
+          await t.pumpAndSettle();
+          expect(find.text('从相册选择'), findsOneWidget);
+          await t.binding.handlePopRoute();
+          await t.pumpAndSettle();
           await t.tap(find.text('同步').first);
           await waitFor(t, find.text('手动配对'));
+          expect(find.text('扫描电脑配对码'), findsOneWidget);
           if (platform == LabPlatform.harmony) {
-            expect(find.text('扫描电脑配对码'), findsNothing);
+            const capture = MethodChannel('org.labnote/capture');
+            messenger.setMockMethodCallHandler(capture, (call) async {
+              expect(call.method, 'scan');
+              return 'unrelated QR';
+            });
+            addTearDown(
+              () => messenger.setMockMethodCallHandler(capture, null),
+            );
+            final scan = find.text('扫描电脑配对码');
+            await t.ensureVisible(scan);
+            await t.tap(scan);
+            await waitFor(t, find.textContaining('二维码不匹配'));
             expect(find.text('电脑配对码'), findsWidgets);
-          } else {
-            expect(find.text('扫描电脑配对码'), findsOneWidget);
           }
           await t.pumpWidget(const SizedBox());
         });

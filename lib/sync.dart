@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import 'harmony_media.dart';
 import 'lab_platform.dart';
 import 'model.dart';
 import 'sync_channel.dart';
@@ -459,6 +460,22 @@ class _SyncState extends State<_SyncPage> {
   }
 
   Future<void> _scan() async {
+    if (LabPlatform.current == LabPlatform.harmony) {
+      String? raw;
+      try {
+        raw = await HarmonyCapture.scan();
+      } catch (_) {
+        if (mounted) _show('无法启动扫码，请使用手动配对。', error: true);
+        return;
+      }
+      if (!mounted || raw == null) return;
+      try {
+        await _join(scanned: SyncPair.parse(raw), pairing: true);
+      } on SyncError {
+        _show('二维码不匹配，请扫描 LabNote 电脑端配对码。', error: true);
+      }
+      return;
+    }
     final result = await Navigator.of(
       context,
     ).push<SyncPair>(MaterialPageRoute(builder: (_) => const _PairScanner()));
@@ -588,15 +605,13 @@ class _SyncState extends State<_SyncPage> {
         icon: const Icon(Icons.sync),
         label: const Text('立即同步'),
       ),
-      if (LabPlatform.current != LabPlatform.harmony) ...[
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _scan,
-          icon: const Icon(Icons.qr_code_scanner),
-          label: const Text('重新扫码配对'),
-        ),
-      ],
-    ] else if (LabPlatform.current != LabPlatform.harmony)
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: _scan,
+        icon: const Icon(Icons.qr_code_scanner),
+        label: const Text('重新扫码配对'),
+      ),
+    ] else
       FilledButton.icon(
         onPressed: _scan,
         icon: const Icon(Icons.qr_code_scanner),

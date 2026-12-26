@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "LabNote"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "Record voice notes for this experiment."
     }
   ]
 }

@@ -22,6 +22,7 @@
 /har/
 /.flutter/
 /signing/
+/.sign/
 *.hap
 *.app
 *.har
