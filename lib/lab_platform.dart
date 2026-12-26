@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 
 enum LabPlatform {
   android('Android'),
-  ios('iOS'),
   harmony('HarmonyOS'),
   windows('Windows'),
   other('其他设备');
@@ -13,7 +12,6 @@ enum LabPlatform {
 
   static LabPlatform fromSystem(String os) => switch (os) {
     'android' => android,
-    'ios' => ios,
     'ohos' => harmony,
     'windows' => windows,
     _ => other,
@@ -27,5 +25,5 @@ enum LabPlatform {
 
   bool get desktop => this == windows;
 
-  bool get mobile => this == android || this == ios || this == harmony;
+  bool get mobile => this == android || this == harmony;
 }

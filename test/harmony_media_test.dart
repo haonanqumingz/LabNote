@@ -20,6 +20,7 @@ void main() {
   late LabStore store;
   late List<String> calls;
   late bool allowed;
+  bool? photoSaved;
   late File stage;
   late List<String>? picked;
   final png = base64Decode(
@@ -41,6 +42,7 @@ void main() {
     await store.save(LabRecord(title: '薄膜', sample: 'A'));
     calls = [];
     picked = null;
+    photoSaved = null;
     allowed = true;
     messenger.setMockMethodCallHandler(paths, (c) async {
       expect(c.method, 'temporary');
@@ -109,7 +111,9 @@ void main() {
             body: Column(
               children: [
                 TextButton(
-                  onPressed: () => capturePhoto(c, store),
+                  onPressed: () async {
+                    photoSaved = await capturePhoto(c, store);
+                  },
                   child: const Text('相机'),
                 ),
                 TextButton(
@@ -168,7 +172,10 @@ void main() {
           expect(first.existsSync(), isTrue);
           await tap(t, '保存');
         }
-        await waitFor(t, () => !selection.existsSync());
+        // The directory can disappear before the picker releases its lock.
+        await waitFor(t, () => photoSaved != null);
+        expect(photoSaved, isTrue);
+        expect(selection.existsSync(), isFalse);
         expect(calls, [gallery ? 'gallery' : 'camera']);
         final step = store.current!.steps.single;
         expect(step.kind, 'photo');

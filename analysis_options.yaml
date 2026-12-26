@@ -6,4 +6,3 @@ analyzer:
     - windows/flutter/ephemeral/**
     - android/**
     - windows/**
-    - ios/**

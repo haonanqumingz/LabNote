@@ -82,7 +82,6 @@ void main() {
   test('Device names never reclassify imported records as Windows', () async {
     for (final e in {
       'android': 'Android',
-      'ios': 'iOS',
       'ohos': 'HarmonyOS',
       'windows': 'Windows',
     }.entries) {
@@ -107,11 +106,7 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  for (final platform in [
-    LabPlatform.android,
-    LabPlatform.ios,
-    LabPlatform.harmony,
-  ]) {
+  for (final platform in [LabPlatform.android, LabPlatform.harmony]) {
     group(platform.label, () {
       setUp(() async {
         LabPlatform.debugOverride = platform;
@@ -202,44 +197,50 @@ void main() {
         }
         expect(cache.listSync(), isEmpty);
       });
-      if (platform != LabPlatform.android) {
-        testWidgets('Mobile home, camera choices and manual pairing fallback', (
-          t,
-        ) async {
-          t.view.physicalSize = const Size(390, 844);
-          t.view.devicePixelRatio = 1;
-          addTearDown(t.view.resetDevicePixelRatio);
-          addTearDown(t.view.resetPhysicalSize);
-          await t.pumpWidget(LabNoteApp(store: store));
+      testWidgets('Mobile home, camera choices and manual pairing fallback', (
+        t,
+      ) async {
+        t.view.physicalSize = const Size(390, 844);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.resetDevicePixelRatio);
+        addTearDown(t.view.resetPhysicalSize);
+        // On Android the photo recovery check does real file I/O before
+        // reviewing voice drafts. Wait for that sequence before opening the camera.
+        if (platform == LabPlatform.android) {
+          store.writeDraft('audio.' + store.current!.id, '{}');
+        }
+        await t.pumpWidget(LabNoteApp(store: store));
+        await t.pumpAndSettle();
+        if (platform == LabPlatform.android) {
+          await waitFor(t, find.text('发现未保存的录音'));
+          await t.tap(find.text('稍后'));
           await t.pumpAndSettle();
-          expect(find.text('随记'), findsOneWidget);
-          expect(find.text('语音'), findsOneWidget);
-          await t.tap(find.text('拍照'));
-          await t.pumpAndSettle();
-          expect(find.text('从相册选择'), findsOneWidget);
-          await t.binding.handlePopRoute();
-          await t.pumpAndSettle();
-          await t.tap(find.text('同步').first);
-          await waitFor(t, find.text('手动配对'));
-          expect(find.text('扫描电脑配对码'), findsOneWidget);
-          if (platform == LabPlatform.harmony) {
-            const capture = MethodChannel('org.labnote/capture');
-            messenger.setMockMethodCallHandler(capture, (call) async {
-              expect(call.method, 'scan');
-              return 'unrelated QR';
-            });
-            addTearDown(
-              () => messenger.setMockMethodCallHandler(capture, null),
-            );
-            final scan = find.text('扫描电脑配对码');
-            await t.ensureVisible(scan);
-            await t.tap(scan);
-            await waitFor(t, find.textContaining('二维码不匹配'));
-            expect(find.text('电脑配对码'), findsWidgets);
-          }
-          await t.pumpWidget(const SizedBox());
-        });
-      }
+        }
+        expect(find.text('随记'), findsOneWidget);
+        expect(find.text('语音'), findsOneWidget);
+        await t.tap(find.text('拍照'));
+        await t.pumpAndSettle();
+        expect(find.text('从相册选择'), findsOneWidget);
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+        await t.tap(find.text('同步').first);
+        await waitFor(t, find.text('手动配对'));
+        expect(find.text('扫描电脑配对码'), findsOneWidget);
+        if (platform == LabPlatform.harmony) {
+          const capture = MethodChannel('org.labnote/capture');
+          messenger.setMockMethodCallHandler(capture, (call) async {
+            expect(call.method, 'scan');
+            return 'unrelated QR';
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(capture, null));
+          final scan = find.text('扫描电脑配对码');
+          await t.ensureVisible(scan);
+          await t.tap(scan);
+          await waitFor(t, find.textContaining('二维码不匹配'));
+          expect(find.text('电脑配对码'), findsWidgets);
+        }
+        await t.pumpWidget(const SizedBox());
+      });
     });
   }
 }

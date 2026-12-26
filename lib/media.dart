@@ -444,13 +444,11 @@ class _Recording extends StatefulWidget {
   State<_Recording> createState() => _RecordingState();
 }
 
-class _RecordingState extends State<_Recording> with WidgetsBindingObserver {
+class _RecordingState extends State<_Recording> {
   AudioRecorder? _recorder;
   HarmonyAudio? _harmony;
-  bool _background = false;
   bool _interrupted = false;
-  bool _pausePending = false;
-  StreamSubscription<RecordState>? _stateChanges;
+
   @override
   void initState() {
     super.initState();
@@ -458,38 +456,6 @@ class _RecordingState extends State<_Recording> with WidgetsBindingObserver {
       _harmony = HarmonyAudio.recording(_keepInterrupted);
     } else {
       _recorder = AudioRecorder();
-      if (LabPlatform.current == LabPlatform.ios) {
-        WidgetsBinding.instance.addObserver(this);
-        _stateChanges = _recorder!.onStateChanged().listen((state) {
-          if (state == RecordState.pause) _requestPause();
-        }, onError: (Object _) => _requestPause());
-      }
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _background = false;
-    if (state != AppLifecycleState.paused) return;
-    _background = true;
-    _requestPause();
-  }
-
-  void _requestPause() {
-    if (!mounted || _marker == null || _interrupted) return;
-    // A phone call may arrive during startup or a discard confirmation.
-    if (_busy) {
-      _pausePending = true;
-    } else if (_watch.isRunning) {
-      unawaited(_run(_pauseRecording));
-    }
-  }
-
-  Future<void> _pauseRecording() async {
-    try {
-      await _recorder!.stop();
-    } finally {
-      _keepInterrupted();
     }
   }
 
@@ -536,8 +502,6 @@ class _RecordingState extends State<_Recording> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    unawaited(_stateChanges?.cancel());
     _watch.stop();
     unawaited(_harmony?.dispose() ?? _recorder!.dispose());
     super.dispose();
@@ -547,7 +511,7 @@ class _RecordingState extends State<_Recording> with WidgetsBindingObserver {
     if (!await (_harmony?.hasPermission() ?? _recorder!.hasPermission())) {
       throw StateError('请在系统设置中允许 LabNote 使用麦克风。');
     }
-    if (!mounted || _background) return;
+    if (!mounted) return;
     final key = _audioKey(widget.record);
     if (widget.store.readDraft(key) != null) {
       throw StateError('请退出后重新打开语音，先处理上次的录音。');
@@ -570,7 +534,6 @@ class _RecordingState extends State<_Recording> with WidgetsBindingObserver {
       if (!mounted) return;
       _started = started;
       if (!_interrupted) _watch.start();
-      if (_background) _pausePending = true;
     } catch (_) {
       if (!_stage.existsSync() || _stage.lengthSync() == 0) {
         await _clearPending(_stage);
@@ -592,10 +555,7 @@ class _RecordingState extends State<_Recording> with WidgetsBindingObserver {
         _keepInterrupted();
         rethrow;
       }
-      if (_pausePending ||
-          _interrupted ||
-          path == null ||
-          !p.equals(path, _stage.path)) {
+      if (_interrupted || path == null || !p.equals(path, _stage.path)) {
         _keepInterrupted();
         return;
       }
@@ -660,13 +620,7 @@ class _RecordingState extends State<_Recording> with WidgetsBindingObserver {
     } catch (e) {
       _error = '录音操作失败：$e';
     } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-        if (_pausePending) {
-          _pausePending = false;
-          if (_watch.isRunning) _requestPause();
-        }
-      }
+      if (mounted) setState(() => _busy = false);
     }
   }
 
