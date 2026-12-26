@@ -14,7 +14,7 @@ part 'sample_data.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '1.2.0';
+const labNoteVersion = '1.3.0';
 const notebookSchema = 6;
 
 String _backupCopyId(String source) =>
