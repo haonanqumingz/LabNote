@@ -20,10 +20,10 @@ LabNote 是一款面向个人的离线实验记录工具。手机和电脑各自
 | 平台 | 当前状态 | 验证范围 |
 | --- | --- | --- |
 | Android、Windows | 已发布 v1.2.0 | 可从上表下载安装 |
-| iOS | 适配中，暂未提供安装包 | 正在接入 iPhone 工程、系统权限和文件选择，尚未通过 Xcode 编译及真机验证 |
-| HarmonyOS（鸿蒙） | 原生应用适配中，暂未提供安装包 | 正在接入 OH-Flutter 工程和文件选择，数据库、媒体插件和设备运行仍需验证 |
+| iOS | 适配中，暂未提供安装包 | 已接入 iOS 15 及以上的工程、权限说明和系统文件选择。Dart 层已测试，待 Xcode 编译和真机验证 |
+| HarmonyOS（鸿蒙） | 原生应用适配中，暂未提供安装包 | 已接入 OH-Flutter 工程、私有存储和文件选择，提供手动配对入口。待原生编译、数据库加载和真机验证 |
 
-Android APK 只供支持 Android 应用的设备使用。iPhone 和原生 HarmonyOS 设备请等待对应平台的发布版本。
+v1.2.0 的安装包只面向 Android 和 Windows。iOS 和 HarmonyOS 的开发代码在 `main` 分支，当前没有 IPA 或 HAP 下载。[查看移植进度与验证范围](#新平台开发与验证)
 
 [界面预览](#界面预览) · [记录一次实验](#记录一次实验) · [配对与同步](#配对与同步) · [仪器文件归档](#仪器文件归档) · [备份与换机](#备份与换机) · [从源码运行](#从源码运行)
 
@@ -118,6 +118,23 @@ flutter build windows --release
 构建后保留 `build/windows/x64/runner/Release/` 整个目录，启动其中的 `LabNote.exe`。分发时需要一起保留 DLL 和 `data` 目录。
 
 仓库中的 `scripts/build_*.ps1` 用于维护者的本地打包环境，依赖未随源码分发的 `work/` 工具目录。普通开发使用上面的 Flutter 命令即可。
+
+## 新平台开发与验证
+
+两端复用现有的实验、样品、仪器登记和同步逻辑。手机导入备份时先取得私有临时副本，导出时使用系统文件选择器。自动化测试通过模拟系统接口检查文件选择、取消、临时副本清理、备份校验以及 HTML 和 CSV 导出。这些测试运行在开发机上，仍需用真实设备确认权限、文件提供方和网络行为。
+
+### iOS
+
+- [iOS 工程](ios/) 面向 iOS 15.0 及以上，已配置相机、相册、麦克风和局域网访问说明。系统文件选择代码在 [AppDelegate.swift](ios/Runner/AppDelegate.swift)。
+- Dart 层已针对 iOS 编译。原生构建需要 [macOS 与 Xcode](https://docs.flutter.dev/deployment/ios)。在 Mac 上运行 `flutter pub get` 和 `flutter build ios --debug --no-codesign`，再用 Xcode 打开 `ios/Runner.xcworkspace`，运行 [RunnerTests](ios/RunnerTests/RunnerTests.swift)。真机签名需配置自己的开发团队。
+- 待实机验证的操作包括拍照、相册导入、录音、配对扫码、与 Windows 同步、从「文件」恢复备份和保存报告。
+
+### HarmonyOS
+
+- [HarmonyOS 工程](ohos/) 使用 [OH-Flutter 3.50.0+ohos-1.4.3](https://gitcode.com/oh-flutter/flutter_flutter/blob/oh-3.50-dev/release-notes/Flutter%203.50.0%2Bohos%201.4.3%20ReleaseNote.md) 的模板。构建目标沿用模板的 26.0.0，设备兼容范围尚待验证。请使用独立的 OH-Flutter 工具链及配套的 DevEco Studio 或命令行工具。其他平台沿用上游 Flutter。
+- [文件选择与目录访问](ohos/entry/src/main/ets/entryability/LabNoteDocuments.ets) 已接入。当前配对界面使用手动输入地址和配对码。拍照、录音、音频播放和扫码插件尚未接入。
+- 该版本的 [OH-Flutter 构建工具](https://gitcode.com/oh-flutter/flutter_flutter/blob/bb9d925b9ef471de9a13e266bf6567a390a98d1f/packages/flutter_tools/lib/src/isolated/native_assets/targets.dart) 将 OHOS 以 Linux 目标传入第三方构建钩子。`pubspec.yaml` 为这个目标配置 SQLite 动态加载，[entry 模块](ohos/entry/oh-package.json5) 依赖 `sqlite3-native-library` 3.54.0。此配置在 Linux 主机运行测试时也会使用系统 SQLite。
+- 在配套开发环境中运行 `flutter pub get` 和 `flutter build hap --debug`。首次验证应检查 HAP 内是否包含对应架构的 `libsqlite3.so`，用测试库完成新建、保存、重启、查询、恢复备份和局域网同步后再使用真实数据。
 
 ## 源码导航
 

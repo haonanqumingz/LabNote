@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import 'lab_platform.dart';
 import 'model.dart';
 import 'sync_channel.dart';
 import 'auto_sync.dart';
@@ -20,7 +21,10 @@ class SyncScope extends StatefulWidget {
 }
 
 class _SyncScopeState extends State<SyncScope> with WidgetsBindingObserver {
-  late final _auto = AutoSync(widget.store, desktop: Platform.isWindows);
+  late final _auto = AutoSync(
+    widget.store,
+    desktop: LabPlatform.current.desktop,
+  );
   bool _settingsOpen = false;
   bool _manual = false;
   bool _foreground = true;
@@ -34,7 +38,7 @@ class _SyncScopeState extends State<SyncScope> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (Platform.isWindows) return;
+    if (LabPlatform.current.desktop) return;
     _foreground = state == AppLifecycleState.resumed;
     if (_manual) return;
     if (_foreground) {
@@ -99,7 +103,7 @@ class _SyncPage extends StatefulWidget {
 }
 
 class _SyncState extends State<_SyncPage> {
-  final bool _desktop = Platform.isWindows;
+  final bool _desktop = LabPlatform.current.desktop;
   final _address = TextEditingController();
   final _code = TextEditingController();
   List<String> _addresses = [];
@@ -571,7 +575,7 @@ class _SyncState extends State<_SyncPage> {
     ];
   }
 
-  List<Widget> _android() => [
+  List<Widget> _mobile() => [
     const Text('两端需能通过局域网直接连接。请在电脑上打开「设备同步」。'),
     const SizedBox(height: 14),
     if (_paired != null) ...[
@@ -584,13 +588,15 @@ class _SyncState extends State<_SyncPage> {
         icon: const Icon(Icons.sync),
         label: const Text('立即同步'),
       ),
-      const SizedBox(height: 8),
-      OutlinedButton.icon(
-        onPressed: _scan,
-        icon: const Icon(Icons.qr_code_scanner),
-        label: const Text('重新扫码配对'),
-      ),
-    ] else
+      if (LabPlatform.current != LabPlatform.harmony) ...[
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _scan,
+          icon: const Icon(Icons.qr_code_scanner),
+          label: const Text('重新扫码配对'),
+        ),
+      ],
+    ] else if (LabPlatform.current != LabPlatform.harmony)
       FilledButton.icon(
         onPressed: _scan,
         icon: const Icon(Icons.qr_code_scanner),
@@ -598,6 +604,8 @@ class _SyncState extends State<_SyncPage> {
       ),
     const SizedBox(height: 12),
     ExpansionTile(
+      initiallyExpanded:
+          LabPlatform.current == LabPlatform.harmony && _paired == null,
       title: const Text('手动配对'),
       tilePadding: EdgeInsets.zero,
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
@@ -784,7 +792,7 @@ class _SyncState extends State<_SyncPage> {
                           child: const Text('断开连接'),
                         ),
                     ] else ...[
-                      ...(_desktop ? _windows() : _android()),
+                      ...(_desktop ? _windows() : _mobile()),
                       if (_listener == null && _paired != null) ...[
                         const Divider(height: 28),
                         SwitchListTile.adaptive(

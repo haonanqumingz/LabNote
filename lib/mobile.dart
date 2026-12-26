@@ -10,6 +10,7 @@ import 'history.dart';
 import 'instrument_mobile.dart';
 import 'experiment_groups.dart';
 import 'mobile_wafer.dart';
+import 'lab_platform.dart';
 import 'model.dart';
 import 'record_search.dart';
 import 'report.dart';
@@ -92,7 +93,7 @@ class _MobileShellState extends State<MobileShell> {
   @override
   void initState() {
     super.initState();
-    if (Platform.isAndroid) {
+    if (LabPlatform.current.mobileMedia) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_recoverMedia());
       });
@@ -484,8 +485,10 @@ class _MobileShellState extends State<MobileShell> {
         ),
         Row(
           children: [
-            _shortcut(Icons.camera_alt_outlined, '拍照', 'photo', _Tone.green),
-            _shortcut(Icons.mic_none_outlined, '语音', 'audio', _Tone.blue),
+            if (LabPlatform.current != LabPlatform.harmony) ...[
+              _shortcut(Icons.camera_alt_outlined, '拍照', 'photo', _Tone.green),
+              _shortcut(Icons.mic_none_outlined, '语音', 'audio', _Tone.blue),
+            ],
             _shortcut(Icons.edit_outlined, '随记', 'note', _Tone.amber),
             _shortcut(Icons.dashboard_outlined, '模板', 'templates', _Tone.lilac),
           ],
@@ -1013,8 +1016,10 @@ class _MobileShellState extends State<MobileShell> {
             child: Row(
               children: [
                 if (!r.done) ...[
-                  item(Icons.camera_alt_outlined, '拍照', 'photo'),
-                  item(Icons.mic_none_outlined, '语音', 'audio'),
+                  if (LabPlatform.current != LabPlatform.harmony) ...[
+                    item(Icons.camera_alt_outlined, '拍照', 'photo'),
+                    item(Icons.mic_none_outlined, '语音', 'audio'),
+                  ],
                   item(Icons.straighten_outlined, '实测', 'measurement'),
                 ],
                 if (!r.done || timerLabel != '计时') ...[

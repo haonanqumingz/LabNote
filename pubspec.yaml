@@ -25,3 +25,13 @@ dev_dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
+
+# OH-Flutter 3.50.0+ohos-1.4.3 reports OHOS as linux to third-party
+# build hooks. Load the SQLite library bundled by ohos/entry/oh-package.json5
+# instead of shipping a desktop Linux binary. Other targets keep the default.
+hooks:
+  user_defines:
+    sqlite3:
+      source:
+        linux: system
+        default: sqlite3

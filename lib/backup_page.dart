@@ -3,20 +3,16 @@ import 'package:file_selector_platform_interface/file_selector_platform_interfac
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'backup.dart';
 import 'media_health.dart';
+import 'device_files.dart';
+import 'lab_platform.dart';
 import 'model.dart';
 
-const _channel = MethodChannel('org.labnote/backup');
-
-/// Android returns a private temporary copy. The caller releases it after use.
+/// Mobile file pickers return a private copy, released by the caller.
 Future<File?> pickBackupFile() async {
-  if (Platform.isAndroid) {
-    final path = await _channel.invokeMethod<String>('open');
-    return path == null ? null : File(path);
-  }
+  if (LabPlatform.current.mobile) return DeviceFiles.current.importBackup();
   final file = await FileSelectorPlatform.instance.openFile(
     acceptedTypeGroups: const [
       XTypeGroup(label: 'LabNote 备份', extensions: ['labnote']),
@@ -110,18 +106,18 @@ class _BackupsState extends State<_Backups> {
   }
 
   Future<String?> _backup() async {
-    if (!Platform.isAndroid) {
+    if (!LabPlatform.current.mobile) {
       final file = await createBackup(store, store.backupDirectory!);
       store.reportBackup('最近一次手动备份已完成。');
       return '已生成完整备份\n${file.path}';
     }
-    final cache = await (await getTemporaryDirectory()).createTemp(
+    final cache = await (await DeviceFiles.current.cache()).createTemp(
       'labnote-export-',
     );
     try {
       final file = await createBackup(store, cache);
-      final name = await _channel.invokeMethod<String>('save', file.path);
-      return name == null ? null : '备份已保存到所选位置。可用「仅校验备份」检查保存的文件。';
+      if (!await DeviceFiles.current.exportBackup(file)) return null;
+      return '备份已保存到所选位置。可用「仅校验备份」检查保存的文件。';
     } finally {
       await cache.delete(recursive: true);
     }
@@ -136,7 +132,7 @@ class _BackupsState extends State<_Backups> {
       if (selected == null) {
         selected = await pickBackupFile();
         if (selected == null) return null;
-        if (Platform.isAndroid) temporary = selected;
+        if (LabPlatform.current.mobile) temporary = selected;
       }
       if (!mounted) return null;
       if (verifyOnly) {

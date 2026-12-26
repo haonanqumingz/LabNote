@@ -6,8 +6,9 @@ import 'package:file_selector_platform_interface/file_selector_platform_interfac
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
+import 'device_files.dart';
+import 'lab_platform.dart';
 import 'model.dart';
 
 String _when(DateTime date) => date.toLocal().toString().substring(0, 19);
@@ -339,7 +340,6 @@ class _Report extends StatefulWidget {
 }
 
 class _ReportState extends State<_Report> {
-  static const _channel = MethodChannel('org.labnote/backup');
   LabRecord get record => widget.record;
   late final _count = record.steps.expand(_photos).length;
   bool _busy = false;
@@ -358,8 +358,8 @@ class _ReportState extends State<_Report> {
     try {
       final name = _suggestedName(record, csv);
       final File file;
-      if (Platform.isAndroid) {
-        temp = await (await getTemporaryDirectory()).createTemp(
+      if (LabPlatform.current.mobile) {
+        temp = await (await DeviceFiles.current.cache()).createTemp(
           'labnote-report-',
         );
         file = File(p.join(temp.path, name));
@@ -388,12 +388,8 @@ class _ReportState extends State<_Report> {
         file,
         includePhotos: _include,
       );
-      if (Platform.isAndroid) {
-        final result = await _channel.invokeMethod<String>(
-          'saveReport',
-          file.path,
-        );
-        if (result == null) return;
+      if (LabPlatform.current.mobile) {
+        if (!await DeviceFiles.current.exportReport(file)) return;
         _message = '已导出到所选位置。';
       } else {
         _message = '已导出到 ${file.path}';

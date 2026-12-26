@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 
 import 'draft_destination.dart';
+import 'lab_platform.dart';
 import 'model.dart';
 import 'sample_picker.dart';
 
@@ -57,7 +58,7 @@ Future<void> _attachPhoto(LabStore store, String id, XFile photo) async {
 /// The Android system may terminate LabNote while its camera activity is open.
 /// A recovered photo belongs to the original experiment, even after a restart.
 Future<void> recoverLostPhoto(BuildContext context, LabStore store) async {
-  if (!Platform.isAndroid || _picking) return;
+  if (LabPlatform.current != LabPlatform.android || _picking) return;
   final pending = _pending(store);
   _picking = true;
   try {
@@ -113,7 +114,7 @@ Future<bool> _pickPhotos(
   _picking = true;
   final marker = _pending(store);
   try {
-    final source = Platform.isAndroid && !gallery
+    final source = LabPlatform.current.mobileMedia && !gallery
         ? await showModalBottomSheet<ImageSource>(
             context: context,
             showDragHandle: true,
@@ -139,7 +140,7 @@ Future<bool> _pickPhotos(
         : ImageSource.gallery;
     if (source == null) return false;
     if (source == ImageSource.gallery) {
-      if (Platform.isAndroid)
+      if (LabPlatform.current == LabPlatform.android)
         await marker.writeAsString('gallery:' + r.id, flush: true);
       final photos = await ImagePicker().pickMultiImage(
         requestFullMetadata: false,
@@ -147,7 +148,8 @@ Future<bool> _pickPhotos(
       if (photos.isEmpty || !context.mounted) return false;
       return await _reviewPhotos(context, store, r, photos);
     }
-    if (Platform.isAndroid) await marker.writeAsString(r.id, flush: true);
+    if (LabPlatform.current == LabPlatform.android)
+      await marker.writeAsString(r.id, flush: true);
     final photo = await ImagePicker().pickImage(
       source: source,
       requestFullMetadata: false,
@@ -166,7 +168,7 @@ Future<bool> _pickPhotos(
     if (context.mounted) _notice(context, '照片未保存：$e');
     return false;
   } finally {
-    if (Platform.isAndroid) await _clearPending(marker);
+    if (LabPlatform.current == LabPlatform.android) await _clearPending(marker);
     _picking = false;
   }
 }
@@ -667,6 +669,10 @@ Future<void> previewFile(
     return;
   }
   if (fileName.endsWith('.m4a') || fileName.endsWith('.wav')) {
+    if (LabPlatform.current == LabPlatform.harmony) {
+      _notice(context, '此版本暂不支持播放录音，原件已保留，可同步到电脑试听。');
+      return;
+    }
     await showDialog<void>(
       context: context,
       builder: (_) => _AudioPreview(file),

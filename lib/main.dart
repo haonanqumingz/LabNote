@@ -7,6 +7,8 @@ import 'desktop.dart';
 import 'backup.dart';
 import 'backup_page.dart' show pickBackupFile;
 import 'mobile.dart';
+import 'device_files.dart';
+import 'lab_platform.dart';
 import 'model.dart';
 import 'migration.dart';
 import 'sync.dart' show SyncScope;
@@ -48,8 +50,8 @@ class _OpenNotebookState extends State<_OpenNotebook> {
           return;
         }
       }
-      final base = await getApplicationSupportDirectory();
-      final folder = Platform.isWindows
+      final base = await DeviceFiles.current.support();
+      final folder = LabPlatform.current.desktop
           ? Directory(
               p.join(
                 (await getApplicationDocumentsDirectory()).path,
@@ -71,7 +73,7 @@ class _OpenNotebookState extends State<_OpenNotebook> {
         return;
       }
       store = opened;
-      if (Platform.isWindows) startDailyBackup(opened);
+      if (LabPlatform.current.desktop) startDailyBackup(opened);
     } catch (e) {
       canRepair = chooseFile || e is UpgradeMediaIssue;
       text = switch (e) {
@@ -80,7 +82,7 @@ class _OpenNotebookState extends State<_OpenNotebook> {
         _ => '请保留原数据，检查剩余存储空间与文件权限后再试。\n\n$e',
       };
     } finally {
-      if (Platform.isAndroid && source != null) {
+      if (LabPlatform.current.mobile && source != null) {
         try {
           await source.delete();
         } on FileSystemException {
@@ -151,7 +153,7 @@ class LabNoteApp extends StatelessWidget {
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      fontFamily: Platform.isWindows ? 'Microsoft YaHei UI' : null,
+      fontFamily: LabPlatform.current.desktop ? 'Microsoft YaHei UI' : null,
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: dark ? const Color(0xff263130) : const Color(0xfff4f7f7),
@@ -184,7 +186,7 @@ class LabNoteApp extends StatelessWidget {
       locale: const Locale('zh', 'CN'),
       home: ListenableBuilder(
         listenable: store,
-        builder: (context, child) => Platform.isWindows
+        builder: (context, child) => LabPlatform.current.desktop
             ? DesktopShell(store: store)
             : MobileShell(store: store),
       ),

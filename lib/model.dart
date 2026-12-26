@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'lab_platform.dart';
+
 part 'template_data.dart';
 
 part 'sample_data.dart';
@@ -198,7 +200,7 @@ class LabRecord {
        participants = List.unmodifiable(
          participants ?? _members(sample, otherSamples, batch, material),
        ),
-       origin = origin ?? (Platform.isAndroid ? 'Android' : 'Windows'),
+       origin = origin ?? LabPlatform.current.label,
        revision = _validId(revision ?? _id()),
        created = created ?? DateTime.now(),
        updated = updated ?? DateTime.now(),
