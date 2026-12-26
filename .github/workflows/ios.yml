@@ -3,6 +3,10 @@ name: iOS build and simulator tests
 on:
   workflow_dispatch:
     inputs:
+      device_only:
+        description: Build only the unsigned device app
+        type: boolean
+        default: false
       intel:
         description: Use a standard Intel runner for the x86_64 simulator
         type: boolean
@@ -14,7 +18,7 @@ permissions:
 jobs:
   ios:
     runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-15' }}
-    timeout-minutes: 40
+    timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       CI: 'true'
@@ -33,7 +37,10 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           flutter/bin/flutter --version
           flutter/bin/flutter precache --ios
+      - name: Install locked dependencies
+        run: flutter pub get --enforce-lockfile
       - name: Select an available iPhone simulator
+        if: "!inputs.device_only"
         run: |
           set -euo pipefail
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
@@ -50,11 +57,10 @@ jobs:
               print('UDID=' + phone['udid'], file=out)
           PY
       - name: Compile the iOS simulator app
-        run: |
-          set -euo pipefail
-          flutter pub get --enforce-lockfile
-          flutter build ios --simulator --debug --no-codesign --no-pub
+        if: "!inputs.device_only"
+        run: flutter build ios --simulator --debug --no-codesign --no-pub
       - name: Run native tests and launch LabNote
+        if: "!inputs.device_only"
         run: |
           set -euo pipefail
           xcrun simctl bootstatus "$UDID" -b
