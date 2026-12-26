@@ -20,7 +20,7 @@ LabNote 是一款面向个人的离线实验记录工具。手机和电脑各自
 | 平台 | 当前状态 | 验证范围 |
 | --- | --- | --- |
 | Android、Windows | 已发布 v1.3.0 | 可从上表下载安装 |
-| iOS | 适配中，暂未提供安装包 | 已接入系统文件选择与录音中断恢复。Dart 编译和模拟接口测试通过，待 Xcode 和真机验证 |
+| iOS | 适配中，暂未提供安装包 | 已通过 iPhone 模拟器启动、实验库检查、原生测试步骤和无签名设备版编译。待签名与真机验证 |
 | HarmonyOS（鸿蒙） | 原生应用适配中，暂未提供安装包 | 已接入私有存储、文件选择、拍照、相册、录音、播放和扫码。模拟接口测试通过，待原生编译和真机验证 |
 
 v1.3.0 的安装包只面向 Android 和 Windows。源码包含 iOS 与 HarmonyOS 工程，暂时没有 IPA 或 HAP 下载。[查看移植进度与验证范围](#新平台开发与验证)
@@ -128,7 +128,8 @@ flutter build windows --release
 ### iOS
 
 - [iOS 工程](ios/) 面向 iOS 15.0 及以上，已配置相机、相册、麦克风和局域网访问说明。系统文件选择代码在 [AppDelegate.swift](ios/Runner/AppDelegate.swift)。
-- [iOS 自动验证](https://github.com/haonanqumingz/LabNote/actions/workflows/ios.yml) 手动触发，在 macOS 上编译模拟器应用、启动并检查空实验库、运行 Swift 测试、编译无签名设备版本。工作流不使用签名证书，也不分发安装包。
+- v1.3.0 使用 Flutter 3.50.4 和 Xcode 26.3 验证。[模拟器任务](https://github.com/haonanqumingz/LabNote/actions/runs/51961193559/job/160654636512)的编译、启动开库检查和 Swift 测试步骤通过。该任务在后续设备编译阶段超时，随后用相同应用源码[单独完成了无签名设备版编译](https://github.com/haonanqumingz/LabNote/actions/runs/51969065931/job/160679529184)。生成的 `Runner.app` 仅用于编译验证。
+- [iOS 自动验证](https://github.com/haonanqumingz/LabNote/actions/workflows/ios.yml) 手动触发，在 macOS 上编译模拟器应用、启动并检查空实验库、运行 Swift 测试、编译无签名设备版本。工作流不使用签名证书，也不分发安装包。若需单独复验无签名设备版，手动运行时可勾选 `device_only`。
 - [录音中断测试](test/ios_recording_test.dart) 覆盖切到后台、系统暂停、停止失败和停止时收到中断通知。遇到中断，先点「保留录音，稍后处理」，回到原实验的「语音」入口试听，确认内容后再恢复。
 - 原生构建需要 [macOS 与 Xcode](https://docs.flutter.dev/deployment/ios)。在 Mac 上运行 `flutter pub get` 和 `flutter build ios --debug --no-codesign`，再用 Xcode 打开 `ios/Runner.xcworkspace`，运行 [RunnerTests](ios/RunnerTests/RunnerTests.swift)。真机签名需配置自己的开发团队。
 - 待实机验证的操作包括拍照、相册导入、录音、配对扫码、与 Windows 同步、从「文件」恢复备份和保存报告。
