@@ -621,7 +621,7 @@ class _DesktopShellState extends State<DesktopShell> {
           const SizedBox(width: 148, height: 112, child: WaferArt()),
           Text(store.trash.isEmpty ? '开始记录第一次实验' : '当前没有实验', style: _heading),
           const SizedBox(height: 8),
-          Text('在这台电脑上新建实验，或同步安卓手机里的记录。', style: _small, textAlign: TextAlign.center),
+          Text('在这台电脑上新建实验，或同步手机里的记录。', style: _small, textAlign: TextAlign.center),
           const SizedBox(height: 20),
           Wrap(
             alignment: WrapAlignment.center,

@@ -710,7 +710,7 @@ class _SyncState extends State<_SyncPage> {
                       children: [
                         Expanded(
                           child: Text(
-                            _desktop ? '安卓手机' : '办公室电脑',
+                            _desktop ? '配对手机' : '办公室电脑',
                             style: theme.textTheme.titleLarge,
                           ),
                         ),

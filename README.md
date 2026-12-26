@@ -1,6 +1,6 @@
 # LabNote · 实验记录本
 
-**在实验室用安卓手机记实验，回到办公室用 Windows 电脑整理数据。**
+**在实验室用 Android 手机记实验，回到办公室用 Windows 电脑整理数据。**
 
 LabNote 是一款面向个人的离线实验记录工具。手机和电脑各自保存一份实验记录，回到同一局域网后可以双向同步。无需注册账号，也无需搭建常驻服务器。仪器导出的原始数据可以留在电脑上。
 
@@ -8,12 +8,22 @@ LabNote 是一款面向个人的离线实验记录工具。手机和电脑各自
 
 | 平台 | 直接下载 | 如何安装 |
 | --- | --- | --- |
-| Android 7.0 及以上 | [**下载安卓 APK**](https://github.com/haonanqumingz/LabNote/releases/download/v1.2.0/LabNote-1.2.0-Android.apk) · 77.2 MiB | 在手机上打开 APK，按系统提示安装。 |
+| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v1.2.0/LabNote-1.2.0-Android.apk) · 77.2 MiB | 在手机上打开 APK，按系统提示安装。 |
 | Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v1.2.0/LabNote-1.2.0-Windows-x64.zip) · 14.2 MiB | 完整解压后，进入 `Windows` 文件夹，双击 `LabNote.exe`。请保留同目录的 DLL 和 `data` 文件夹。 |
 
 当前版本 **v1.2.0** · [查看更新说明和文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v1.2.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
 
-已有实验记录时，请先[备份两端数据](#备份与换机)。安卓请直接覆盖安装，Windows 请先退出旧版，再把新版解压到新目录。两端版本一致后再同步。
+已有实验记录时，请先[备份两端数据](#备份与换机)。Android 手机请直接覆盖安装，Windows 请先退出旧版，再把新版解压到新目录。两端版本一致后再同步。
+
+### 平台适配进度
+
+| 平台 | 当前状态 | 验证范围 |
+| --- | --- | --- |
+| Android、Windows | 已发布 v1.2.0 | 可从上表下载安装 |
+| iOS | 适配中，暂未提供安装包 | 正在接入 iPhone 工程、系统权限和文件选择，尚未通过 Xcode 编译及真机验证 |
+| HarmonyOS（鸿蒙） | 原生应用适配中，暂未提供安装包 | 正在接入 OH-Flutter 工程和文件选择，数据库、媒体插件和设备运行仍需验证 |
+
+Android APK 只供支持 Android 应用的设备使用。iPhone 和原生 HarmonyOS 设备请等待对应平台的发布版本。
 
 [界面预览](#界面预览) · [记录一次实验](#记录一次实验) · [配对与同步](#配对与同步) · [仪器文件归档](#仪器文件归档) · [备份与换机](#备份与换机) · [从源码运行](#从源码运行)
 
