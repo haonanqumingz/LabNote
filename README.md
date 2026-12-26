@@ -8,22 +8,22 @@ LabNote 是一款面向个人的离线实验记录工具。手机和电脑各自
 
 | 平台 | 直接下载 | 如何安装 |
 | --- | --- | --- |
-| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v1.2.0/LabNote-1.2.0-Android.apk) · 77.2 MiB | 在手机上打开 APK，按系统提示安装。 |
-| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v1.2.0/LabNote-1.2.0-Windows-x64.zip) · 14.2 MiB | 完整解压后，进入 `Windows` 文件夹，双击 `LabNote.exe`。请保留同目录的 DLL 和 `data` 文件夹。 |
+| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v1.3.0/LabNote-1.3.0-Android.apk) · 78.7 MiB | 在手机上打开 APK，按系统提示安装。 |
+| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v1.3.0/LabNote-1.3.0-Windows-x64.zip) · 14.3 MiB | 完整解压后，进入 `Windows` 文件夹，双击 `LabNote.exe`。请保留同目录的 DLL 和 `data` 文件夹。 |
 
-当前版本 **v1.2.0** · [查看更新说明和文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v1.2.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
+当前版本 **v1.3.0** · [查看更新说明和文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v1.3.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
 
-已有实验记录时，请先[备份两端数据](#备份与换机)。Android 手机请直接覆盖安装，Windows 请先退出旧版，再把新版解压到新目录。两端版本一致后再同步。
+已有实验记录时，请先[备份两端数据](#备份与换机)。Android 手机请直接覆盖安装，Windows 请先退出旧版，再把新版解压到新目录。建议手机和电脑都更新到 v1.3.0。
 
 ### 平台适配进度
 
 | 平台 | 当前状态 | 验证范围 |
 | --- | --- | --- |
-| Android、Windows | 已发布 v1.2.0 | 可从上表下载安装 |
-| iOS | 适配中，暂未提供安装包 | 已接入 iOS 15 及以上的工程、权限说明和系统文件选择。Dart 层已测试，待 Xcode 编译和真机验证 |
-| HarmonyOS（鸿蒙） | 原生应用适配中，暂未提供安装包 | 已接入 OH-Flutter 工程、私有存储和文件选择，提供手动配对入口。待原生编译、数据库加载和真机验证 |
+| Android、Windows | 已发布 v1.3.0 | 可从上表下载安装 |
+| iOS | 适配中，暂未提供安装包 | 已接入系统文件选择与录音中断恢复。Dart 编译和模拟接口测试通过，待 Xcode 和真机验证 |
+| HarmonyOS（鸿蒙） | 原生应用适配中，暂未提供安装包 | 已接入私有存储、文件选择、拍照、相册、录音、播放和扫码。模拟接口测试通过，待原生编译和真机验证 |
 
-v1.2.0 的安装包只面向 Android 和 Windows。iOS 和 HarmonyOS 的开发代码在 `main` 分支，当前没有 IPA 或 HAP 下载。[查看移植进度与验证范围](#新平台开发与验证)
+v1.3.0 的安装包只面向 Android 和 Windows。源码包含 iOS 与 HarmonyOS 工程，暂时没有 IPA 或 HAP 下载。[查看移植进度与验证范围](#新平台开发与验证)
 
 [界面预览](#界面预览) · [记录一次实验](#记录一次实验) · [配对与同步](#配对与同步) · [仪器文件归档](#仪器文件归档) · [备份与换机](#备份与换机) · [从源码运行](#从源码运行)
 
@@ -80,7 +80,9 @@ v1.2.0 的安装包只面向 Android 和 Windows。iOS 和 HarmonyOS 的开发�
 
 换机后先恢复实验库，再重新定位仪器文件并配对设备。误删的实验和步骤可以从回收站恢复，改错的记录可以查看历史版本。
 
-从旧版升级时，先在两端各保存一份备份，再将手机和电脑都升级到 1.2.0。手机请用相同签名的安装包覆盖安装。新版本首次启动会复制并检查旧库，请保留足够的存储空间。使用不同签名自行构建时，请先在独立设备或模拟器上试用。
+**从 v1.2.0 升级**时，v1.3.0 会直接打开原来的实验库，沿用同一同步格式。已用独立测试库验证原库打开、备份恢复和两版之间的双向同步。
+
+**从 v1.1.0 或更早版本升级**时，请先备份并升级两端再同步。首次启动会复制并核对旧库，请预留存储空间。Android 必须使用相同签名才能覆盖安装。如果使用自己的签名构建，请先在独立设备或模拟器上试用。
 
 ## 从源码运行
 
@@ -126,15 +128,23 @@ flutter build windows --release
 ### iOS
 
 - [iOS 工程](ios/) 面向 iOS 15.0 及以上，已配置相机、相册、麦克风和局域网访问说明。系统文件选择代码在 [AppDelegate.swift](ios/Runner/AppDelegate.swift)。
-- Dart 层已针对 iOS 编译。原生构建需要 [macOS 与 Xcode](https://docs.flutter.dev/deployment/ios)。在 Mac 上运行 `flutter pub get` 和 `flutter build ios --debug --no-codesign`，再用 Xcode 打开 `ios/Runner.xcworkspace`，运行 [RunnerTests](ios/RunnerTests/RunnerTests.swift)。真机签名需配置自己的开发团队。
+- [iOS 自动验证](https://github.com/haonanqumingz/LabNote/actions/workflows/ios.yml) 手动触发，在 macOS 上编译模拟器应用、启动并检查空实验库、运行 Swift 测试、编译无签名设备版本。工作流不使用签名证书，也不分发安装包。
+- [录音中断测试](test/ios_recording_test.dart) 覆盖切到后台、系统暂停、停止失败和停止时收到中断通知。遇到中断，先点「保留录音，稍后处理」，回到原实验的「语音」入口试听，确认内容后再恢复。
+- 原生构建需要 [macOS 与 Xcode](https://docs.flutter.dev/deployment/ios)。在 Mac 上运行 `flutter pub get` 和 `flutter build ios --debug --no-codesign`，再用 Xcode 打开 `ios/Runner.xcworkspace`，运行 [RunnerTests](ios/RunnerTests/RunnerTests.swift)。真机签名需配置自己的开发团队。
 - 待实机验证的操作包括拍照、相册导入、录音、配对扫码、与 Windows 同步、从「文件」恢复备份和保存报告。
 
 ### HarmonyOS
 
 - [HarmonyOS 工程](ohos/) 使用 [OH-Flutter 3.50.0+ohos-1.4.3](https://gitcode.com/oh-flutter/flutter_flutter/blob/oh-3.50-dev/release-notes/Flutter%203.50.0%2Bohos%201.4.3%20ReleaseNote.md) 的模板。构建目标沿用模板的 26.0.0，设备兼容范围尚待验证。请使用独立的 OH-Flutter 工具链及配套的 DevEco Studio 或命令行工具。其他平台沿用上游 Flutter。
-- [文件选择与目录访问](ohos/entry/src/main/ets/entryability/LabNoteDocuments.ets) 已接入。当前配对界面使用手动输入地址和配对码。拍照、录音、音频播放和扫码插件尚未接入。
+- [文件选择与目录访问](ohos/entry/src/main/ets/entryability/LabNoteDocuments.ets)、[拍照、相册多选和扫码](ohos/entry/src/main/ets/entryability/LabNoteCapture.ets)、[录音和播放](ohos/entry/src/main/ets/entryability/LabNoteAudio.ets) 均已接入。扫码不可用时，可手动输入电脑地址和配对码。
 - 该版本的 [OH-Flutter 构建工具](https://gitcode.com/oh-flutter/flutter_flutter/blob/bb9d925b9ef471de9a13e266bf6567a390a98d1f/packages/flutter_tools/lib/src/isolated/native_assets/targets.dart) 将 OHOS 以 Linux 目标传入第三方构建钩子。`pubspec.yaml` 为这个目标配置 SQLite 动态加载，[entry 模块](ohos/entry/oh-package.json5) 依赖 `sqlite3-native-library` 3.54.0。此配置在 Linux 主机运行测试时也会使用系统 SQLite。
-- 在配套开发环境中运行 `flutter pub get` 和 `flutter build hap --debug`。首次验证应检查 HAP 内是否包含对应架构的 `libsqlite3.so`，用测试库完成新建、保存、重启、查询、恢复备份和局域网同步后再使用真实数据。
+- 在独立的 OH-Flutter 工作副本中运行 `flutter pub get` 和 `flutter build hap --debug --no-codesign --target-platform=ohos-arm64` 进行无签名编译。请检查 HAP 内的 `libs/arm64-v8a/libsqlite3.so` 和 `NativeAssetsManifest.json` 中的 SQLite 映射。上机调试要在本地签名，切勿提交密钥或带签名信息的 `build-profile.json5`。先用测试库验证新建、保存、重启、查询、备份恢复与同步。
+- 在项目根目录用 Node.js 24 运行下列测试可检查通道调用、取消、权限拒绝、录音中断和资源释放。测试使用内存模拟的系统接口，尚未经过 ArkTS 编译或鸿蒙模拟器验证。
+
+```sh
+node test/harmony_capture_test.cjs
+node test/harmony_audio_test.cjs
+```
 
 ## 源码导航
 
