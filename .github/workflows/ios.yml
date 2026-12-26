@@ -2,13 +2,18 @@ name: iOS build and simulator tests
 
 on:
   workflow_dispatch:
+    inputs:
+      intel:
+        description: Use a standard Intel runner for the x86_64 simulator
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-15' }}
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
