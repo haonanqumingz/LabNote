@@ -1,0 +1,126 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:labnote/desktop.dart';
+import 'package:labnote/model.dart';
+
+void main() {
+  late Directory sandbox;
+  late LabStore store;
+
+  setUp(() async {
+    sandbox = await Directory.systemTemp.createTemp('labnote-ui-');
+    store = await LabStore.open(
+      Directory('${sandbox.path}/data'),
+      archiveDir: Directory('${sandbox.path}/archive'),
+    );
+  });
+
+  tearDown(() async {
+    store.dispose();
+    await sandbox.delete(recursive: true);
+  });
+
+  Future<void> mount(WidgetTester tester, Size size, {bool dark = false}) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: dark ? ThemeData.dark() : ThemeData.light(),
+        home: ListenableBuilder(
+          listenable: store,
+          builder: (context, child) => DesktopShell(store: store),
+        ),
+      ),
+    );
+  }
+
+  testWidgets('First use offers local creation and device sync without demo data', (tester) async {
+    await mount(tester, const Size(1070, 780));
+    expect(find.text('开始记录第一次实验'), findsOneWidget);
+    expect(find.text('新建实验'), findsWidgets);
+    expect(find.text('设备同步'), findsWidgets);
+    expect(store.records, isEmpty);
+  });
+
+  testWidgets('Samples and projects open the selected local experiment', (tester) async {
+    await tester.runAsync(() async {
+      await store.save(LabRecord(title: '金属化', sample: 'SOI-02', project: '金属工艺', material: 'SOI'));
+      await store.save(
+        LabRecord(title: '光刻测试', sample: 'SOI-03', project: '器件制备', material: 'SOI'),
+      );
+    });
+    await mount(tester, const Size(1180, 850));
+    await tester.tap(find.text('金属工艺').first);
+    await tester.pumpAndSettle();
+    expect(find.text('光刻测试'), findsNothing);
+    await tester.tap(find.text('金属化'));
+    await tester.pumpAndSettle();
+    expect(store.current?.sample, 'SOI-02');
+    await tester.tap(find.text('样品库'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SOI-03'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('光刻测试'));
+    await tester.pumpAndSettle();
+    expect(store.current?.title, '光刻测试');
+    expect(find.text('实验记录.md'), findsOneWidget);
+    expect(find.text('实验参数.json'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Compact dark window retains access to records and templates', (tester) async {
+    await tester.runAsync(() async {
+      await store.save(
+        LabRecord(title: '长标题的样品显微镜观察与二次复查', project: '工艺', sample: 'SOI-03', material: 'SOI'),
+      );
+    });
+    await mount(tester, const Size(365, 650), dark: true);
+    expect(find.text('实验记录'), findsOneWidget);
+    await tester.tap(find.byTooltip('导航菜单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('工艺模板'));
+    await tester.pumpAndSettle();
+    expect(find.text('匀胶'), findsOneWidget);
+    expect(find.text('曝光与显影'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Timeline, attachment controls and search use the same record', (tester) async {
+    await tester.runAsync(() async {
+      await store.save(
+        LabRecord(
+          title: '第一轮测试',
+          project: '器件制备',
+          sample: 'SOI-01',
+          steps: [
+            LabStep(
+              title: '匀胶',
+              kind: 'coat',
+              fields: {'光刻胶': 'AZ 5214', '转速': '4000 rpm', '时间': '30 s'},
+              note: '观察边缘覆盖情况',
+            ),
+          ],
+        ),
+      );
+    });
+    await mount(tester, const Size(880, 760));
+    expect(find.text('匀胶'), findsOneWidget);
+    expect(find.text('转速'), findsOneWidget);
+    await tester.tap(find.text('附件 0'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加照片'), findsOneWidget);
+    await tester.tap(find.byTooltip('全部实验'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'SOI-02');
+    await tester.pump();
+    expect(find.text('没有符合条件的记录'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '边缘');
+    await tester.pump();
+    expect(find.text('第一轮测试'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

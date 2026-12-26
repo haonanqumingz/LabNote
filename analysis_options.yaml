@@ -1,0 +1,8 @@
+analyzer:
+  exclude:
+    - work/**
+    - build/**
+    - outputs/**
+    - windows/flutter/ephemeral/**
+    - android/**
+    - windows/**
