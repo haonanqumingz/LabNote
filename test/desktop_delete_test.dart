@@ -112,6 +112,7 @@ void main() {
       });
       await mount(tester);
       await tap(tester, find.text('项目乙').first);
+      await tap(tester, find.text('实验列表'));
       await tester.enterText(find.byType(TextFormField), 'S2');
       await tester.pumpAndSettle();
       await tap(tester, find.byTooltip('删除实验'));

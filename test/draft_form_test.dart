@@ -107,7 +107,7 @@ void main() {
     await mount(t);
     await tap(t, '新建');
     await type(t, '实验名称 *', '氧化层测量');
-    await tap(t, '开始实验');
+    await tap(t, '保存记录');
     expect(find.text('请填写实验名称和样品编号。'), findsOneWidget);
     await leave(t);
     expect(store.records, isEmpty);
@@ -117,7 +117,7 @@ void main() {
     await tap(t, '继续填写');
     expect(read(t, '实验名称 *'), '氧化层测量');
     await type(t, '样品编号 *', 'SOI-03');
-    await tap(t, '开始实验');
+    await tap(t, '保存记录');
     expect(store.records.single.sample, 'SOI-03');
     expect(store.readDraft('experiment.new'), isNull);
     await tap(t, '新建');

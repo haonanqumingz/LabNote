@@ -54,17 +54,19 @@ Future<bool> editStep(
   BuildContext context,
   LabStore store, {
   LabStep? step,
+  LabRecord? target,
   String kind = 'note',
   String? sampleId,
 }) {
   if (step?.instrument != null || kind == 'instrument')
     return Future.value(false);
-  if (store.current == null) return editExperiment(context, store);
+  final record = target ?? store.current;
+  if (record == null) return editExperiment(context, store);
   return _editor(
     context,
     _Form(
       store: store,
-      record: store.current,
+      record: record,
       step: step,
       kind: step?.kind ?? kind,
       sampleId: sampleId,
@@ -202,12 +204,7 @@ class _FormState extends State<_Form> {
     final r = widget.record, s = widget.step;
     final participants = r?.participants ?? <LabSample>[];
     _scope = _initialScope =
-        s?.sampleIds ??
-        (participants.any((p) => p.id == widget.sampleId)
-            ? [widget.sampleId!]
-            : participants.length == 1
-            ? [participants.single.id]
-            : <String>[]);
+        s?.sampleIds ?? initialSampleScope(r, sampleId: widget.sampleId);
     if (widget.experiment) {
       for (final p in participants) {
         _links[p.label] = (sample: p, prior: p.id);
@@ -417,7 +414,10 @@ class _FormState extends State<_Form> {
       final kind = data['kind'] as String;
       final last = data['lastTemplate'] as String;
       final values = Map<String, String>.from(data['inputs']);
-      final scope = List<String>.from(data['scope'] ?? _initialScope);
+      // A legacy draft without sample IDs predates the current card selection.
+      final scope = List<String>.from(
+        data['scope'] ?? widget.step?.sampleIds ?? initialSampleScope(_record),
+      );
       final restoredLinks = <String, _Link>{};
       if (data['links'] != null) {
         for (final item in data['links'] as List) {
@@ -446,6 +446,7 @@ class _FormState extends State<_Form> {
         'project': '所属项目',
         'material': '材料',
         'step': '步骤名称',
+        'firstNote': '第一条记录',
         'customTitle': '模板名称',
         'metric': '指标',
         'method': '方法',
@@ -975,16 +976,40 @@ class _FormState extends State<_Form> {
           setState(() => _busy = false);
           return;
         }
+        final firstNote = _value('firstNote');
+        final created = _enteredTime ?? DateTime.now();
+        if (r == null && firstNote.isNotEmpty) {
+          final ids = participants.length == 1
+              ? [participants.single.id]
+              : await chooseStepSamples(
+                  context,
+                  LabRecord(title: t, participants: participants),
+                );
+          if (!mounted) return;
+          if (ids == null) {
+            setState(() => _busy = false);
+            return;
+          }
+          steps.add(
+            LabStep(
+              title: '现场随记',
+              note: firstNote,
+              sampleIds: ids,
+              time: created,
+            ),
+          );
+        }
         _checkDraft();
         await store.save(
           r == null
               ? LabRecord(
                   title: t,
+                  steps: steps,
                   participants: participants,
                   batch: batch,
                   purpose: _value('purpose'),
                   conclusion: _value('conclusion'),
-                  created: _enteredTime,
+                  created: created,
                   project: project,
                   material: material,
                 )
@@ -1160,6 +1185,13 @@ class _FormState extends State<_Form> {
                   const Text('沿用原实验的名称、项目、材料和目的。请填写本次的样品编号。'),
                 _input('title', '实验名称 *', hint: '如 SOI 光刻实验'),
                 _input('sample', '样品编号 *', hint: '如 SOI-03'),
+                if (widget.record == null)
+                  _input(
+                    'firstNote',
+                    '第一条记录（选填）',
+                    hint: '直接写下这次的操作或观察…',
+                    lines: 2,
+                  ),
                 _additionalFields(
                   '更多样品与批次',
                   const ['otherSamples', 'batch'],
@@ -1238,6 +1270,11 @@ class _FormState extends State<_Form> {
                 ),
                 _input(_field(null), '测量备注', lines: 2),
               ] else ...[
+                if (!edit)
+                  Text(
+                    '保存到「${_record!.title}」',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 SampleScopePicker(
                   record: _record!,
                   selected: _scope,
@@ -1308,13 +1345,7 @@ class _FormState extends State<_Form> {
               FilledButton.icon(
                 onPressed: _busy ? null : _submit,
                 icon: const Icon(Icons.check, size: 19),
-                label: Text(
-                  _busy
-                      ? '保存中…'
-                      : exp && widget.record == null
-                      ? '开始实验'
-                      : '保存记录',
-                ),
+                label: Text(_busy ? '保存中…' : '保存记录'),
               ),
             ],
           ],

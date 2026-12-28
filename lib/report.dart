@@ -12,7 +12,6 @@ import 'lab_platform.dart';
 import 'model.dart';
 
 String _when(DateTime date) => date.toLocal().toString().substring(0, 19);
-String _status(LabRecord record) => record.done ? '已完成' : '进行中';
 Iterable<String> _photos(LabStep step) => step.files.where(
   (name) => !name.endsWith('.m4a') && !name.endsWith('.wav'),
 );
@@ -93,7 +92,7 @@ Future<void> _csv(RandomAccessFile out, LabRecord record) async {
     record.batch,
     record.material,
     _when(record.created),
-    _status(record),
+    '', // Keep legacy CSV column positions without inferring a lifecycle state.
   ];
   if (record.steps.isEmpty) {
     await row([
@@ -226,7 +225,7 @@ Future<int> _html(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
 <title>${h(record.title)} · LabNote</title><style>$_styles</style></head>
-<body><main><header><div><b>LabNote</b>　实验报告　·　${_status(record)}　·　${record.steps.length} 条记录</div>
+<body><main><header><div><b>LabNote</b>　实验报告　·　${record.steps.length} 条记录</div>
 <h1>${h(record.title)}</h1><dl>
 ${_details(record).entries.map((e) => '<dt>${e.key}</dt><dd>${h(e.value)}</dd>').join()}
 </dl></header>''');
@@ -480,7 +479,7 @@ class _ReportState extends State<_Report> {
         Text(record.title, style: theme.textTheme.headlineSmall),
         const SizedBox(height: 6),
         Text(
-          '${_status(record)}　·　${record.steps.length} 条记录　·　$_count 张照片',
+          '${record.steps.length} 条记录　·　$_count 张照片',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.primary,
           ),

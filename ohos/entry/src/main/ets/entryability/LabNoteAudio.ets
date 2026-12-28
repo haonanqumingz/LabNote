@@ -175,11 +175,11 @@ export class LabNoteAudio implements MethodCallHandler {
       await recorder.prepare(config);
       if (!this.foreground || this.disposed) throw new Error('Background');
       await recorder.start();
-    } catch (error) {
+    } catch {
       if (this.recorder) await this.finishRecording();
       else await fileIo.close(file);
       this.draft = null;
-      throw error;
+      throw new Error('Recording could not start');
     }
   }
 
@@ -238,9 +238,9 @@ export class LabNoteAudio implements MethodCallHandler {
       this.player = player;
       if (this.disposed || !this.foreground || epoch !== this.playEpoch) throw new Error('Playback cancelled');
       await this.beginPlayback(player, file);
-    } catch (error) {
+    } catch {
       await this.releasePlayer();
-      throw error;
+      throw new Error('Playback could not start');
     }
   }
 

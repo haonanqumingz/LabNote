@@ -125,6 +125,12 @@ void main() {
         }
 
         await tap(desktop ? find.byTooltip('样品库') : find.text('样品'));
+        if (desktop) {
+          expect(find.text('S-01'), findsOneWidget);
+          expect(find.textContaining('B-08'), findsNothing);
+          await tap(find.byTooltip('切换项目'));
+          await tap(find.widgetWithText(CheckedPopupMenuItem<int>, '全部项目'));
+        }
         expect(find.text('S-01'), findsNWidgets(2));
         expect(find.textContaining('B-07'), findsNWidgets(2));
         expect(find.textContaining('B-08'), findsOneWidget);

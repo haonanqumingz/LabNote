@@ -187,8 +187,8 @@ class LabNoteApp extends StatelessWidget {
       home: ListenableBuilder(
         listenable: store,
         builder: (context, child) => LabPlatform.current.desktop
-            ? DesktopShell(store: store)
-            : MobileShell(store: store),
+            ? DesktopShell(store: store, guideOnLaunch: true)
+            : MobileShell(store: store, guideOnLaunch: true),
       ),
     ),
   );

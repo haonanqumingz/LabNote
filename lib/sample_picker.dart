@@ -1,6 +1,14 @@
 import 'package:flutter/material.dart';
 import 'model.dart';
 
+List<String> initialSampleScope(LabRecord? record, {String? sampleId}) {
+  final samples = record?.participants ?? const <LabSample>[];
+  if (sampleId != null && samples.any((s) => s.id == sampleId)) {
+    return [sampleId];
+  }
+  return samples.length == 1 ? [samples.single.id] : [];
+}
+
 /// An empty list deliberately means that attribution has not been confirmed.
 class SampleScopePicker extends StatelessWidget {
   const SampleScopePicker({

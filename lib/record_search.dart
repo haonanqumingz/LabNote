@@ -2,9 +2,7 @@ import 'package:flutter/material.dart';
 import 'model.dart';
 
 enum RecordFilter {
-  all('全部状态'),
-  active('进行中'),
-  done('已完成'),
+  all('不限'),
   media('有附件'),
   conflict('冲突副本');
 
@@ -13,8 +11,6 @@ enum RecordFilter {
 
   bool accepts(LabRecord r, {String? sampleId}) => switch (this) {
     all => true,
-    active => !r.done,
-    done => r.done,
     media => r.steps.any(
       (s) =>
           (s.files.isNotEmpty || s.instrument?.registered == true) &&

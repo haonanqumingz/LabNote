@@ -116,7 +116,7 @@ void main() {
       await type(t, '实验名称 *', '另一片');
       await type(t, '样品编号 *', 'SOI-03');
       expect(find.textContaining('同名样品将独立新建'), findsOneWidget);
-      await tap(t, '开始实验');
+      await tap(t, '保存记录');
       expect(store.current!.participants.single.id, isNot(first.id));
       await tap(t, '新建');
       await type(t, '实验名称 *', '沿用样品');
@@ -128,7 +128,7 @@ void main() {
       await leave(t);
       await tap(t, '新建');
       await tap(t, '继续填写');
-      await tap(t, '开始实验');
+      await tap(t, '保存记录');
       expect(store.current!.participants.single.id, first.id);
       expect(store.current!.batch, 'B-01');
       expect(store.sampleCatalog, hasLength(2));

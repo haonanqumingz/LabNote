@@ -10,8 +10,8 @@ String _date(DateTime value) =>
 String _time(DateTime value) =>
     value.toLocal().toIso8601String().substring(11, 16);
 
-/// A search finds a physical sample. Its history still contains every experiment
-/// on that sample, including experiments in other projects and under old names.
+/// A search finds a physical sample. Its history includes all its experiments
+/// in the requested project, or across projects when no project is specified.
 class SampleProfile {
   const SampleProfile(this.sample, this.records, this.details);
   final LabSample sample;
@@ -21,14 +21,20 @@ class SampleProfile {
   String get latest =>
       '最近实验 · ' + records.first.title + ' · ' + _date(records.first.created);
 
-  static List<SampleProfile> list(LabStore store, RecordSearch search) {
+  static List<SampleProfile> list(
+    LabStore store,
+    RecordSearch search, {
+    String? project,
+  }) {
     final groups = <String, List<LabRecord>>{};
+    final catalog = <String, LabSample>{};
     for (final r in store.records) {
+      if (project != null && r.project != project) continue;
       for (final p in r.participants) {
         groups.putIfAbsent(p.id, () => []).add(r);
+        catalog.putIfAbsent(p.id, () => p);
       }
     }
-    final catalog = {for (final p in store.sampleCatalog) p.id: p};
     final profiles = <SampleProfile>[];
     for (final sample in catalog.values) {
       final records = groups[sample.id];
@@ -64,10 +70,12 @@ class SampleExperiment extends StatefulWidget {
     required this.record,
     required this.sampleId,
     required this.onOpen,
+    this.onPending,
   });
   final LabRecord record;
   final String sampleId;
   final VoidCallback onOpen;
+  final VoidCallback? onPending;
 
   @override
   State<SampleExperiment> createState() => _SampleExperimentState();
@@ -188,7 +196,7 @@ class _SampleExperimentState extends State<SampleExperiment> {
                     ),
                   if (pending > 0)
                     TextButton.icon(
-                      onPressed: widget.onOpen,
+                      onPressed: widget.onPending ?? widget.onOpen,
                       style: TextButton.styleFrom(
                         alignment: Alignment.centerLeft,
                         padding: EdgeInsets.zero,

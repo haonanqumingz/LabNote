@@ -4,8 +4,9 @@ Future<bool> _reviewPhotos(
   BuildContext context,
   LabStore store,
   LabRecord record,
-  List<XFile> picked,
-) async {
+  List<XFile> picked, {
+  String? sampleId,
+}) async {
   return await Navigator.of(context).push<bool>(
         MaterialPageRoute(
           fullscreenDialog: true,
@@ -13,6 +14,7 @@ Future<bool> _reviewPhotos(
             store,
             record,
             picked.map((item) => item.path).toSet().map(File.new).toList(),
+            initialSampleScope(record, sampleId: sampleId),
           ),
         ),
       ) ??
@@ -30,19 +32,18 @@ bool _canAnnotate(LabStore store, LabRecord record, String name) =>
     record.steps.any((step) => step.files.contains(name));
 
 class _PhotoReview extends StatefulWidget {
-  const _PhotoReview(this.store, this.record, this.files);
+  const _PhotoReview(this.store, this.record, this.files, this.initialScope);
   final LabStore store;
   final LabRecord record;
   final List<File> files;
+  final List<String> initialScope;
   @override
   State<_PhotoReview> createState() => _PhotoReviewState();
 }
 
 class _PhotoReviewState extends State<_PhotoReview> {
   late final _photos = [...widget.files];
-  late List<String> _scope = widget.record.participants.length == 1
-      ? [widget.record.participants.single.id]
-      : [];
+  late List<String> _scope = widget.initialScope;
   String _note = '';
   String? _error;
   bool _busy = false;
@@ -121,11 +122,7 @@ class _PhotoReviewState extends State<_PhotoReview> {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 6),
-                        Text(
-                          widget.record.done
-                              ? '照片会保存为一条记录，实验将回到进行中。'
-                              : '所选照片将保存在同一条记录中。',
-                        ),
+                        const Text('所选照片将保存在同一条记录中。'),
                         if (widget.record.participants.length > 1)
                           AbsorbPointer(
                             absorbing: _busy,
@@ -350,14 +347,27 @@ class _Marks extends CustomPainter {
   bool shouldRepaint(_Marks oldDelegate) => true;
 }
 
-Future<ui.Image> _readImage(File file) async {
+/// Keep just a bounded display copy. The original and its metadata stay outside the notebook.
+Future<Uint8List> sampleCoverPng(File file) async {
+  await _checkPhoto(file);
+  final image = await _readImage(file, maxEdge: 960);
+  try {
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) throw const FormatException('无法生成封面。');
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  } finally {
+    image.dispose();
+  }
+}
+
+Future<ui.Image> _readImage(File file, {int maxEdge = 2048}) async {
   final buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
   try {
     final info = await ui.ImageDescriptor.encoded(buffer);
     try {
       // Keep full-resolution measurements in the original. The illustration
       // is a bounded, flattened copy, including for a 50 MP phone image.
-      final factor = math.min(1.0, 2048 / math.max(info.width, info.height));
+      final factor = math.min(1.0, maxEdge / math.max(info.width, info.height));
       final codec = await info.instantiateCodec(
         targetWidth: math.max(1, (info.width * factor).round()),
         targetHeight: math.max(1, (info.height * factor).round()),

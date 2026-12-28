@@ -3,6 +3,11 @@ import { fileIo, picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { FlutterEngine, MethodCall, MethodCallHandler, MethodChannel, MethodResult } from '@ohos/flutter_ohos';
 
+interface ImportCopy {
+  path: string;
+  inode?: bigint;
+}
+
 class PrivatePaths implements MethodCallHandler {
   private context: common.UIAbilityContext;
 
@@ -63,9 +68,15 @@ export class LabNoteDocuments implements MethodCallHandler {
 
   private async transfer(call: MethodCall, result: MethodResult): Promise<void> {
     const importing = call.method === 'open';
+    let imported: ImportCopy | null = null;
     let value: string | null = null;
     try {
-      value = importing ? await this.importBackup() : await this.exportDocument(call);
+      if (importing) {
+        imported = await this.importBackup();
+        value = imported?.path ?? null;
+      } else {
+        value = await this.exportDocument(call);
+      }
     } catch {
       if (!this.disposed) {
         result.error('file', importing ? '读取备份失败，请检查文件和可用空间。' :
@@ -77,8 +88,8 @@ export class LabNoteDocuments implements MethodCallHandler {
     }
     if (!this.disposed) {
       result.success(value);
-    } else if (importing && value !== null) {
-      await this.discardImport(value);
+    } else if (imported !== null) {
+      await this.discardImport(imported);
     }
   }
 
@@ -101,27 +112,36 @@ export class LabNoteDocuments implements MethodCallHandler {
     return uris[0];
   }
 
-  // Only temporary files created by this bridge may be removed here.
-  private async discardImport(path: string): Promise<void> {
+  // A name alone is insufficient if another file appeared while copying.
+  private async matchesImport(temp: ImportCopy): Promise<boolean> {
+    if (temp.inode === undefined) return false;
+    const current = await fileIo.lstat(temp.path);
+    return current.isFile() && current.ino === temp.inode;
+  }
+
+  private async discardImport(temp: ImportCopy): Promise<void> {
     try {
-      await fileIo.unlink(path);
+      if (await this.matchesImport(temp)) await fileIo.unlink(temp.path);
     } catch {
       // The system can evict an application cache file at any time.
     }
   }
 
-  private async importBackup(): Promise<string | null> {
+  private async importBackup(): Promise<ImportCopy | null> {
     const uri = await this.choose(null);
     if (uri === null) return null;
-    const temp = this.context.cacheDir + '/labnote-import-' + util.generateRandomUUID() + '.labnote';
-    if (await fileIo.access(temp)) throw new Error('Temporary file already exists');
+    const temp: ImportCopy = {
+      path: this.context.cacheDir + '/labnote-import-' + util.generateRandomUUID() + '.labnote'
+    };
+    if (await fileIo.access(temp.path)) throw new Error('Temporary file already exists');
     const source = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
     try {
       try {
-        await this.copy(source, temp, true);
+        await this.copy(source, temp);
       } finally {
         await fileIo.close(source);
       }
+      if (!await this.matchesImport(temp)) throw new Error('Temporary copy changed');
       return temp;
     } catch {
       await this.discardImport(temp);
@@ -149,7 +169,7 @@ export class LabNoteDocuments implements MethodCallHandler {
       if (!(await fileIo.stat(source.fd)).isFile()) throw new Error('Invalid source file');
       const uri = await this.choose(name);
       if (uri === null) return null;
-      await this.copy(source, uri, false);
+      await this.copy(source, uri);
       return name;
     } finally {
       await fileIo.close(source);
@@ -157,13 +177,19 @@ export class LabNoteDocuments implements MethodCallHandler {
   }
 
   // Use the temporary picker grant while it is valid. Never return its URI to Dart.
-  private async copy(source: fileIo.File, destination: string, importing: boolean): Promise<void> {
+  private async copy(source: fileIo.File, destination: string | ImportCopy): Promise<void> {
     const size = (await fileIo.stat(source.fd)).size;
     if (size <= 0) throw new Error('Empty document');
-    const mode = importing ? fileIo.OpenMode.CREATE | fileIo.OpenMode.NOFOLLOW : 0;
-    const target = await fileIo.open(destination, fileIo.OpenMode.WRITE_ONLY | mode);
+    const path = typeof destination === 'string' ? destination : destination.path;
+    const mode = typeof destination === 'string' ? 0 : fileIo.OpenMode.CREATE | fileIo.OpenMode.NOFOLLOW;
+    const target = await fileIo.open(path, fileIo.OpenMode.WRITE_ONLY | mode);
     try {
-      if ((await fileIo.stat(target.fd)).size !== 0) throw new Error('Destination exists');
+      const info = await fileIo.stat(target.fd);
+      if (info.size !== 0) throw new Error('Destination exists');
+      if (typeof destination !== 'string') {
+        if (!info.isFile()) throw new Error('Invalid temporary file');
+        destination.inode = info.ino;
+      }
       await fileIo.copyFile(source.fd, target.fd);
       await fileIo.fsync(target.fd);
       if ((await fileIo.stat(target.fd)).size !== size) throw new Error('Incomplete copy');

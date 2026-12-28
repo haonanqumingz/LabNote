@@ -4,35 +4,57 @@
 
 LabNote 是一款面向个人的离线实验记录工具。手机和电脑各自保存一份实验记录，回到同一局域网后可以双向同步。无需注册账号，也无需搭建常驻服务器。仪器导出的原始数据可以留在电脑上。
 
+[在线阅读使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v1.4.0/LabNote-1.4.0-Manual.html)
+
 ## 下载安装
 
 | 平台 | 直接下载 | 如何安装 |
 | --- | --- | --- |
-| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v1.3.0/LabNote-1.3.0-Android.apk) · 78.7 MiB | 在手机上打开 APK，按系统提示安装。 |
-| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v1.3.0/LabNote-1.3.0-Windows-x64.zip) · 14.3 MiB | 完整解压后，进入 `Windows` 文件夹，双击 `LabNote.exe`。请保留同目录的 DLL 和 `data` 文件夹。 |
+| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v1.4.0/LabNote-1.4.0-Android.apk) | 在手机上打开 APK。已有旧版时选「更新」，保留应用数据。 |
+| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v1.4.0/LabNote-1.4.0-Windows-x64.zip) | 完整解压后，进入 `Windows` 文件夹，双击 `LabNote.exe`。请保留同目录的 DLL 和 `data` 文件夹。 |
 
-当前版本 **v1.3.0** · [查看更新说明和文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v1.3.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
+当前版本 **v1.4.0** · [查看更新说明和文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v1.4.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
 
-已有实验记录时，请先[备份两端数据](#备份与换机)。Android 手机请直接覆盖安装，Windows 请先退出旧版，再把新版解压到新目录。建议手机和电脑都更新到 v1.3.0。
+<details>
+<summary>手机扫码下载 Android v1.4.0</summary>
+
+![GitHub 正式版 Android APK 下载二维码](docs/screenshots/android-download.png)
+
+此码只用于下载 APK。设备配对请使用自己电脑上「设备同步」生成的一次性二维码。
+
+</details>
+
+**更新时请保留旧数据。** 先保存草稿，在手机和电脑上分别[备份并校验](#备份与换机)。Android 直接打开本仓库的新版 APK 覆盖安装，无需先卸载。遇到签名冲突或要求先卸载时，请取消安装，保留原应用和备份。Windows 先退出旧版，再将新版解压到新目录，用原来的 Windows 账户打开。核对旧记录和附件后再继续同步。
+
+### v1.4.0 新功能
+
+- **检查更新。** 手机点「备份」→「检查更新」，电脑可直接点顶部「检查更新」。手动检查 GitHub 正式版，确认后下载并校验。Android 由系统确认安装，Windows 自动解压到下载文件夹的新目录，退出旧版后从新目录启动。检查时不会上传实验数据。
+- **随时记录。** 新建实验时可以一起写下第一条观察。去掉开始、结束和自动累计实验时长，旧记录也能直接续写。手机的工艺步骤计时器仍可按需使用。
+- **按样品跟进进度。** Windows 在「样品库」里按项目查看卡片，点开一片只看它的履历，可直接添加记录。样品封面保存在本机，原图请另存。
+- **三步新手引导与离线手册。** 空实验库首次打开时可练习选择样品，示例不会保存。电脑点右上角「使用手册」，手机点首页右上角的问号，随时搜索或重看引导。
 
 ### 平台适配进度
 
 | 平台 | 当前状态 | 验证范围 |
 | --- | --- | --- |
-| Android、Windows | 已发布 v1.3.0 | 可从上表下载安装 |
-| HarmonyOS（鸿蒙） | 原生应用适配中，暂未提供安装包 | 已接入私有存储、文件选择、拍照、相册、录音、播放和扫码。模拟接口测试通过，待原生编译和真机验证 |
+| Android、Windows | 已发布 v1.4.0 | 可从上表下载安装 |
+| HarmonyOS（鸿蒙） | 提供手机 ARM64 工程源码 | 旧版已完成签名验证，v1.4.0 暂未发布安装包，待真机验证 |
 
-v1.3.0 的安装包只面向 Android 和 Windows。鸿蒙工程仍在开发中，暂时没有 HAP 下载。[查看移植进度与验证范围](#鸿蒙开发与验证)
+目前可以直接下载安装 Android 和 Windows 版。鸿蒙版计划通过华为应用市场邀请测试，暂未开放下载。[查看移植进度与验证范围](#鸿蒙开发与验证)
 
 [界面预览](#界面预览) · [记录一次实验](#记录一次实验) · [配对与同步](#配对与同步) · [仪器文件归档](#仪器文件归档) · [备份与换机](#备份与换机) · [从源码运行](#从源码运行)
 
 ## 界面预览
 
-![Windows 端同时展示实验时间线、参与样品和本地归档](docs/screenshots/desktop.png)
+![Windows 端按项目查看样品卡片](docs/screenshots/sample-gallery.png)
 
-| 手机首页 | 单片样品履历 | 仪器数据清单 |
+点开一片样品后可直接追加记录，也可以[查看整个实验的时间线](docs/screenshots/desktop.png)。
+
+![单片样品履历及添加记录入口](docs/screenshots/sample-detail.png)
+
+| 手机首页 | 新手引导 | 搜索离线手册 |
 | :---: | :---: | :---: |
-| ![快速记录、待归档提醒和最近实验](docs/screenshots/mobile.png) | ![追溯 SOI-03 的共同步骤和单片读数](docs/screenshots/lineage-mobile.png) | ![查看待归档的显微镜图像和已归档的测厚文件](docs/screenshots/archive-mobile.png) |
+| ![快速记录、待归档提醒和最近实验](docs/screenshots/mobile.png) | ![练习选择单片和共同步骤](docs/screenshots/guide.png) | ![离线搜索配对步骤](docs/screenshots/manual.png) |
 
 截图来自演示库，样品、读数和实验内容均为虚构数据。
 
@@ -40,7 +62,7 @@ v1.3.0 的安装包只面向 Android 和 Windows。鸿蒙工程仍在开发中�
 
 以两片样品一起做光刻、分别测量膜厚为例。
 
-1. **建一条实验。** 在手机点「新建实验」，选择项目，把 `SOI-03` 和 `SOI-04` 加入参与名单。实验列表可以按项目或时间查看。
+1. **建一条实验。** 在手机首页点「新实验」，选择项目，把 `SOI-03` 和 `SOI-04` 加入参与名单。实验列表可以按项目或时间查看。
 2. **共同步骤只记一次。** 在「记一步」里填写匀胶、曝光和显影参数，选择两片样品。常用工艺可以保存成模板。
 3. **分别记录读数和观察。** 在「实测」里选择一片样品，记录指标、方法、测点、数值和单位。只给 `SOI-04` 拍的显微照片可以单独关联到它。还可以添加语音、计时记录和照片标注。
 4. **回看与导出。** 从样品库打开 `SOI-03`，查看它参与过的实验、共同步骤和单片测量。打开实验报告可以导出 HTML 或 CSV，也可以用浏览器把 HTML 打印成 PDF。
@@ -74,12 +96,12 @@ v1.3.0 的安装包只面向 Android 和 Windows。鸿蒙工程仍在开发中�
 
 同步会传递删除操作。重要实验结束后，建议将以下两部分分别备份到另一台设备或硬盘。
 
-- **实验库**　打开「备份与恢复」→「备份全部实验」，保存 `.labnote` 文件。它包含已保存的记录、照片、录音、模板、回收站、历史版本和仪器文件清单。草稿及设备配对信息留在本机。
+- **实验库**　手机点「备份」，电脑点「备份与恢复」，选择「备份全部实验」，将 `.labnote` 文件保存到应用外，并用「仅校验备份」检查文件。它包含已保存的记录、照片、录音、模板、回收站、历史版本和仪器文件清单。草稿、样品封面和配对信息只留在本机。
 - **仪器原件**　另外复制「仪器原件」目录和所有原位关联的目录。仅靠 `.labnote` 文件无法还原这些原件。
 
 换机后先恢复实验库，再重新定位仪器文件并配对设备。误删的实验和步骤可以从回收站恢复，改错的记录可以查看历史版本。
 
-**从 v1.2.0 升级**时，v1.3.0 会直接打开原来的实验库，沿用同一同步格式。已用独立测试库验证原库打开、备份恢复和两版之间的双向同步。
+**从 v1.2.0 或 v1.3.0 升级**时，v1.4.0 会直接打开原来的实验库，沿用同一同步格式。已用两个旧版分别建立独立测试库，验证原库打开、备份恢复和跨版本双向同步。电脑会按新版格式重新生成实验记录 Markdown 文件。
 
 **从 v1.1.0 或更早版本升级**时，请先备份并升级两端再同步。首次启动会复制并核对旧库，请预留存储空间。Android 必须使用相同签名才能覆盖安装。如果使用自己的签名构建，请先在独立设备或模拟器上试用。
 
@@ -122,24 +144,36 @@ flutter build windows --release
 
 ## 鸿蒙开发与验证
 
-鸿蒙端复用现有的实验、样品、仪器登记和同步逻辑。手机导入备份时先取得私有临时副本，导出时使用系统文件选择器。自动化测试通过模拟系统接口检查文件选择、取消、临时副本清理、备份校验以及 HTML 和 CSV 导出。这些测试运行在开发机上，仍需用真实设备确认权限、文件提供方和网络行为。
+**测试同学**　邀请测试暂未开放。准备参加时，请先在「设置 → 关于手机」查看机型和系统版本。当前工程的最低运行要求为 HarmonyOS 26.0.0（API 26），手机能否安装仍需实测。无需提供账号、验证码或设备序列号。
 
-- [HarmonyOS 工程](ohos/) 使用 [OH-Flutter 3.50.0+ohos-1.4.3](https://gitcode.com/oh-flutter/flutter_flutter/blob/oh-3.50-dev/release-notes/Flutter%203.50.0%2Bohos%201.4.3%20ReleaseNote.md) 的模板。构建目标沿用模板的 26.0.0，设备兼容范围尚待验证。请使用独立的 OH-Flutter 工具链及配套的 DevEco Studio 或命令行工具。其他平台沿用上游 Flutter。
-- [文件选择与目录访问](ohos/entry/src/main/ets/entryability/LabNoteDocuments.ets)、[拍照、相册多选和扫码](ohos/entry/src/main/ets/entryability/LabNoteCapture.ets)、[录音和播放](ohos/entry/src/main/ets/entryability/LabNoteAudio.ets) 均已接入。扫码不可用时，可手动输入电脑地址和配对码。
-- 该版本的 [OH-Flutter 构建工具](https://gitcode.com/oh-flutter/flutter_flutter/blob/bb9d925b9ef471de9a13e266bf6567a390a98d1f/packages/flutter_tools/lib/src/isolated/native_assets/targets.dart) 将 OHOS 以 Linux 目标传入第三方构建钩子。`pubspec.yaml` 为这个目标配置 SQLite 动态加载，[entry 模块](ohos/entry/oh-package.json5) 依赖 `sqlite3-native-library` 3.54.0。此配置在 Linux 主机运行测试时也会使用系统 SQLite。
-- 在独立的 OH-Flutter 工作副本中运行 `flutter pub get` 和 `flutter build hap --debug --no-codesign --target-platform=ohos-arm64` 进行无签名编译。请检查 HAP 内的 `libs/arm64-v8a/libsqlite3.so` 和 `NativeAssetsManifest.json` 中的 SQLite 映射。上机调试要在本地签名，切勿提交密钥或带签名信息的 `build-profile.json5`。先用测试库验证新建、保存、重启、查询、备份恢复与同步。
-- 在项目根目录用 Node.js 24 运行下列测试可检查通道调用、取消、权限拒绝、录音中断和资源释放。测试使用内存模拟的系统接口，尚未经过 ArkTS 编译或鸿蒙模拟器验证。
+收到邀请并安装后，在「备份 → 邀请测试说明」里查看步骤。建议用虚构实验测试拍照、录音、重启后找回记录，以及导出并校验备份。配对会合并双方实验和附件，仅在自己的空白测试库之间尝试。反馈模板只包含版本和空白问题项，请勿发送真实备份、配对码或未遮挡的截图。
+
+**开发与验证**　Windows x64 上使用 [OH-Flutter 3.50.0+ohos-1.4.3](https://gitcode.com/oh-flutter/flutter_flutter/blob/bb9d925b9ef471de9a13e266bf6567a390a98d1f/release-notes/Flutter%203.50.0%2Bohos%201.4.3%20ReleaseNote.md) 和 [华为 Command Line Tools](https://developer.huawei.com/consumer/cn/download/) 26.0.1.450 编译了 v1.3.0+8 手机端 Release 包。以下命令仅生成未签名的构建产物。请在独立的工程副本中使用 OH-Flutter，设置 `DEVECO_SDK_HOME` 指向命令行工具的 `sdk` 目录，并将工具的 `bin`、`tool/node`、`tool/jre/bin` 和 OH-Flutter 的 `bin` 加入当前终端的 PATH。这个 Flutter 版本会将测试依赖 `test_api` 解析为 0.7.12，保留 Android 和 Windows 工程原有的锁文件。
 
 ```sh
+flutter pub get
+flutter build app --release --no-codesign --target-platform=ohos-arm64 --no-pub
+```
+
+- [鸿蒙工程](ohos/) 的 Release 配置只打包 ARM64。检查 `build/ohos/app/ohos-default-unsigned.app` 内的 `entry-default.hap`，确认 `libs/arm64-v8a/` 包含 `libapp.so`、`libflutter.so` 和 `libsqlite3.so`。已核对数据库的 ARM64 架构、主要函数和 `NativeAssetsManifest.json` 中 `ohos_arm64` 的动态加载路径。
+- [OH-Flutter 构建钩子](https://gitcode.com/oh-flutter/flutter_flutter/blob/bb9d925b9ef471de9a13e266bf6567a390a98d1f/packages/flutter_tools/lib/src/isolated/native_assets/targets.dart) 将 OHOS 以 Linux 目标传入第三方构建脚本。`pubspec.yaml` 为此配置 SQLite 动态加载，Linux 主机测试也会使用系统 SQLite。[entry 模块](ohos/entry/oh-package.json5) 引入 `sqlite3-native-library` 3.54.0，它使用字节码 HAR，需在[工程配置](ohos/build-profile.json5)开启 `useNormalizedOHMUrl`。
+- [文件选择与目录访问](ohos/entry/src/main/ets/entryability/LabNoteDocuments.ets)、[拍照、相册多选和扫码](ohos/entry/src/main/ets/entryability/LabNoteCapture.ets)、[录音和播放](ohos/entry/src/main/ets/entryability/LabNoteAudio.ets) 已通过 ArkTS 编译。用 Node.js 24 在开发机上运行下列模拟测试，检查通道调用、取消、权限拒绝、录音中断和文件清理。仍需在真机上验证数据库读写、权限、备份恢复及与 Windows 的局域网同步。
+
+```sh
+node test/harmony_documents_test.cjs
 node test/harmony_capture_test.cjs
 node test/harmony_audio_test.cjs
 ```
+
+维护者曾为 v1.3.0 的鸿蒙包 `org.labnote.mobile` 单独完成[发布签名](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/ide-hmos-publish-app/)。华为 SDK 的 `verify-app` 和 `verify-profile` 已分别核对该版本的 `.app` 和独立 `.hap`。两者使用应用市场发布 Profile，测试同学需等 [AppGallery 邀请测试](https://developer.huawei.com/consumer/cn/doc/app/agc-help-invite-test-overview-0000002287701773/)审核通过后再从邀请入口安装。签名密钥和口令未纳入仓库。
 
 ## 源码导航
 
 | 功能 | 主要文件 |
 | --- | --- |
 | 应用入口与两端界面 | [main.dart](lib/main.dart) · [mobile.dart](lib/mobile.dart) · [desktop.dart](lib/desktop.dart) |
+| 样品卡片与新手引导 | [desktop_sample_library.dart](lib/desktop_sample_library.dart) · [help.dart](lib/help.dart) · [手册正文](docs/manual.md) |
+| 版本检查与下载 | [updates.dart](lib/updates.dart) · [update_dialog.dart](lib/update_dialog.dart) |
 | 实验、样品与本机数据 | [model.dart](lib/model.dart) · [sample_data.dart](lib/sample_data.dart) · [migration.dart](lib/migration.dart) |
 | 设备同步 | [sync_channel.dart](lib/sync_channel.dart) · [auto_sync.dart](lib/auto_sync.dart) |
 | 仪器原件与归档 | [instrument_archive.dart](lib/instrument_archive.dart) · [instrument_io.dart](lib/instrument_io.dart) |

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'actions.dart';
 import 'backup_page.dart';
 import 'drafts.dart';
+import 'help.dart';
 import 'history.dart';
 import 'instrument_mobile.dart';
 import 'experiment_groups.dart';
@@ -46,8 +47,6 @@ String _pad(int value) => value.toString().padLeft(2, '0');
 String _time(DateTime d) => '${_pad(d.hour)}:${_pad(d.minute)}';
 String _date(DateTime d) =>
     '${d.year == DateTime.now().year ? '' : '${d.year} 年 '}${d.month} 月 ${d.day} 日';
-String _elapsed(Duration value) =>
-    '${_pad(value.inHours)}:${_pad(value.inMinutes % 60)}:${_pad(value.inSeconds % 60)}';
 bool _isPhoto(String filename) => RegExp(
   r'[.](jpe?g|png|webp|heic|heif|gif|bmp)$',
   caseSensitive: false,
@@ -71,8 +70,13 @@ PopupMenuItem<String> _deleteItem(BuildContext context, String label) {
 }
 
 class MobileShell extends StatefulWidget {
-  const MobileShell({super.key, required this.store});
+  const MobileShell({
+    super.key,
+    required this.store,
+    this.guideOnLaunch = false,
+  });
   final LabStore store;
+  final bool guideOnLaunch;
 
   @override
   State<MobileShell> createState() => _MobileShellState();
@@ -93,6 +97,9 @@ class _MobileShellState extends State<MobileShell> {
   @override
   void initState() {
     super.initState();
+    if (widget.guideOnLaunch) {
+      offerIntroduction(context, store, desktop: false, onNew: _new);
+    }
     if (LabPlatform.current.mobile) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_recoverMedia());
@@ -166,18 +173,6 @@ class _MobileShellState extends State<MobileShell> {
     }
   }
 
-  Future<void> _toggle() async {
-    try {
-      await store.toggleDone();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('未能更新实验状态：$e')));
-      }
-    }
-  }
-
   Future<void> _quick(String kind) async {
     if (kind == 'templates') {
       final previous = store.current;
@@ -189,9 +184,11 @@ class _MobileShellState extends State<MobileShell> {
       }
       return;
     }
-    if (store.current == null || (store.current!.done && kind != 'timer')) {
+    if (store.current == null) {
       await _new();
-      if (!mounted || store.current == null || store.current!.done) return;
+      if (!mounted || store.current == null || _detailId != store.current!.id)
+        return;
+      if (kind == 'note' && store.current!.steps.isNotEmpty) return;
     }
     final id = store.current!.id;
     final added = switch (kind) {
@@ -313,8 +310,6 @@ class _MobileShellState extends State<MobileShell> {
                       openTemplates(context, store);
                     case 'photos':
                       importPhotos(context, store);
-                    case 'toggle':
-                      _toggle();
                     case 'sync':
                       showSync(context, store);
                     case 'trash':
@@ -327,10 +322,6 @@ class _MobileShellState extends State<MobileShell> {
                 },
                 itemBuilder: (_) => [
                   const PopupMenuItem(value: 'edit', child: Text('编辑实验信息')),
-                  PopupMenuItem(
-                    value: 'toggle',
-                    child: Text(record.done ? '继续实验' : '结束实验'),
-                  ),
                   const PopupMenuItem(value: 'photos', child: Text('从相册导入')),
                   const PopupMenuItem(value: 'templates', child: Text('工艺模板')),
                   const PopupMenuItem(value: 'copy', child: Text('新建相似实验')),
@@ -341,7 +332,12 @@ class _MobileShellState extends State<MobileShell> {
                   _deleteItem(context, '删除实验'),
                 ],
               )
-            else if (_tab == 0)
+            else if (_tab == 0) ...[
+              IconButton(
+                tooltip: '使用手册',
+                onPressed: () => openManual(context, desktop: false),
+                icon: const Icon(Icons.help_outline),
+              ),
               TextButton(
                 onPressed: () => showSync(context, store),
                 child: ConstrainedBox(
@@ -356,8 +352,8 @@ class _MobileShellState extends State<MobileShell> {
                         : _Tone.amber,
                   ),
                 ),
-              )
-            else ...[
+              ),
+            ] else ...[
               if (_tab == 1)
                 TextButton.icon(
                   onPressed: () => openTrash(context, store),
@@ -600,7 +596,7 @@ class _MobileShellState extends State<MobileShell> {
               dateGrouped
                   ? _time(r.created.toLocal())
                   : _date(r.created.toLocal()),
-              r.done ? '已完成' : '进行中',
+              '${r.steps.length} 条记录',
             ].where((s) => s.isNotEmpty).join(' · '),
             style: _sub(context),
           ),
@@ -893,20 +889,9 @@ class _MobileShellState extends State<MobileShell> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    r.title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 22,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _Badge(r.done ? '已完成' : '进行中'),
-              ],
+            Text(
+              r.title,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 22),
             ),
             const SizedBox(height: 9),
             Wrap(
@@ -1013,20 +998,16 @@ class _MobileShellState extends State<MobileShell> {
             constraints: const BoxConstraints(maxWidth: 720),
             child: Row(
               children: [
-                if (!r.done) ...[
-                  item(Icons.camera_alt_outlined, '拍照', 'photo'),
-                  item(Icons.mic_none_outlined, '语音', 'audio'),
-                  item(Icons.straighten_outlined, '实测', 'measurement'),
-                ],
-                if (!r.done || timerLabel != '计时') ...[
-                  item(Icons.timer_outlined, timerLabel, 'timer'),
-                  const SizedBox(width: 6),
-                ],
+                item(Icons.camera_alt_outlined, '拍照', 'photo'),
+                item(Icons.mic_none_outlined, '语音', 'audio'),
+                item(Icons.straighten_outlined, '实测', 'measurement'),
+                item(Icons.timer_outlined, timerLabel, 'timer'),
+                const SizedBox(width: 6),
                 Expanded(
                   flex: 5,
                   child: FilledButton.icon(
-                    icon: Icon(r.done ? Icons.refresh : Icons.add),
-                    label: Text(r.done ? '继续实验' : '记一步'),
+                    icon: const Icon(Icons.add),
+                    label: const Text('记一步'),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(0, 48),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1036,7 +1017,7 @@ class _MobileShellState extends State<MobileShell> {
                       backgroundColor: _teal,
                       foregroundColor: Colors.white,
                     ),
-                    onPressed: r.done ? _toggle : () => _quick('note'),
+                    onPressed: () => _quick('note'),
                   ),
                 ),
               ],
@@ -1095,7 +1076,6 @@ class _Cover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = record;
-    final active = r != null && !r.done;
     final info = r == null
         ? '照片、语音和工艺参数'
         : [r.sampleLabel, r.project].where((s) => s.isNotEmpty).join(' · ');
@@ -1138,34 +1118,14 @@ class _Cover extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         const Icon(
-                          Icons.circle,
-                          size: 8,
-                          color: Color(0xff85efc3),
+                          Icons.menu_book_outlined,
+                          size: 15,
+                          color: Color(0xffb8e7d9),
                         ),
                         Text(
-                          r == null
-                              ? '本地实验记录本'
-                              : active
-                              ? '进行中'
-                              : '已完成',
+                          r == null ? '本地实验记录本' : _date(r.created.toLocal()),
                         ),
-                        if (active)
-                          StreamBuilder<int>(
-                            stream: Stream.periodic(
-                              const Duration(seconds: 1),
-                              (i) => i,
-                            ),
-                            builder: (_, _) {
-                              final age = DateTime.now().difference(r.created);
-                              return Text(
-                                age.isNegative
-                                    ? _date(r.created.toLocal())
-                                    : _elapsed(age),
-                              );
-                            },
-                          )
-                        else if (r != null)
-                          Text(_date(r.created.toLocal())),
+                        if (r != null) Text('${r.steps.length} 条记录'),
                       ],
                     ),
                   ),
@@ -1203,13 +1163,7 @@ class _Cover extends StatelessWidget {
                     onPressed: onTap,
                     iconAlignment: IconAlignment.end,
                     icon: const Icon(Icons.arrow_forward, size: 17),
-                    label: Text(
-                      r == null
-                          ? '开始记录'
-                          : active
-                          ? '继续记录'
-                          : '查看记录',
-                    ),
+                    label: Text(r == null ? '新建记录' : '继续记录'),
                   ),
                 ],
               ),

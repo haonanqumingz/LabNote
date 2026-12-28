@@ -119,7 +119,7 @@ void main() {
     await tap(t, '继续填写');
     expect(value(t, '批次'), 'B-1');
     expect(value(t, '实验结论'), '边缘偏薄');
-    await tap(t, '开始实验');
+    await tap(t, '保存记录');
     final record = store.records.single;
     expect(record.sample, 'A');
     expect(record.otherSamples, ['B', 'C', 'D', 'E', 'F']);
@@ -165,7 +165,7 @@ void main() {
       await leave(t);
       await tap(t, '相似');
       await tap(t, '继续填写');
-      await tap(t, '开始实验');
+      await tap(t, '保存记录');
       final copy = store.current!;
       expect(copy.id, isNot(original.id));
       expect(copy.samples, ['C']);
@@ -247,7 +247,7 @@ void main() {
     await tap(t, '测试温度');
     await type(t, '实验名称 *', '实验乙');
     await type(t, '样品编号 *', 'D');
-    await tap(t, '开始实验');
+    await tap(t, '保存记录');
     await type(t, '温度 (℃)', '26');
     await tap(t, '保存记录');
     expect(store.current!.steps.single.fields, {'温度 (℃)': '26'});

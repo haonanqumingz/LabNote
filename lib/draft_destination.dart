@@ -80,7 +80,6 @@ Future<LabRecord?> chooseDraftDestination(
                   Text(
                     '${record.title} · ${record.sampleLabel}（${record.project}）',
                   ),
-                  if (record.done) const Text('保存后实验将回到进行中。'),
                 ],
               ],
             ),

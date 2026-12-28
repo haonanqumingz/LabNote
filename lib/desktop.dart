@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 
 import 'actions.dart';
 import 'backup_page.dart';
+import 'desktop_sample_library.dart';
+import 'desktop_samples.dart';
 import 'drafts.dart';
+import 'help.dart';
 import 'history.dart';
 import 'instrument_desktop.dart';
 import 'instrument_mobile.dart' show editInstrument;
@@ -14,6 +17,7 @@ import 'model.dart';
 import 'record_search.dart';
 import 'report.dart';
 import 'sample_lineage.dart';
+import 'update_dialog.dart';
 
 enum _Page { record, experiments, samples }
 
@@ -35,8 +39,9 @@ const _projectColors = [Color(0xff219980), Color(0xff8773ca), Color(0xffdc9637)]
 
 /// The desktop shell shares the selected experiment and editor with Android.
 class DesktopShell extends StatefulWidget {
-  const DesktopShell({super.key, required this.store});
+  const DesktopShell({super.key, required this.store, this.guideOnLaunch = false});
   final LabStore store;
+  final bool guideOnLaunch;
 
   @override
   State<DesktopShell> createState() => _DesktopShellState();
@@ -49,11 +54,34 @@ class _DesktopShellState extends State<DesktopShell> {
   _Tab _tab = _Tab.steps;
   String? _project;
   String? _sample;
+  // The inspector can preview a sample even when the timeline shows all steps.
   String? _focusedId;
+  String? _cardId;
+
+  void _showSample(String? id) {
+    setState(() {
+      _cardId = id;
+      _focusedId = id;
+      if (_tab == _Tab.files) _tab = _Tab.steps;
+    });
+  }
 
   LabSample? _focused(LabRecord r) =>
       r.participants.where((p) => p.id == _focusedId).firstOrNull ?? r.participants.firstOrNull;
   String _query = '';
+  String _libraryQuery = '';
+
+  void _library() => _go(_Page.samples, project: _project ?? store.current?.project);
+
+  void _expand(String? id) {
+    setState(() {
+      _sample = id;
+      _query = '';
+      _filter = RecordFilter.all;
+      _collapsed.clear();
+    });
+  }
+
   RecordFilter _filter = RecordFilter.all;
   bool _json = false;
   String? _lastOpenId;
@@ -76,12 +104,29 @@ class _DesktopShellState extends State<DesktopShell> {
   void initState() {
     super.initState();
     _lastOpenId = store.current?.id;
+    if (widget.guideOnLaunch) {
+      offerIntroduction(context, store, desktop: true, onNew: _new);
+    }
   }
 
   @override
   void didUpdateWidget(DesktopShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final selected = store.current?.id;
+    final current = store.current;
+    final selected = current?.id;
+    if (_lastOpenId != selected || current?.participants.any((p) => p.id == _focusedId) != true) {
+      _focusedId = null;
+      _cardId = null;
+    }
+    if ((current?.participants.length ?? 0) < 2) _cardId = null;
+    if (_sample != null &&
+        !store.records.any(
+          (r) =>
+              (_project == null || r.project == _project) &&
+              r.participants.any((p) => p.id == _sample),
+        )) {
+      _sample = null;
+    }
     // A sync may remove the open experiment and select a different one.
     // Require a fresh choice before editing or adding steps to that fallback.
     if (_lastOpenId != null &&
@@ -103,16 +148,23 @@ class _DesktopShellState extends State<DesktopShell> {
     String? project,
     String? sample,
     bool json = false,
+    bool fromHistory = false,
   }) {
     _scaffold.currentState?.closeDrawer();
     setState(() {
+      if (page != _Page.record || _page != page || _lastOpenId != store.current?.id) {
+        _focusedId = fromHistory ? _sample : null;
+        // Global sample history opens the original, including pending attributions.
+        _cardId = _project != null && (store.current?.participants.length ?? 0) > 1
+            ? _focusedId
+            : null;
+      }
       _page = page;
       if (page == _Page.record) _lastOpenId = store.current?.id;
       _tab = tab;
       _project = project;
-      if (page == _Page.record && _sample != null) _focusedId = _sample;
-      if (page != _Page.record) _focusedId = null;
       _sample = sample;
+      _libraryQuery = '';
       _query = '';
       _filter = RecordFilter.all;
       _collapsed.clear();
@@ -129,14 +181,43 @@ class _DesktopShellState extends State<DesktopShell> {
   Future<void> _templates() async {
     _scaffold.currentState?.closeDrawer();
     final previous = store.current;
-    await openTemplates(context, store);
+    await openTemplates(context, store, sampleId: _cardId);
     if (mounted && store.current != null && previous?.revision != store.current!.revision)
       _go(_Page.record);
   }
 
   Future<void> _add() async {
-    final saved = await editStep(context, store);
+    final saved = await editStep(context, store, sampleId: _cardId);
     if (mounted && saved) _go(_Page.record);
+  }
+
+  Future<void> _addForSample(SampleProfile profile) async {
+    final choices = profile.records;
+    final sample = profile.sample;
+    final target = choices.length == 1
+        ? choices.single
+        : await showDialog<LabRecord>(
+            context: context,
+            builder: (dialog) => SimpleDialog(
+              title: Text('为 ${sample.label} 选择实验'),
+              children: [
+                for (final r in choices)
+                  ListTile(
+                    title: Text(r.title),
+                    subtitle: Text([r.project, _date(r.created), _clock(r.created)].join(' · ')),
+                    onTap: () => Navigator.pop(dialog, r),
+                  ),
+              ],
+            ),
+          );
+    if (!mounted || target == null || _sample != sample.id) return;
+    if (!store.records.any((r) => r.id == target.id && r.revision == target.revision)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('实验已变化，请重新选择。')));
+      return;
+    }
+    final saved = await editStep(context, store, target: target, sampleId: sample.id);
+    if (!mounted || !saved || _sample != sample.id) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已保存到「${target.title}」')));
   }
 
   void _sync() {
@@ -229,6 +310,24 @@ class _DesktopShellState extends State<DesktopShell> {
                       Expanded(
                         child: Text('实验记录本', style: _small, overflow: TextOverflow.ellipsis),
                       ),
+                      if (!drawer)
+                        TextButton.icon(
+                          onPressed: () => checkForUpdates(context),
+                          icon: const Icon(Icons.system_update_alt, size: 18),
+                          label: const Text('检查更新'),
+                        ),
+                      if (drawer)
+                        IconButton(
+                          tooltip: '使用手册',
+                          onPressed: () => openManual(context, desktop: true),
+                          icon: const Icon(Icons.help_outline),
+                        )
+                      else
+                        TextButton.icon(
+                          onPressed: () => openManual(context, desktop: true),
+                          icon: const Icon(Icons.help_outline, size: 18),
+                          label: const Text('使用手册'),
+                        ),
                       if (drawer)
                         IconButton(tooltip: '新建实验', onPressed: _new, icon: const Icon(Icons.add)),
                     ],
@@ -445,8 +544,8 @@ class _DesktopShellState extends State<DesktopShell> {
                 item(
                   '样品库',
                   Icons.layers_outlined,
-                  () => _go(_Page.samples),
-                  _page == _Page.samples || _sample != null,
+                  _library,
+                  _page == _Page.samples || (_project == null && _sample != null),
                 ),
                 item('草稿箱', Icons.drafts_outlined, () {
                   _scaffold.currentState?.closeDrawer();
@@ -476,8 +575,8 @@ class _DesktopShellState extends State<DesktopShell> {
                     item(
                       projects[i],
                       Icons.square_rounded,
-                      () => _go(_Page.experiments, project: projects[i]),
-                      _project == projects[i],
+                      () => _go(_Page.samples, project: projects[i]),
+                      _project == projects[i] && _page == _Page.experiments,
                       dot: _projectColors[i % _projectColors.length],
                     ),
                 ],
@@ -497,7 +596,7 @@ class _DesktopShellState extends State<DesktopShell> {
     _Page.record => store.current?.project ?? '实验记录',
     _Page.samples => '样品库',
     _Page.experiments =>
-      _project ??
+      (_project == '' ? '未分组' : _project) ??
           (_sample == null
               ? '全部实验'
               : store.sampleCatalog.where((s) => s.id == _sample).firstOrNull?.label ?? '样品履历'),
@@ -594,14 +693,20 @@ class _DesktopShellState extends State<DesktopShell> {
                       const Icon(Icons.download_rounded, size: 17),
                       const SizedBox(width: 6),
                     ],
-                    const Text('导出'),
+                    Text(_cardId != null && !narrow ? '导出整个实验' : '导出'),
                     const Icon(Icons.expand_more, size: 16),
                   ],
                 ),
               ),
             ),
             _deleteButton(r),
-          ] else if (r != null && r.id == _lastOpenId)
+          ] else if (_page == _Page.samples && _sample != null)
+            TextButton.icon(
+              onPressed: () => _expand(null),
+              icon: const Icon(Icons.arrow_back, size: 16),
+              label: const Text('返回样品库'),
+            )
+          else if (r != null && r.id == _lastOpenId)
             TextButton.icon(
               onPressed: () => _go(_Page.record),
               icon: const Icon(Icons.arrow_back, size: 16),
@@ -654,37 +759,57 @@ class _DesktopShellState extends State<DesktopShell> {
   Widget _collection() {
     final active = store.records;
     final search = RecordSearch(_query);
-    final profiles = _page == _Page.samples || _sample != null
-        ? SampleProfile.list(store, _page == _Page.samples ? search : RecordSearch(''))
+    final library = _page == _Page.samples;
+    final profiles = library || _sample != null
+        ? SampleProfile.list(store, RecordSearch(_libraryQuery), project: _project)
         : const <SampleProfile>[];
     final profile = profiles.where((p) => p.sample.id == _sample).firstOrNull;
     final filterEmpty =
         (_project != null && !active.any((r) => r.project == _project)) ||
         (_sample != null && profile == null);
-    final records = active.where((r) {
-      if (_project != null && _project != r.project) return false;
+    final inProject = _project == null ? active : active.where((r) => r.project == _project);
+    final records = (profile?.records ?? inProject).where((r) {
       if (_sample != null && !r.participants.any((p) => p.id == _sample)) return false;
       return _filter.accepts(r, sampleId: _sample) && search.matches(r, identity: profile?.sample);
     });
-    final byProject = _page == _Page.experiments && store.byProject;
+    final byProject = store.byProject;
     final rows = <(ExperimentGroup, LabRecord?)>[
-      if (_page == _Page.experiments)
+      if (!library || profile != null)
         for (final group in groupExperiments(records, byProject: byProject)) ...[
           (group, null),
           if (!_collapsed.contains((byProject, group.title)))
             for (final record in group.records) (group, record),
         ],
     ];
-    final count = switch (_page) {
-      _Page.samples => profiles.length,
-      _ => rows.length,
-    };
-    return ListView.builder(
-      key: ValueKey((_page, _project, _sample)),
-      padding: const EdgeInsets.all(23),
+    final count = rows.length;
+    final list = SliverList.builder(
+      key: ValueKey(_sample),
       itemCount: count + 1,
       itemBuilder: (context, i) {
         if (i == 0) {
+          final searchField = TextFormField(
+            initialValue: _query,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search, size: 19),
+              hintText: library ? '在该样品的记录中搜索' : '搜索实验、样品、参数或随记',
+              suffixIcon: FilterMenu(
+                value: _filter,
+                changed: (f) => setState(() {
+                  _filter = f;
+                  _collapsed.clear();
+                }),
+              ),
+              hintStyle: _small,
+              filled: true,
+              fillColor: _base,
+              isDense: true,
+              border: const OutlineInputBorder(borderRadius: _corners, borderSide: BorderSide.none),
+            ),
+            onChanged: (value) => setState(() {
+              _query = value.trim().toLowerCase();
+              _collapsed.clear();
+            }),
+          );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -696,49 +821,29 @@ class _DesktopShellState extends State<DesktopShell> {
                   spacing: 12,
                   runSpacing: 8,
                   children: [
-                    Text(_title, style: _heading.copyWith(fontSize: 23)),
-                    if (_page == _Page.experiments) ExperimentViewToggle(store: store),
+                    Text(
+                      library ? '实验记录' : _title,
+                      style: _heading.copyWith(fontSize: library ? 19 : 23),
+                    ),
+                    if (library && profile != null)
+                      FilledButton.icon(
+                        onPressed: () => _addForSample(profile),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('添加记录'),
+                      ),
+                    if (library) SizedBox(width: 270, child: searchField),
+                    ExperimentViewToggle(store: store),
                   ],
                 ),
               ),
               const SizedBox(height: 10),
-              if (profile != null)
+              if (!library && profile != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Text('样品履历 · ' + profile.details, style: _small),
                 ),
-              if (active.isNotEmpty && !filterEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: TextFormField(
-                    initialValue: _query,
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search, size: 19),
-                      hintText: _page == _Page.samples ? '搜索样品、批次或项目' : '搜索实验、样品、参数或随记',
-                      suffixIcon: _page == _Page.experiments
-                          ? FilterMenu(
-                              value: _filter,
-                              changed: (f) => setState(() {
-                                _filter = f;
-                                _collapsed.clear();
-                              }),
-                            )
-                          : null,
-                      hintStyle: _small,
-                      filled: true,
-                      fillColor: _base,
-                      isDense: true,
-                      border: const OutlineInputBorder(
-                        borderRadius: _corners,
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                    onChanged: (value) => setState(() {
-                      _query = value.trim().toLowerCase();
-                      _collapsed.clear();
-                    }),
-                  ),
-                ),
+              if (!library && active.isNotEmpty && !filterEmpty)
+                Padding(padding: const EdgeInsets.only(bottom: 10), child: searchField),
               if (_filter != RecordFilter.all)
                 InputChip(
                   label: Text(_filter.label),
@@ -755,8 +860,6 @@ class _DesktopShellState extends State<DesktopShell> {
                       ? '该样品暂无实验记录。'
                       : _project != null
                       ? '该项目暂无实验记录。'
-                      : _page == _Page.samples
-                      ? '暂无关联实验的样品。'
                       : '暂无实验记录',
                   style: _small,
                 ),
@@ -780,34 +883,25 @@ class _DesktopShellState extends State<DesktopShell> {
                   ],
                 ),
               ],
-              const SizedBox(height: 15),
+              if (!library) const SizedBox(height: 15),
             ],
           );
         }
         i--;
-        if (_page == _Page.samples) {
-          final entry = profiles[i];
-          return KeyedSubtree(
-            key: ValueKey(entry.sample.id),
-            child: _choice(
-              entry.sample.label,
-              entry.records.length.toString() + ' 项实验 · ' + entry.details + '\n' + entry.latest,
-              _node('sample'),
-              () => _go(_Page.experiments, sample: entry.sample.id),
-            ),
-          );
-        }
         final (group, r) = rows[i];
         if (r == null) return _groupHeader(group, byProject: byProject);
         if (profile != null) {
+          void open({required bool filtered}) {
+            store.select(r.id);
+            if (store.current?.id == r.id) _go(_Page.record, fromHistory: filtered);
+          }
+
           return SampleExperiment(
             key: ValueKey((r.id, profile.sample.id)),
             record: r,
             sampleId: profile.sample.id,
-            onOpen: () {
-              store.select(r.id);
-              if (store.current?.id == r.id) _go(_Page.record);
-            },
+            onOpen: () => open(filtered: true),
+            onPending: () => open(filtered: false),
           );
         }
         return _choice(
@@ -817,7 +911,7 @@ class _DesktopShellState extends State<DesktopShell> {
             if (r.batch.isNotEmpty) r.batch,
             if (byProject) _date(r.created) else r.project,
             _clock(r.created),
-            r.done ? '已完成' : '进行中',
+            '${r.steps.length} 条记录',
           ].where((s) => s.isNotEmpty).join(' · '),
           _node('note'),
           () {
@@ -827,6 +921,24 @@ class _DesktopShellState extends State<DesktopShell> {
           trailing: _deleteButton(r),
         );
       },
+    );
+    if (library) {
+      return DesktopSampleLibrary(
+        store: store,
+        project: _project,
+        onProject: (value) => _go(_Page.samples, project: value),
+        onList: () => _go(_Page.experiments, project: _project),
+        query: _libraryQuery,
+        onSearch: (value) => setState(() => _libraryQuery = value),
+        profiles: profiles,
+        selected: profile,
+        onSelect: _expand,
+        history: list,
+      );
+    }
+    return CustomScrollView(
+      key: ValueKey((_project, _sample)),
+      slivers: [SliverPadding(padding: const EdgeInsets.all(23), sliver: list)],
     );
   }
 
@@ -910,7 +1022,12 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Widget _document(LabRecord r) {
-    final files = r.steps.expand((s) => s.files).toList();
+    final selected = r.participants.where((p) => p.id == _cardId).firstOrNull;
+    final steps = selected == null
+        ? r.steps
+        : r.steps.where((s) => s.sampleIds.contains(selected.id)).toList();
+    final mediaSteps = steps.where((step) => step.files.isNotEmpty).toList();
+    final fileCount = mediaSteps.fold<int>(0, (count, step) => count + step.files.length);
     final narrow = MediaQuery.sizeOf(context).width < 535;
     final title = Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -931,25 +1048,6 @@ class _DesktopShellState extends State<DesktopShell> {
           tooltip: '新建相似实验',
           onPressed: () => _new(r),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(color: _tint, borderRadius: _corners),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                r.done ? Icons.check_circle_outline : Icons.circle,
-                size: r.done ? 14 : 7,
-                color: _accent,
-              ),
-              const SizedBox(width: 5),
-              Text(
-                r.done ? '已完成' : '进行中',
-                style: _small.copyWith(color: _accent, fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-        ),
       ],
     );
     final intro = Wrap(
@@ -958,7 +1056,7 @@ class _DesktopShellState extends State<DesktopShell> {
       children: [
         for (final (icon, text) in [
           (Icons.calendar_today_outlined, _date(r.created)),
-          (Icons.access_time_rounded, '${_clock(r.created)} 开始'),
+          (Icons.access_time_rounded, _clock(r.created)),
         ])
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -969,7 +1067,7 @@ class _DesktopShellState extends State<DesktopShell> {
             ],
           ),
         if (r.batch.isNotEmpty) Text('批次 ' + r.batch, style: _small),
-        for (final sample in r.participants)
+        if (r.participants case [final sample])
           _link(
             Icons.layers_outlined,
             sample.label,
@@ -979,6 +1077,7 @@ class _DesktopShellState extends State<DesktopShell> {
       ],
     );
     final tabs = Container(
+      width: double.infinity,
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: _line)),
       ),
@@ -987,8 +1086,8 @@ class _DesktopShellState extends State<DesktopShell> {
         children: [
           for (final (tab, label) in [
             (_Tab.steps, '实验记录'),
-            (_Tab.attachments, '附件 ${files.length}'),
-            (_Tab.files, '本地文件'),
+            (_Tab.attachments, '附件 $fileCount'),
+            (_Tab.files, selected == null ? '本地文件' : '整个实验的文件'),
           ])
             Semantics(
               selected: _tab == tab,
@@ -1018,26 +1117,25 @@ class _DesktopShellState extends State<DesktopShell> {
           TextButton.icon(
             onPressed: () => openInstrumentDesktop(context, store, record: r),
             icon: const Icon(Icons.inventory_2_outlined, size: 18),
-            label: const Text('仪器数据'),
+            label: Text(selected == null ? '仪器数据' : '本实验仪器数据'),
           ),
-          if (!r.done && _tab == _Tab.steps)
+          if (_tab == _Tab.steps)
             TextButton.icon(
               onPressed: () =>
-                  editStep(context, store, kind: 'measurement', sampleId: _focused(r)?.id),
+                  editStep(context, store, kind: 'measurement', sampleId: selected?.id),
               icon: const Icon(Icons.straighten_outlined, size: 18),
               label: const Text('逐片实测'),
             ),
         ],
       ),
     );
-    final mediaSteps = r.steps.where((step) => step.files.isNotEmpty).toList();
     return ListView.builder(
-      key: ValueKey((r.id, _tab, _json)),
+      key: ValueKey((r.id, _tab, _json, selected?.id)),
       padding: EdgeInsets.symmetric(vertical: 22, horizontal: narrow ? 14 : 25),
       itemCount:
           2 +
           switch (_tab) {
-            _Tab.steps => r.steps.length,
+            _Tab.steps => steps.length,
             _Tab.attachments => mediaSteps.length,
             _Tab.files => 0,
           },
@@ -1049,8 +1147,18 @@ class _DesktopShellState extends State<DesktopShell> {
               title,
               const SizedBox(height: 7),
               intro,
-              if (_tab == _Tab.steps) ExperimentSummary(r),
-              const SizedBox(height: 8),
+              if (_tab == _Tab.steps && selected == null) ExperimentSummary(r),
+              if (r.participants.length > 1)
+                DesktopSampleCards(
+                  records: [r],
+                  selectedId: selected?.id,
+                  onChanged: _showSample,
+                  onHistory: selected == null || r.project.isEmpty
+                      ? null
+                      : () => _go(_Page.samples, project: r.project, sample: selected.id),
+                )
+              else
+                const SizedBox(height: 8),
               tabs,
               const SizedBox(height: 18),
             ],
@@ -1067,11 +1175,15 @@ class _DesktopShellState extends State<DesktopShell> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   OutlinedButton.icon(
-                    onPressed: () => importPhotos(context, store),
+                    onPressed: () => importPhotos(context, store, sampleId: selected?.id),
                     icon: const Icon(Icons.add_photo_alternate_outlined, size: 17),
                     label: const Text('添加照片'),
                   ),
-                  if (files.isEmpty) Text('这次实验还没有附件。', style: _small),
+                  if (fileCount == 0)
+                    Text(
+                      selected == null ? '这次实验还没有附件。' : '${selected.label} 还没有附件。',
+                      style: _small,
+                    ),
                 ],
               ),
             );
@@ -1090,51 +1202,32 @@ class _DesktopShellState extends State<DesktopShell> {
             ),
           );
         }
-        if (i <= r.steps.length) {
-          final step = r.steps[i - 1];
+        if (i <= steps.length) {
+          final step = steps[i - 1];
           final day = !DateUtils.isSameDay(step.time.toLocal(), r.created.toLocal());
-          return _milestone(r, step, i < r.steps.length, day);
+          return _milestone(r, step, i < steps.length, day);
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (r.steps.isEmpty) ...[
-              if (r.deletedSteps.isNotEmpty)
+            if (steps.isEmpty) ...[
+              if (selected != null)
+                Text('${selected.label} 还没有实验记录。', style: _small)
+              else if (r.deletedSteps.isNotEmpty)
                 _link(Icons.restore_from_trash_outlined, '查看已删除的记录', _trash)
               else
                 Text('还没有实验步骤，可以写随记或使用工艺模板。', style: _small),
               const SizedBox(height: 16),
             ],
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  onPressed: _add,
-                  icon: const Icon(Icons.add, size: 17),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _tint,
-                    foregroundColor: _accent,
-                    shape: const RoundedRectangleBorder(borderRadius: _corners),
-                  ),
-                  label: const Text('添加记录'),
-                ),
-                TextButton.icon(
-                  onPressed: () async {
-                    try {
-                      await store.toggleDone();
-                    } on Exception catch (error) {
-                      if (mounted) {
-                        ScaffoldMessenger.of(
-                          this.context,
-                        ).showSnackBar(SnackBar(content: Text('实验状态更新失败　$error')));
-                      }
-                    }
-                  },
-                  icon: Icon(r.done ? Icons.restart_alt : Icons.check_circle_outline, size: 17),
-                  label: Text(r.done ? '继续实验' : '结束实验'),
-                ),
-              ],
+            FilledButton.icon(
+              onPressed: _add,
+              icon: const Icon(Icons.add, size: 17),
+              style: FilledButton.styleFrom(
+                backgroundColor: _tint,
+                foregroundColor: _accent,
+                shape: const RoundedRectangleBorder(borderRadius: _corners),
+              ),
+              label: Text(selected == null ? '添加记录' : '为 ${selected.label} 添加记录'),
             ),
           ],
         );
@@ -1393,7 +1486,7 @@ class _DesktopShellState extends State<DesktopShell> {
                 PopupMenuButton<String>(
                   tooltip: '切换关联样品',
                   icon: Icon(Icons.swap_horiz, size: 19, color: _accent),
-                  onSelected: (id) => setState(() => _focusedId = id),
+                  onSelected: _showSample,
                   itemBuilder: (_) => [
                     for (final p in r.participants)
                       CheckedPopupMenuItem(
@@ -1404,7 +1497,7 @@ class _DesktopShellState extends State<DesktopShell> {
                   ],
                 ),
               IconButton(
-                onPressed: () => _go(_Page.samples),
+                onPressed: _library,
                 tooltip: '进入样品库',
                 visualDensity: VisualDensity.compact,
                 icon: Icon(Icons.north_east, color: _muted, size: 16),
@@ -1494,11 +1587,10 @@ class _DesktopShellState extends State<DesktopShell> {
                   '实验参数.json',
                   () => _go(_Page.record, tab: _Tab.files, json: true),
                 ),
-                _link(
-                  Icons.perm_media_outlined,
-                  '原始附件 ($count)',
-                  () => _go(_Page.record, tab: _Tab.attachments),
-                ),
+                _link(Icons.perm_media_outlined, '原始附件 ($count)', () {
+                  _showSample(null);
+                  _go(_Page.record, tab: _Tab.attachments);
+                }),
               ],
             ),
           ),

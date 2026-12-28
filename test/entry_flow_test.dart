@@ -73,7 +73,7 @@ void main() {
       await type('样品编号 *', 'SOI-03');
       await type('所属项目', 'PN 结器件制备');
       await type('材料', 'SOI');
-      await tap(find.text('开始实验'));
+      await tap(find.text('保存记录'));
       await tap(find.text('记一步'));
       await type('步骤名称', '显微镜观察');
       await type('现场观察', observation);

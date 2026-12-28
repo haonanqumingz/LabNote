@@ -14,7 +14,7 @@ part 'sample_data.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '1.3.0';
+const labNoteVersion = '1.4.0';
 const notebookSchema = 6;
 
 String _backupCopyId(String source) =>
@@ -159,6 +159,7 @@ class LabRecord {
   String get sampleLabel => samples.join('、');
   final List<String> ancestors;
   final String? _appendFrom;
+  // Retained for existing backups, sync peers and prior revisions.
   final bool done;
   final DateTime? deletedAt;
   // Keep the original sequence for restoring a step in place.
@@ -388,6 +389,12 @@ class LabStore extends ChangeNotifier {
         store._records[r.id] = r;
       }
       _createRelations(db, store._records.values);
+      // A cover is a local display preference, separate from original evidence.
+      db.execute('''
+        CREATE TABLE IF NOT EXISTS sample_covers(
+          sample TEXT PRIMARY KEY REFERENCES specimens(id) ON DELETE CASCADE,
+          png BLOB NOT NULL)
+      ''');
       store._dirty = store._setting('dirty') == '1';
       store._selected = store._setting('current');
       if (store.current == null)
@@ -410,6 +417,14 @@ class LabStore extends ChangeNotifier {
           as String?;
   void _set(String k, String v) =>
       _db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', [k, v]);
+
+  bool get needsIntroduction =>
+      _records.isEmpty &&
+      _purged.isEmpty &&
+      _setting('guideSeen') != '1' &&
+      drafts.isEmpty;
+
+  void dismissIntroduction() => _set('guideSeen', '1');
 
   Map<String, String> get drafts => {
     for (final row in _db.select(
@@ -529,6 +544,24 @@ class LabStore extends ChangeNotifier {
       }
     }
     return List.unmodifiable(indexed.values);
+  }
+
+  Uint8List? sampleCover(String id) =>
+      _db.select('SELECT png FROM sample_covers WHERE sample=?', [
+            _validId(id),
+          ]).firstOrNull?['png']
+          as Uint8List?;
+
+  void setSampleCover(String id, Uint8List? png) {
+    if (png == null) {
+      _db.execute('DELETE FROM sample_covers WHERE sample=?', [_validId(id)]);
+    } else {
+      _db.execute('INSERT OR REPLACE INTO sample_covers VALUES(?,?)', [
+        _validId(id),
+        png,
+      ]);
+    }
+    notifyListeners();
   }
 
   Map<String, List<String>> get customTemplates {
@@ -1451,8 +1484,7 @@ class LabStore extends ChangeNotifier {
       ..writeln()
       ..writeln('项目 · ' + r.project + '  ')
       ..writeln('样品 · ' + r.sampleLabel + '　' + r.material + '  ')
-      ..writeln('开始 · ' + _day(r.created) + ' ' + _time(r.created) + '  ')
-      ..writeln('状态 · ' + (r.done ? '已完成' : '进行中'));
+      ..writeln('实验时间 · ' + _day(r.created) + ' ' + _time(r.created));
     if (r.batch.isNotEmpty) md.writeln('\n批次 · ' + r.batch);
     if (r.purpose.isNotEmpty) md.writeln('\n## 实验目的\n\n' + r.purpose);
     for (final s in r.steps) {

@@ -178,8 +178,7 @@ Widget _preview(
                           Text('结论　' + previous.conclusion),
                         if (previous.material.isNotEmpty)
                           Text('材料　${previous.material}'),
-                        Text('开始　${_time(previous.created)}'),
-                        Text(previous.done ? '已完成' : '进行中'),
+                        Text('实验时间　${_time(previous.created)}'),
                         if (previous.allSteps.isEmpty) const Text('此版本没有实验记录。'),
                       ],
                     );

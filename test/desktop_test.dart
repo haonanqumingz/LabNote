@@ -57,10 +57,18 @@ void main() {
     await tester.tap(find.text('金属工艺').first);
     await tester.pumpAndSettle();
     expect(find.text('光刻测试'), findsNothing);
+    expect(find.text('金属化'), findsNothing);
+    await tester.tap(find.text('SOI-02'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('金属化'));
     await tester.pumpAndSettle();
     expect(store.current?.sample, 'SOI-02');
     await tester.tap(find.text('样品库'));
+    await tester.pumpAndSettle();
+    expect(find.text('SOI-03'), findsNothing);
+    await tester.tap(find.byTooltip('切换项目'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckedPopupMenuItem<int>, '器件制备'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('SOI-03'));
     await tester.pumpAndSettle();

@@ -15,6 +15,11 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.labnote/update")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "install") requestUpdate(call.arguments as? String, result)
+                else result.notImplemented()
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.labnote/backup")
             .setMethodCallHandler { call, result ->
                 if (pending != null) {

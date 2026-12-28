@@ -85,12 +85,12 @@ void main() {
       expect(find.text('新增步骤'), findsNothing);
       await tap(tester, '相似实验');
       await tap(tester, '继续填写');
-      await tap(tester, '开始实验');
+      await tap(tester, '保存记录');
       expect(store.current!.sample, 'D');
       expect(store.current!.steps, isEmpty);
       await tap(tester, '新建实验');
       await tap(tester, '继续填写');
-      await tap(tester, '开始实验');
+      await tap(tester, '保存记录');
       expect(store.current!.sample, 'C');
       expect(find.text('本机暂无草稿'), findsOneWidget);
       expect(store.drafts, isEmpty);
@@ -148,7 +148,7 @@ void main() {
       await tap(tester, '另存为随记');
       await tap(tester, '保存到哪个实验？');
       await tap(tester, 'B · 目标');
-      expect(find.textContaining('回到进行中'), findsOneWidget);
+      expect(find.textContaining('回到进行中'), findsNothing);
       await tap(tester, '确认保存');
       expect(store.current!.sample, 'B');
       expect(store.current!.done, isFalse);

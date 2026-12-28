@@ -1,6 +1,6 @@
 name: labnote
 description: Local-first laboratory notebook for mobile devices and Windows.
-version: 1.3.0+8
+version: 1.4.0+9
 publish_to: none
 environment:
   sdk: ^3.12.0
@@ -25,6 +25,8 @@ dev_dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
+  assets:
+    - docs/manual.md
 
 # OH-Flutter 3.50.0+ohos-1.4.3 reports OHOS as linux to third-party
 # build hooks. Load the SQLite library bundled by ohos/entry/oh-package.json5

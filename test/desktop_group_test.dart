@@ -130,6 +130,7 @@ void main() {
       await mount(tester, size: const Size(320, 740));
       await tap(tester, find.byTooltip('导航菜单'));
       await tap(tester, find.byTooltip('光学'));
+      await tap(tester, find.text('实验列表'));
       await tap(tester, find.text('按项目'));
       await tap(tester, find.byTooltip('收起光学'));
       expect(find.text('晚间复测'), findsNothing);

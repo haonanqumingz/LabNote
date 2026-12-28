@@ -1,14 +1,22 @@
 part of 'actions.dart';
 
-Future<void> openTemplates(BuildContext context, LabStore store) async {
-  await Navigator.of(
-    context,
-  ).push<void>(MaterialPageRoute(builder: (_) => _TemplateLibrary(store)));
+Future<void> openTemplates(
+  BuildContext context,
+  LabStore store, {
+  String? sampleId,
+}) async {
+  final recordId = store.current?.id;
+  await Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => _TemplateLibrary(store, recordId, sampleId),
+    ),
+  );
 }
 
 class _TemplateLibrary extends StatelessWidget {
-  const _TemplateLibrary(this.store);
+  const _TemplateLibrary(this.store, this.recordId, this.sampleId);
   final LabStore store;
+  final String? recordId, sampleId;
 
   Future<void> _use(BuildContext context, String kind) async {
     if (store.current == null) {
@@ -16,7 +24,12 @@ class _TemplateLibrary extends StatelessWidget {
       if (!context.mounted || !created || store.current == null) return;
     }
     if (!availableTemplates(store).containsKey(kind)) return;
-    final saved = await editStep(context, store, kind: kind);
+    final saved = await editStep(
+      context,
+      store,
+      kind: kind,
+      sampleId: store.current?.id == recordId ? sampleId : null,
+    );
     if (context.mounted && saved) Navigator.pop(context);
   }
 
@@ -121,8 +134,7 @@ class _TemplateLibrary extends StatelessWidget {
                       child: Text(
                         r == null
                             ? '可先创建模板。使用模板时会提示你新建实验。'
-                            : '选择模板，为「${r.title}」添加一步记录。'
-                                  '${r.done ? '保存后将继续这项实验。' : ''}',
+                            : '选择模板，为「${r.title}」添加一步记录。',
                         style: TextStyle(
                           color: theme.colorScheme.onPrimaryContainer,
                         ),

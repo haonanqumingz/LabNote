@@ -74,8 +74,8 @@ void main() {
         isTrue,
       );
       expect(RecordSearch('S3').matches(a.current!, sample: 'S2'), isFalse);
-      expect(RecordFilter.active.accepts(a.current!), isTrue);
-      expect(RecordFilter.done.accepts(a.current!), isFalse);
+      expect(RecordFilter.all.accepts(a.current!), isTrue);
+      expect(RecordFilter.conflict.accepts(a.current!), isFalse);
       await sync();
       expect(b.current!.toJson(), a.current!.toJson());
       final md = File(

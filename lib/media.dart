@@ -99,8 +99,11 @@ Future<void> _clearPending(File file) async {
   }
 }
 
-Future<bool> importPhotos(BuildContext context, LabStore store) =>
-    _pickPhotos(context, store, gallery: true);
+Future<bool> importPhotos(
+  BuildContext context,
+  LabStore store, {
+  String? sampleId,
+}) => _pickPhotos(context, store, gallery: true, sampleId: sampleId);
 
 Future<bool> capturePhoto(BuildContext context, LabStore store) =>
     _pickPhotos(context, store, gallery: false);
@@ -109,6 +112,7 @@ Future<bool> _pickPhotos(
   BuildContext context,
   LabStore store, {
   required bool gallery,
+  String? sampleId,
 }) async {
   final r = store.current;
   if (r == null || _picking) return false;
@@ -154,7 +158,7 @@ Future<bool> _pickPhotos(
         await _attachPhoto(store, r.id, picked.single);
         return true;
       }
-      return await _reviewPhotos(context, store, r, picked);
+      return await _reviewPhotos(context, store, r, picked, sampleId: sampleId);
     }
     if (source == ImageSource.gallery) {
       if (LabPlatform.current == LabPlatform.android)
@@ -163,7 +167,7 @@ Future<bool> _pickPhotos(
         requestFullMetadata: false,
       );
       if (photos.isEmpty || !context.mounted) return false;
-      return await _reviewPhotos(context, store, r, photos);
+      return await _reviewPhotos(context, store, r, photos, sampleId: sampleId);
     }
     if (LabPlatform.current == LabPlatform.android)
       await marker.writeAsString(r.id, flush: true);
@@ -297,7 +301,6 @@ Future<bool> _reviewAudio(
           if (available) ...[
             const Text('录音可能不完整，请先试听。'),
             if (time == null) const Text('原时间无效，另存将使用当前时间。'),
-            if (r?.done == true) const Text('恢复将使实验回到进行中。'),
             TextButton.icon(
               onPressed: () => showDialog<void>(
                 context: dialog,

@@ -9,6 +9,7 @@ import 'media_health.dart';
 import 'device_files.dart';
 import 'lab_platform.dart';
 import 'model.dart';
+import 'update_dialog.dart';
 
 /// Mobile file pickers return a private copy, released by the caller.
 Future<File?> pickBackupFile() async {
@@ -26,6 +27,83 @@ Future<void> openBackups(BuildContext context, LabStore store) async {
   await Navigator.of(
     context,
   ).push<void>(MaterialPageRoute(builder: (_) => _Backups(store)));
+}
+
+class _HarmonyInvite extends StatelessWidget {
+  const _HarmonyInvite();
+
+  Future<void> _copyTemplate(BuildContext context) async {
+    const template = 'LabNote v$labNoteVersion\n\n操作步骤\n\n预期结果\n\n实际结果\n';
+    String message;
+    try {
+      await Clipboard.setData(const ClipboardData(text: template));
+      message = '已复制空白模板，请填好后再发给邀请人。';
+    } on Exception {
+      message = '未能复制，请手动写下操作步骤、预期结果和实际结果。';
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final heading = Theme.of(context).textTheme.titleMedium;
+    return Scaffold(
+      appBar: AppBar(title: const Text('邀请测试说明')),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 36),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('LabNote v$labNoteVersion · 鸿蒙', style: heading),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '请只用虚构记录试用。已有数据时，先点「备份全部实验」，把备份存到应用外，再用「仅校验备份」检查。',
+                  ),
+                  const SizedBox(height: 20),
+                  Text('试用步骤', style: heading),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '1. 点「新实验」，填写虚构的实验名和样品编号。\n'
+                    '2. 添加一条「随记」，试拍一张空白纸。重新打开应用，核对记录和照片是否在原实验中。\n'
+                    '3. 回到「备份与恢复」，导出并校验新的 .labnote 文件。',
+                  ),
+                  const SizedBox(height: 20),
+                  Text('数据与权限', style: heading),
+                  const SizedBox(height: 8),
+                  const Text('实验保存在本机。拍照、选图和选择文件由系统处理。录音时才申请麦克风权限，可跳过语音测试。'),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '网络用于局域网同步。配对会合并两端的全部实验和附件。请只用自己的测试电脑，已有真实记录时请跳过配对。',
+                  ),
+                  const SizedBox(height: 20),
+                  Text('反馈问题', style: heading),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '请写下操作步骤、预期结果和实际结果。发送截图前，请遮住实验内容、配对码和二维码。请勿发送备份文件。',
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () => _copyTemplate(context),
+                    icon: const Icon(Icons.copy_outlined),
+                    label: const Text('复制空白反馈模板'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _Backups extends StatefulWidget {
@@ -201,6 +279,13 @@ class _BackupsState extends State<_Backups> {
         appBar: AppBar(
           title: const Text('备份与恢复'),
           automaticallyImplyLeading: !_busy,
+          actions: [
+            if (LabPlatform.current == LabPlatform.android || LabPlatform.current.desktop)
+              TextButton(
+                onPressed: _busy ? null : () => checkForUpdates(context),
+                child: const Text('检查更新'),
+              ),
+          ],
         ),
         body: SafeArea(
           child: Align(
@@ -244,6 +329,19 @@ class _BackupsState extends State<_Backups> {
                       ],
                     ),
                   ),
+                  if (LabPlatform.current == LabPlatform.harmony)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.help_outline),
+                      title: const Text('邀请测试说明'),
+                      trailing: const Icon(Icons.chevron_right),
+                      enabled: !_busy,
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => const _HarmonyInvite(),
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: 16),
                   const Text(
                     '备份包含已保存的实验、自定义模板、原始附件、回收站及本机历史版本。仪器数据仅含登记信息与文件清单，电脑上的原件和关联文件夹请另行备份。草稿和配对信息仅留在本机。',

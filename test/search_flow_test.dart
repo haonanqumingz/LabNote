@@ -59,11 +59,11 @@ void main() {
       expect(find.text('补测'), findsOneWidget);
       expect(find.text('旧实验'), findsNothing);
       await tap(find.byTooltip('筛选实验'));
-      await tap(find.widgetWithText(CheckedPopupMenuItem<RecordFilter>, '已完成'));
+      await tap(find.widgetWithText(CheckedPopupMenuItem<RecordFilter>, '有附件'));
       expect(find.text('补测'), findsNothing);
       await tap(find.byTooltip('筛选实验'));
       await tap(
-        find.widgetWithText(CheckedPopupMenuItem<RecordFilter>, '全部状态'),
+        find.widgetWithText(CheckedPopupMenuItem<RecordFilter>, '不限'),
       );
       expect(find.text('补测'), findsOneWidget);
       await tap(desktop ? find.byTooltip('样品库') : find.text('样品'));
