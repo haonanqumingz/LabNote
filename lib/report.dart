@@ -10,6 +10,9 @@ import 'package:path/path.dart' as p;
 import 'device_files.dart';
 import 'lab_platform.dart';
 import 'model.dart';
+import 'sample_lineage.dart';
+
+part 'sample_report.dart';
 
 String _when(DateTime date) => date.toLocal().toString().substring(0, 19);
 Iterable<String> _photos(LabStep step) => step.files.where(
@@ -25,8 +28,8 @@ Map<String, String> _details(LabRecord record) => {
   '最后更新': _when(record.updated),
 };
 
-String _suggestedName(LabRecord record, bool csv) {
-  final title = record.title
+String _suggestedName(String label, DateTime date, bool csv) {
+  final title = label
       .replaceAll(
         RegExp(r'[\x00-\x1f\x7f\\/:*?"<>|\u202a-\u202e\u2066-\u2069]+'),
         '_',
@@ -35,8 +38,25 @@ String _suggestedName(LabRecord record, bool csv) {
   final suffix = String.fromCharCodes(
     title.runes.take(40),
   ).replaceAll(RegExp(r'[. ]+$'), '');
-  final day = _when(record.created).substring(0, 10);
+  final day = _when(date).substring(0, 10);
   return 'LabNote-$day-$suffix.${csv ? "csv" : "html"}';
+}
+
+Future<File?> _chooseReport(String name, bool csv, String label) async {
+  final ext = csv ? 'csv' : 'html';
+  final location = await FileSelectorPlatform.instance.getSaveLocation(
+    acceptedTypeGroups: [
+      XTypeGroup(label: label, extensions: [ext]),
+    ],
+    options: SaveDialogOptions(suggestedName: name, confirmButtonText: '导出'),
+  );
+  if (location == null) return null;
+  final path = location.path;
+  if (p.extension(path).isNotEmpty &&
+      p.extension(path).toLowerCase() != '.$ext') {
+    throw FormatException('请保留 .$ext 文件扩展名。');
+  }
+  return File(p.extension(path).isEmpty ? '$path.$ext' : path);
 }
 
 const _changed = '实验已更新，请返回实验详情重新打开报告。';
@@ -292,27 +312,41 @@ Future<int> writeReport(
   File target, {
   bool includePhotos = false,
 }) async {
+  return _writeFile(
+    target,
+    () {
+      if (!store.records.contains(record)) throw StateError(_changed);
+    },
+    (out, csv) async {
+      if (!csv) return _html(out, store, record, includePhotos);
+      await _csv(out, record);
+      return 0;
+    },
+  );
+}
+
+Future<T> _writeFile<T>(
+  File target,
+  void Function() check,
+  Future<T> Function(RandomAccessFile out, bool csv) write,
+) async {
   final ext = p.extension(target.path).toLowerCase();
   if (ext != '.csv' && ext != '.html')
     throw const FormatException('请保留报告的文件扩展名。');
-  if (!store.records.contains(record)) throw StateError(_changed);
+  check();
   if (await target.exists()) throw StateError('已有同名文件，请更换名称后再导出。');
   await target.create(exclusive: true);
   try {
     final out = await target.open(mode: FileMode.write);
-    var missing = 0;
+    final T result;
     try {
-      if (ext == '.csv') {
-        await _csv(out, record);
-      } else {
-        missing = await _html(out, store, record, includePhotos);
-      }
+      result = await write(out, ext == '.csv');
       await out.flush();
     } finally {
       await out.close();
     }
-    if (!store.records.contains(record)) throw StateError(_changed);
-    return missing;
+    check();
+    return result;
   } catch (_) {
     if (await target.exists()) await target.delete();
     rethrow;
@@ -355,7 +389,7 @@ class _ReportState extends State<_Report> {
     });
     Directory? temp;
     try {
-      final name = _suggestedName(record, csv);
+      final name = _suggestedName(record.title, record.created, csv);
       final File file;
       if (LabPlatform.current.mobile) {
         temp = await (await DeviceFiles.current.cache()).createTemp(
@@ -363,23 +397,13 @@ class _ReportState extends State<_Report> {
         );
         file = File(p.join(temp.path, name));
       } else {
-        final ext = csv ? 'csv' : 'html';
-        final location = await FileSelectorPlatform.instance.getSaveLocation(
-          acceptedTypeGroups: [
-            XTypeGroup(label: csv ? 'CSV 参数表' : 'HTML 实验报告', extensions: [ext]),
-          ],
-          options: SaveDialogOptions(
-            suggestedName: name,
-            confirmButtonText: '导出',
-          ),
+        final target = await _chooseReport(
+          name,
+          csv,
+          csv ? 'CSV 参数表' : 'HTML 实验报告',
         );
-        if (location == null) return;
-        final path = location.path;
-        if (p.extension(path).isNotEmpty &&
-            p.extension(path).toLowerCase() != '.$ext') {
-          throw FormatException('请保留 .$ext 文件扩展名。');
-        }
-        file = File(p.extension(path).isEmpty ? '$path.$ext' : path);
+        if (target == null) return;
+        file = target;
       }
       final missing = await writeReport(
         widget.store,

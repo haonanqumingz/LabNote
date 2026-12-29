@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/mobile.dart';
 import 'package:labnote/model.dart';
 
+import 'navigation.dart';
+
 void main() {
   late Directory sandbox;
   late LabStore store;
@@ -60,7 +62,7 @@ void main() {
     (tester) async {
       await mount(tester);
       final original = store.current!;
-      await tap(tester, find.text('实验'));
+      await openLegacy(tester);
       await tap(tester, find.byTooltip('实验操作：光刻试验'));
       await tap(tester, find.text('删除实验'));
       await tap(tester, find.text('取消'));
@@ -73,7 +75,7 @@ void main() {
       await tap(tester, find.text('移入回收站'));
       expect(store.records, isEmpty);
       expect(store.trash.single.id, original.id);
-      expect(find.text('全部实验'), findsOneWidget);
+      expect(find.text('旧版与待归属记录'), findsOneWidget);
       expect(find.text('记一步'), findsNothing);
       await tap(tester, find.text('回收站'));
       await tap(tester, find.text('恢复'));
@@ -89,7 +91,7 @@ void main() {
   ) async {
     await mount(tester);
     final original = store.current!;
-    await tap(tester, find.text('继续记录'));
+    await openCurrent(tester);
     await tap(tester, find.byTooltip('记录操作：显微检查'));
     await tap(tester, find.text('删除记录'));
     await tap(tester, find.text('取消'));
@@ -109,12 +111,12 @@ void main() {
     tester,
   ) async {
     await mount(tester, twoRecords: true);
-    await tap(tester, find.text('继续记录'));
+    await openCurrent(tester);
     expect(find.text('边缘有残胶'), findsOneWidget);
     await tester.runAsync(() => store.setDeleted(store.current!, true));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('全部实验'), findsOneWidget);
+    expect(find.text('旧版与待归属记录'), findsOneWidget);
     expect(find.text('保留实验'), findsOneWidget);
     expect(find.text('记一步'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());

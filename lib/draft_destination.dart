@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'model.dart';
+import 'flow.dart';
 
 /// A new experiment is only created when its recovered step can be saved too.
 Future<LabRecord?> chooseDraftDestination(
@@ -8,7 +9,7 @@ Future<LabRecord?> chooseDraftDestination(
   LabStore store, {
   required String content,
 }) {
-  final records = store.records;
+  final records = store.records.where((r) => !isComparisonGroup(r)).toList();
   LabRecord? selected;
   var create = records.isEmpty;
   var title = '', sample = '';

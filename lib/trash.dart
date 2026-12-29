@@ -24,9 +24,17 @@ Future<bool> _confirm(
     context: context,
     builder: (dialog) => AlertDialog(
       scrollable: true,
-      title: Text(step == null ? '删除实验？' : '删除这条记录？'),
+      title: Text(
+        step != null
+            ? '删除这条记录？'
+            : record.flow == null
+            ? '删除实验？'
+            : '移除项目方案和样品记录？',
+      ),
       content: Text(
-        step == null
+        step == null && record.flow != null
+            ? '「${record.project}」的方案、样品进度、返工历史及 ${record.steps.length} 条记录将移入回收站。独立实验和分组仍保留。此操作会同步到配对设备。'
+            : step == null
             ? '「${record.title}」和其中的 ${record.steps.length} 条记录将一起移入回收站。\n\n下次同步会更新配对设备。可随时恢复，电脑上已导出的文件会保留。'
             : '只移除「${record.title}」里的「${step.title}」，保留其他记录。\n\n此操作会同步到配对设备，可从回收站恢复。',
       ),

@@ -11,6 +11,8 @@ import 'package:labnote/trash.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'navigation.dart';
+
 void main() {
   late Directory sandbox;
   late LabStore store;
@@ -180,7 +182,8 @@ void main() {
                 : MobileShell(store: store),
           ),
         );
-        await tester.tap(desktop ? find.byTooltip('备份与恢复') : find.text('备份'));
+        await openSettings(tester);
+        await pressNav(tester, find.text('备份与恢复'));
         await tester.pumpAndSettle();
         expect(find.text('备份全部实验'), findsOneWidget);
         expect(find.text('从备份恢复'), findsOneWidget);

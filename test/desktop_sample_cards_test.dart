@@ -7,6 +7,8 @@ import 'package:labnote/model.dart';
 import 'package:labnote/sample_lineage.dart';
 import 'package:labnote/sample_picker.dart';
 
+import 'navigation.dart';
+
 void main() {
   late Directory root;
   late LabStore store;
@@ -143,6 +145,7 @@ void main() {
     tester,
   ) async {
     await mount(tester);
+    await openCurrent(tester);
     expectTimeline();
     expect(card(namesake), findsNothing);
     expectLatest(first, '曝光');
@@ -166,7 +169,7 @@ void main() {
     tester,
   ) async {
     await mount(tester);
-    await tap(tester, find.byTooltip('薄膜工艺'));
+    await browseHistory(tester, project: '薄膜工艺');
     expect(find.byType(SampleExperiment), findsNothing);
     expect(find.textContaining('薄膜检查'), findsNothing);
     expect(find.textContaining('曝光'), findsNothing);
@@ -193,7 +196,7 @@ void main() {
     expectTimeline(selected: first);
 
     // An unrelated navigation must reset the filter even for the same chips.
-    await tap(tester, find.byTooltip('全部实验'));
+    await openLegacy(tester);
     await tap(tester, find.text('前道检查'));
     expect(find.text('薄膜检查'), findsOneWidget);
     expect(find.text('表面检查'), findsOneWidget);
@@ -203,7 +206,7 @@ void main() {
     tester,
   ) async {
     await mount(tester);
-    await tap(tester, find.byTooltip('样品库'));
+    await browseHistory(tester);
     await tap(tester, find.byTooltip('切换项目'));
     await tap(tester, find.widgetWithText(CheckedPopupMenuItem<int>, '全部项目'));
     await tap(
@@ -224,6 +227,7 @@ void main() {
   ) async {
     await store.save(LabRecord(title: '多片', participants: [first, second]));
     await mount(tester);
+    await openCurrent(tester);
     await tap(tester, card(second));
     expect(find.text('S02 还没有实验记录。'), findsOneWidget);
     expect(find.text('结束实验'), findsNothing);
@@ -260,6 +264,7 @@ void main() {
       final record = LabRecord(title: '窄窗口', participants: chips);
       await store.save(record);
       await mount(tester);
+      await openCurrent(tester);
       tester.view.physicalSize = const Size(365, 760);
       await tester.pumpAndSettle();
       await tap(tester, find.text('展开全部'));
@@ -278,6 +283,7 @@ void main() {
     tester,
   ) async {
     await mount(tester);
+    await openCurrent(tester);
     await tap(tester, card(first));
     await tap(tester, find.text('查看本项目履历'));
     await tap(tester, find.text('另有 1 条归属待确认，未计入本片'));

@@ -69,8 +69,8 @@ void _createRelations(Database db, Iterable<LabRecord> records) {
   if (version > notebookSchema)
     throw const FormatException('实验库由更高版本创建，请更新 LabNote。');
   if (version == notebookSchema) return;
-  if (version == 5) {
-    // Instrument metadata lives in step snapshots. The normalized tables are unchanged.
+  if (version == 5 || version == 6) {
+    // Instrument and plan metadata live in snapshots. Tables are unchanged.
     db.execute('PRAGMA user_version=$notebookSchema');
     return;
   }

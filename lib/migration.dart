@@ -22,11 +22,14 @@ Future<LabStore> openApplicationNotebook(
   File? repairBackup,
 }) async {
   await base.create(recursive: true);
-  final previous = Directory(p.join(base.path, 'notebook-v5'));
+  final v6 = Directory(p.join(base.path, 'notebook-v6'));
+  final previous = await v6.exists()
+      ? v6
+      : Directory(p.join(base.path, 'notebook-v5'));
   final old = await previous.exists()
       ? previous
       : Directory(p.join(base.path, 'notebook'));
-  final target = Directory(p.join(base.path, 'notebook-v6'));
+  final target = Directory(p.join(base.path, 'notebook-v7'));
   if (await target.exists()) {
     if (!await File(p.join(target.path, _database)).exists()) {
       throw StateError('新版目录缺少实验库，已停止打开。请保留新旧目录并检查文件。');

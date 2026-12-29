@@ -55,6 +55,10 @@ class DeviceFiles {
   Future<bool> exportBackup(File file) async =>
       await _files.invokeMethod<String>('save', file.path) != null;
 
-  Future<bool> exportReport(File file) async =>
-      await _files.invokeMethod<String>('saveReport', file.path) != null;
+  Future<bool> exportReport(File file, {bool replace = false}) async =>
+      await _files.invokeMethod<String>(
+        replace ? 'replaceReport' : 'saveReport',
+        file.path,
+      ) !=
+      null;
 }

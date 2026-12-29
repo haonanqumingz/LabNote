@@ -8,6 +8,8 @@ import 'package:labnote/model.dart';
 import 'package:labnote/record_search.dart';
 import 'package:labnote/sample_lineage.dart';
 
+import 'navigation.dart';
+
 void main() {
   late Directory root;
   late LabStore store;
@@ -124,7 +126,7 @@ void main() {
           expect(tester.takeException(), isNull);
         }
 
-        await tap(desktop ? find.byTooltip('样品库') : find.text('样品'));
+        await browseHistory(tester);
         if (desktop) {
           expect(find.text('S-01'), findsOneWidget);
           expect(find.textContaining('B-08'), findsNothing);

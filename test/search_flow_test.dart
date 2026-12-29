@@ -6,6 +6,8 @@ import 'package:labnote/mobile.dart';
 import 'package:labnote/model.dart';
 import 'package:labnote/record_search.dart';
 
+import 'navigation.dart';
+
 void main() {
   for (final desktop in [false, true]) {
     testWidgets('Combined search and filtering, desktop=$desktop', (t) async {
@@ -48,12 +50,13 @@ void main() {
         await t.pumpAndSettle();
       }
 
+      await openLegacy(t);
       if (!desktop) {
         await tap(find.text('补测'));
         expect(find.text('记一步'), findsOneWidget);
         await tap(find.byTooltip('返回'));
       }
-      await tap(desktop ? find.byTooltip('全部实验') : find.text('实验'));
+
       await t.enterText(find.byType(TextField), 's-2  b01 高度 125');
       await t.pumpAndSettle();
       expect(find.text('补测'), findsOneWidget);
@@ -62,11 +65,9 @@ void main() {
       await tap(find.widgetWithText(CheckedPopupMenuItem<RecordFilter>, '有附件'));
       expect(find.text('补测'), findsNothing);
       await tap(find.byTooltip('筛选实验'));
-      await tap(
-        find.widgetWithText(CheckedPopupMenuItem<RecordFilter>, '不限'),
-      );
+      await tap(find.widgetWithText(CheckedPopupMenuItem<RecordFilter>, '不限'));
       expect(find.text('补测'), findsOneWidget);
-      await tap(desktop ? find.byTooltip('样品库') : find.text('样品'));
+      await browseHistory(t);
       await tap(find.text('S-2'));
       expect(find.text('补测'), findsOneWidget);
       expect(find.text('旧实验'), findsNothing);

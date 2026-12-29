@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/lab_platform.dart';
+import 'package:labnote/model.dart' show labNoteVersion;
 import 'package:labnote/update_dialog.dart';
 import 'package:labnote/updates.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -67,6 +68,39 @@ class _Updates extends GitHubUpdates {
 }
 
 void main() {
+  test(
+    'v1.4 can find this build and this build can still select a later release',
+    () {
+      for (final android in [true, false]) {
+        final current = _release(version: labNoteVersion);
+        expect(
+          ReleaseUpdate.parse(
+            current,
+            installed: '1.4.0',
+            android: android,
+          )!.version,
+          labNoteVersion,
+        );
+        expect(
+          ReleaseUpdate.parse(
+            current,
+            installed: labNoteVersion,
+            android: android,
+          ),
+          isNull,
+        );
+        expect(
+          ReleaseUpdate.parse(
+            _release(version: '2.1.0'),
+            installed: labNoteVersion,
+            android: android,
+          )!.version,
+          '2.1.0',
+        );
+      }
+    },
+  );
+
   test('Compare numeric versions, select the platform and skip downgrades', () {
     expect(_parse(_release())!.name, 'LabNote-1.10.0-Android.apk');
     expect(

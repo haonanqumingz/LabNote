@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/desktop.dart';
 import 'package:labnote/model.dart';
 
+import 'navigation.dart';
+
 void main() {
   late Directory sandbox;
   late LabStore store;
@@ -48,6 +50,7 @@ void main() {
       final record = LabRecord(title: '初次观察', sample: 'SOI-01');
       await tester.runAsync(() => store.save(record));
       await mount(tester, size: const Size(320, 660));
+      await openCurrent(tester);
       await tap(tester, find.byTooltip('删除实验'));
       await tap(tester, find.text('取消'));
       expect(store.current?.id, record.id);
@@ -57,7 +60,7 @@ void main() {
       await tap(tester, find.text('移入回收站'));
       expect(store.records, isEmpty);
       expect(store.trash.single.id, record.id);
-      expect(find.text('当前没有实验'), findsOneWidget);
+      expect(find.text('暂无记录'), findsOneWidget);
       await tap(tester, find.text('查看回收站'));
       await tap(tester, find.text('恢复'));
       expect(store.current?.id, record.id);
@@ -81,6 +84,7 @@ void main() {
       );
       await tester.runAsync(() => store.save(record));
       await mount(tester);
+      await openCurrent(tester);
       await tap(tester, find.byTooltip('删除记录').first);
       await tap(tester, find.text('移入回收站'));
       expect(store.trash, isEmpty);
@@ -89,13 +93,15 @@ void main() {
       expect(find.text('初检'), findsNothing);
       expect(find.text('复检'), findsOneWidget);
 
-      await tap(tester, find.byTooltip('回收站'));
+      await openSettings(tester);
+      await pressNav(tester, find.text('回收站'));
       await tap(tester, find.text('恢复'));
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(store.current?.steps.map((step) => step.id), [first.id, last.id]);
       expect(store.current?.steps.first.note, first.note);
       expect(store.current?.deletedSteps, isEmpty);
+      await openCurrent(tester);
       expect(find.text('初检'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -111,7 +117,7 @@ void main() {
         await store.save(removed);
       });
       await mount(tester);
-      await tap(tester, find.text('项目乙').first);
+      await browseHistory(tester, project: '项目乙');
       await tap(tester, find.text('实验列表'));
       await tester.enterText(find.byType(TextFormField), 'S2');
       await tester.pumpAndSettle();
@@ -119,7 +125,7 @@ void main() {
       await tap(tester, find.text('移入回收站'));
       expect(store.records.single.id, kept.id);
       expect(find.text('该项目暂无实验记录。'), findsOneWidget);
-      expect(find.text('查看全部实验'), findsOneWidget);
+      expect(find.text('查看旧版记录'), findsOneWidget);
       expect(find.text('返回实验'), findsNothing);
       await tap(tester, find.text('撤销'));
       expect(find.text('废弃项'), findsOneWidget);
@@ -139,6 +145,7 @@ void main() {
         await store.save(removed);
       });
       await mount(tester);
+      await openCurrent(tester);
       await tap(tester, find.text('附件 0'));
       final incoming = await store.snapshot();
       incoming['records'] = [removed.edit(deleted: true).toJson()];

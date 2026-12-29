@@ -71,13 +71,14 @@ void main() {
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
     expect(find.byTooltip('使用手册'), findsOneWidget);
+    expect(find.byTooltip('检查更新'), findsOneWidget);
     expect(store.readDraft('new'), 'existing');
     await t.pumpWidget(const SizedBox());
   });
 
   for (final phone in [false, true]) {
     testWidgets(
-      'Practice is isolated and opens a blank editor on phone=$phone',
+      'Practice is isolated and opens project creation on phone=$phone',
       (t) async {
         await launch(t, phone: phone);
         await tap(t, find.text('下一步'));
@@ -86,12 +87,12 @@ void main() {
         await tap(t, find.text('全部 2 片'));
         expect(find.text('两片的履历都会显示这条记录。'), findsOneWidget);
         await tap(t, find.text('下一步'));
-        expect(find.textContaining(phone ? '记一步' : '添加记录'), findsOneWidget);
+        expect(find.textContaining('点铅笔可修改'), findsOneWidget);
         await tap(t, find.text('上一步'));
         expect(find.text('两片的履历都会显示这条记录。'), findsOneWidget);
         await tap(t, find.text('下一步'));
-        await tap(t, find.text('记第一条'));
-        expect(find.text('第一条记录（选填）'), findsOneWidget);
+        await tap(t, find.text('新建项目').last);
+        expect(find.text('创建项目'), findsOneWidget);
         expect(find.text('S02'), findsNothing);
         expect(store.needsIntroduction, isFalse);
         expect(store.records, isEmpty);

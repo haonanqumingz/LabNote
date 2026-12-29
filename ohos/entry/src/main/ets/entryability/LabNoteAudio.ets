@@ -127,7 +127,7 @@ export class LabNoteAudio implements MethodCallHandler {
   }
 
   private async open(path: string, recording: boolean): Promise<fileIo.File> {
-    const root = this.context.filesDir + '/notebook-v6/';
+    const root = this.context.filesDir + '/notebook-v7/';
     if (!path.startsWith(root)) throw new Error('Outside notebook');
     const name = path.substring(root.length);
     const staged = /^recording-[0-9]+\.m4a$/.test(name);

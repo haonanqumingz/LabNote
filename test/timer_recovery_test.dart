@@ -7,6 +7,8 @@ import 'package:labnote/mobile.dart';
 import 'package:labnote/model.dart';
 import 'package:labnote/timer_record.dart';
 
+import 'navigation.dart';
+
 void main() {
   late LabStore store;
   late Directory dir;
@@ -51,14 +53,14 @@ void main() {
     store.dispose();
     store = (await t.runAsync(() => LabStore.open(dir)))!;
     await mount(t);
-    await tap(t, '继续记录');
+    await openCurrent(t);
   }
 
   testWidgets(
     'Running timer persists before any explicit save and no restart auto-commits it',
     (t) async {
       await mount(t);
-      await tap(t, '继续记录');
+      await openCurrent(t);
       await tap(t, '计时');
       await tap(t, '开始');
       expect(store.readDraft(key()), isNotNull);
@@ -92,7 +94,7 @@ void main() {
     (t) async {
       seed(running: true);
       await mount(t);
-      await tap(t, '继续记录');
+      await openCurrent(t);
       await tap(t, '待核对');
       await tap(t, '采用估算');
       final paused = store.readDraft(key())!;
@@ -125,7 +127,7 @@ void main() {
       await store.save(other);
       store.select(r.id);
       await mount(t);
-      await tap(t, '继续记录');
+      await openCurrent(t);
       await tap(t, '已暂停');
       expect(find.text('00:00:11'), findsOneWidget);
       await tap(t, '继续');
@@ -149,7 +151,7 @@ void main() {
   testWidgets('A reversed device clock cannot reduce elapsed time', (t) async {
     seed(running: true, secondsAgo: -3600);
     await mount(t);
-    await tap(t, '继续记录');
+    await openCurrent(t);
     await tap(t, '待核对');
     expect(
       t
@@ -198,7 +200,7 @@ void main() {
     (t) async {
       store.writeDraft(key(), '{bad');
       await mount(t);
-      await tap(t, '继续记录');
+      await openCurrent(t);
       await tap(t, '待核对');
       expect(
         t.widget<SelectableText>(find.byType(SelectableText)).data!,

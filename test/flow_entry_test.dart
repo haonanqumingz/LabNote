@@ -1,0 +1,390 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+import 'package:labnote/drafts.dart';
+import 'package:labnote/flow_entry.dart';
+import 'package:labnote/lab_platform.dart';
+import 'package:labnote/media.dart';
+import 'package:labnote/model.dart';
+
+class _Picker extends ImagePickerPlatform {
+  final File source;
+  final VoidCallback? onPick;
+  _Picker(this.source, {this.onPick});
+
+  @override
+  Future<List<XFile>> getMultiImageWithOptions({
+    MultiImagePickerOptions options = const MultiImagePickerOptions(),
+  }) async {
+    onPick?.call();
+    return [XFile(source.path)];
+  }
+
+  @override
+  Future<LostDataResponse> getLostData() async =>
+      LostDataResponse(file: XFile(source.path));
+}
+
+void main() {
+  late Directory dir;
+  late LabStore store;
+  final a = LabSample(label: 'S01'), b = LabSample(label: 'S02');
+  List<LabStep>? result;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('labnote-flow-entry-');
+    store = await LabStore.open(dir);
+    result = null;
+  });
+
+  tearDown(() async {
+    store.dispose();
+    await dir.delete(recursive: true);
+  });
+
+  Future<void> tap(WidgetTester t, String text) async {
+    final target = find.text(text).last;
+    await t.ensureVisible(target);
+    await t.pumpAndSettle();
+    await t.tap(target);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  }
+
+  Future<void> mount(
+    WidgetTester t, {
+    bool desktop = false,
+    String project = '薄膜',
+    LabStep? previous,
+  }) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = desktop
+        ? const Size(1120, 750)
+        : const Size(320, 640);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetViewInsets);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              children: [
+                TextButton(
+                  onPressed: () => openDrafts(context, store),
+                  child: const Text('草稿箱'),
+                ),
+                for (final mode in ['一层', '二层', '补救', '随记', '自由'])
+                  TextButton(
+                    onPressed: () async {
+                      final planned = mode.endsWith('层');
+                      result = await composeFlowEntry(
+                        context,
+                        store,
+                        samples: [a, b],
+                        sampleId: a.id,
+                        project: project,
+                        stage: '光刻',
+                        task: planned ? '匀胶' : '',
+                        taskId: planned ? mode : '',
+                        hint: planned ? '转速和时长' : '',
+                        noteOnly: mode == '随记',
+                        repair: mode == '补救',
+                        previous: previous,
+                      );
+                    },
+                    child: Text(mode),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Finder field(String key) => find.byKey(ValueKey('flow-$key'));
+  Future<void> type(WidgetTester t, String key, String value) async {
+    await t.ensureVisible(field(key));
+    await t.pumpAndSettle();
+    await t.enterText(field(key), value);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  }
+
+  testWidgets('共用工艺按样品附加读数，保留零、负值和异常标记，不直接写实验', (t) async {
+    final old = LabRecord(
+      title: '原记录',
+      project: '薄膜',
+      participants: [a],
+      steps: [
+        LabStep(
+          title: '偏差',
+          kind: 'measurement',
+          sampleIds: [a.id],
+          reading: LabReading(
+            metric: '偏差',
+            method: '台阶仪',
+            point: '中心',
+            value: '1',
+            unit: 'nm',
+            repeat: 2,
+          ),
+        ),
+      ],
+    );
+    await store.save(old);
+    await mount(t, desktop: true);
+    await tap(t, '一层');
+    await tap(t, 'S02');
+    await type(t, 'actual', '3000 rpm');
+    await type(t, 'note', '核查边缘');
+    await tap(t, '附加读数（选填）');
+    await type(t, 'metric', '偏差');
+    await type(t, 'unit', 'nm');
+    await type(t, 'method', '台阶仪');
+    await type(t, 'point', '中心');
+    await type(t, a.id, '0');
+    await type(t, b.id, 'NaN');
+    await tap(t, '保存记录');
+    expect(result, isNull);
+    expect(find.textContaining('S02 的有效读数'), findsOneWidget);
+    await type(t, b.id, '-0.30');
+    await tap(t, '发现异常，稍后处理');
+    await tap(t, '保存记录');
+    final data = result!;
+    expect(store.current!.revision, old.revision);
+    expect(data, hasLength(3));
+    expect(data.first.kind, 'process');
+    expect(data.first.title, '匀胶');
+    expect(data.first.sampleIds, [a.id, b.id]);
+    expect(data.first.fields, {'实际参数': '3000 rpm', '异常': '待处理'});
+    expect(data.first.note, '核查边缘');
+    expect(data[1].sampleIds, [a.id]);
+    expect(data[1].reading!.value, '0');
+    expect(data[1].reading!.repeat, 3);
+    expect(data[2].sampleIds, [b.id]);
+    expect(data[2].time, data.first.time);
+    expect(data[2].reading!.value, '-0.30');
+    expect(data[2].reading!.repeat, 1);
+    expect(data[2].reading!.point, '中心');
+    expect(data[2].reading!.method, '台阶仪');
+    expect(data[2].reading!.unit, 'nm');
+    expect(store.drafts, isNotEmpty);
+    clearFlowEntryDraft(store, data.first.id);
+    expect(store.drafts, isEmpty);
+  });
+
+  testWidgets('窄屏可带入上次参数，同名步骤草稿隔离，返回与提交失败后均可恢复', (t) async {
+    await mount(
+      t,
+      previous: LabStep(title: '匀胶', fields: {'实际参数': '30 s'}),
+    );
+    await tap(t, '一层');
+    await tap(t, '带入上次参数');
+    await tap(t, 'S02');
+    t.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await t.pumpAndSettle();
+    await type(t, 'note', '检查');
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(result, isNull);
+    await tap(t, '二层');
+    expect(find.textContaining('已恢复'), findsNothing);
+    await type(t, 'actual', '60 s');
+    await tap(t, '保留草稿');
+    await tap(t, '一层');
+    expect(find.text('30 s'), findsOneWidget);
+    expect(find.text('检查'), findsOneWidget);
+    await tap(t, '保存记录');
+    final pending = result!.first;
+    expect(pending.sampleIds, [a.id, b.id]);
+    await tap(t, '一层');
+    expect(find.textContaining('已恢复'), findsOneWidget);
+    await type(t, 'actual', '33 s');
+    await tap(t, '保存记录');
+    clearFlowEntryDraft(store, pending.id);
+    expect(store.drafts, hasLength(2));
+    clearFlowEntryDraft(store, result!.first.id);
+    expect(store.drafts, hasLength(1));
+    await tap(t, '二层');
+    expect(find.text('60 s'), findsOneWidget);
+    await t.tap(find.byTooltip('放弃草稿'));
+    await t.pumpAndSettle();
+    await tap(t, '放弃草稿');
+    expect(store.drafts, isEmpty);
+  });
+
+  testWidgets('窄屏补救、计划改存随记、随记和自由工艺', (t) async {
+    await mount(t);
+    await tap(t, '补救');
+    await tap(t, '去胶清洗');
+    await type(t, 'actual', '已清洗');
+    await tap(t, '保存记录');
+    expect(result!.single.kind, 'process');
+    expect(result!.single.title, '去胶清洗');
+    await tap(t, '一层');
+    await type(t, 'note', '设备排队');
+    await tap(t, '改存为随记');
+    expect(result!.single.kind, 'note');
+    expect(result!.single.note, '设备排队');
+    await tap(t, '随记');
+    expect(field('actual'), findsNothing);
+    await type(t, 'note', '完成检查');
+    await tap(t, '保存记录');
+    expect(result!.single.kind, 'note');
+    await tap(t, '自由');
+    await type(t, 'title', '检查');
+    await type(t, 'actual', '符合预期');
+    await tap(t, '保存记录');
+    expect(result!.single.title, '检查');
+    expect(result!.single.kind, 'process');
+    expect(result!.single.sampleIds, [a.id]);
+  });
+
+  testWidgets('普通草稿与样品草稿共同显示，样品草稿指引回原表单', (t) async {
+    await mount(t);
+    store.writeDraft(
+      'experiment.new',
+      jsonEncode({
+        'inputs': {'title': '原实验'},
+      }),
+    );
+    await tap(t, '一层');
+    await type(t, 'actual', '实测转速');
+    await tap(t, '保留草稿');
+    await tap(t, '草稿箱');
+    expect(find.text('新建实验'), findsOneWidget);
+    expect(find.textContaining('薄膜 · S01 · 光刻 · 匀胶'), findsOneWidget);
+    await tap(t, '样品记录草稿');
+    expect(find.textContaining('在样品库打开原样品'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tap(t, '关闭');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await tap(t, '一层');
+    expect(find.text('实测转速'), findsOneWidget);
+    await tap(t, '保存记录');
+    clearFlowEntryDraft(store, result!.first.id);
+    expect(store.drafts.keys, ['experiment.new']);
+  });
+
+  testWidgets('旧样品参加多个项目时自由工艺草稿相互独立', (t) async {
+    await mount(t);
+    await tap(t, '自由');
+    await type(t, 'title', '薄膜检查');
+    await tap(t, '保留草稿');
+    await mount(t, project: '涂层');
+    await tap(t, '自由');
+    expect(find.text('薄膜检查'), findsNothing);
+    await type(t, 'title', '涂层检查');
+    await tap(t, '保留草稿');
+    expect(store.drafts, hasLength(2));
+    await mount(t);
+    await tap(t, '自由');
+    expect(find.text('薄膜检查'), findsOneWidget);
+    expect(find.text('涂层检查'), findsNothing);
+  });
+
+  testWidgets('照片原件可由草稿恢复，补记时间与原件保留到保存', (t) async {
+    final original = ImagePickerPlatform.instance;
+    final photo = File(dir.path + '/picked.png')
+      ..writeAsBytesSync(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        ),
+      );
+    ImagePickerPlatform.instance = _Picker(photo);
+    addTearDown(() {
+      ImagePickerPlatform.instance = original;
+      PaintingBinding.instance.imageCache.clear();
+    });
+    Future<void> waitFor(bool Function() done) async {
+      for (var i = 0; i < 120 && !done(); i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await t.pump(const Duration(milliseconds: 20));
+      }
+      expect(done(), isTrue);
+      await t.pumpAndSettle();
+    }
+
+    await mount(t);
+    await tap(t, '随记');
+    await tap(t, '实际时间');
+    await tap(t, 'OK');
+    await tap(t, 'OK');
+    await t.ensureVisible(find.text('添加照片'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('添加照片'));
+    await waitFor(() => find.byTooltip('移除照片').evaluate().isNotEmpty);
+    await tap(t, '保留草稿');
+    await tap(t, '随记');
+    expect(find.byTooltip('移除照片'), findsOneWidget);
+    expect(find.text('保存时自动记录'), findsNothing);
+    await t.tap(find.text('保存记录'));
+    await waitFor(() => result != null);
+    final saved = result!.single;
+    expect(saved.time.second, 0);
+    expect(saved.kind, 'note');
+    expect(
+      store.mediaFile(saved.files.single).readAsBytesSync(),
+      photo.readAsBytesSync(),
+    );
+  });
+
+  testWidgets('Android 照片恢复只回原样品草稿，保留旧实验拍照恢复', (t) async {
+    final old = LabRecord(title: '原实验', sample: '旧样品');
+    await store.save(old);
+    await mount(t);
+    await tap(t, '一层');
+    await type(t, 'actual', '转速待复核');
+    await tap(t, '保留草稿');
+    final key = store.drafts.keys.single;
+    final marker = File(dir.path + '/.camera-target');
+    final photo = File(dir.path + '/source.jpg')
+      ..writeAsBytesSync([255, 216, 255, 217]);
+    final original = ImagePickerPlatform.instance;
+    final platform = LabPlatform.debugOverride;
+    LabPlatform.debugOverride = LabPlatform.android;
+    String? target, name;
+    ImagePickerPlatform.instance = _Picker(
+      photo,
+      onPick: () => target = marker.readAsStringSync(),
+    );
+    addTearDown(() {
+      ImagePickerPlatform.instance = original;
+      LabPlatform.debugOverride = platform;
+    });
+    await t.runAsync(
+      () => pickFlowPhotos(store, key, camera: false, onAdded: (v) => name = v),
+    );
+    expect(target, key);
+    expect(name, isNotNull);
+    expect(marker.existsSync(), isFalse);
+    final context = t.element(find.byType(Scaffold));
+    Future<void> recover(String target) async {
+      marker.writeAsStringSync(target);
+      await t.runAsync(() => recoverLostPhoto(context, store));
+      expect(marker.existsSync(), isFalse);
+    }
+
+    await recover(target!);
+    await recover(target!);
+    final draft = jsonDecode(store.readDraft(key)!);
+    expect(draft['files'], [name]);
+    expect(draft['text']['actual'], '转速待复核');
+    await recover('flow.missing');
+    expect(store.current!.steps, isEmpty);
+    expect(store.drafts.keys, [key]);
+    await recover(old.id);
+    expect(store.current!.steps.single.files, [name]);
+    expect(store.current!.steps.single.kind, 'photo');
+  });
+}

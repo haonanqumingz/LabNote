@@ -1,0 +1,1137 @@
+import 'package:flutter/material.dart';
+import 'actions.dart' show editStep;
+import 'flow.dart';
+import 'flow_editor.dart';
+import 'flow_entry.dart';
+import 'media.dart' show previewFile;
+import 'model.dart';
+import 'project_form.dart';
+import 'record_search.dart';
+import 'report.dart' show SampleExportButton;
+import 'sample_lineage.dart';
+import 'sample_process_view.dart';
+import 'trash.dart' show deleteStep;
+
+class FlowDetail extends StatefulWidget {
+  const FlowDetail({
+    super.key,
+    required this.store,
+    required this.project,
+    required this.sampleId,
+    this.startEntry = false,
+    this.showIssues = false,
+    this.resumeNote = false,
+    this.resumeRepair = false,
+    this.resumeTask,
+    this.draftKey,
+  });
+  final LabStore store;
+  final String project, sampleId;
+  final bool startEntry, showIssues, resumeNote, resumeRepair;
+  final String? resumeTask, draftKey;
+  @override
+  State<FlowDetail> createState() => _FlowDetailState();
+}
+
+String _when(DateTime time) => time.toLocal().toString().substring(0, 16);
+String _info(LabStep s) => [
+  if (s.reading != null) ...[
+    s.reading!.display,
+    s.reading!.point,
+    s.reading!.method,
+  ] else
+    for (final f in s.fields.entries)
+      if (f.value.isNotEmpty && f.key != '异常')
+        f.key == '实际参数' ? f.value : f.key + ' ' + f.value,
+  if (s.note.isNotEmpty) s.note,
+  if (s.files.isNotEmpty) s.files.length.toString() + ' 个附件',
+].where((s) => s.isNotEmpty).join(' · ');
+
+enum _ReworkScope { only, all, custom }
+
+Future<({Set<String> keys, String reason})?> _chooseRework(
+  BuildContext context,
+  String sample,
+  FlowPlan? plan,
+  List<FlowEvent> rows,
+  FlowStage? stage,
+) {
+  final first = rows.first;
+  final positions = {
+    for (final (i, s) in (plan?.stages ?? const <FlowStage>[]).indexed)
+      for (final (j, t) in s.tasks.indexed)
+        t.id: (number: '${i + 1}.${j + 1}', stage: s),
+  };
+  final initial = {
+    first.key,
+    if (stage != null)
+      for (final e in rows)
+        if (positions[e.link.task]?.stage == stage) e.key,
+  };
+  var scope = _ReworkScope.only;
+  var selected = {...initial};
+  var reason = '';
+  final compact = MediaQuery.sizeOf(context).width < 620;
+  return showDialog<({Set<String> keys, String reason})>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (context, change) {
+        final colors = Theme.of(context).colorScheme;
+        final visible = scope == _ReworkScope.only
+            ? rows.where((e) => initial.contains(e.key))
+            : rows;
+        return AlertDialog(
+          scrollable: true,
+          insetPadding: EdgeInsets.all(compact ? 12 : 32),
+          titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 4,
+          ),
+          title: Text(
+            stage == null ? '返工 · ${first.step.title}' : '整段返工 · ${stage.name}',
+          ),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('只调整样品「$sample」。原始记录和附件保留，未选步骤的进度不变。'),
+                if (rows.length > 1)
+                  RadioGroup<_ReworkScope>(
+                    groupValue: scope,
+                    onChanged: (value) {
+                      if (value == null) return;
+                      change(() {
+                        scope = value;
+                        if (scope == _ReworkScope.only) selected = {...initial};
+                        if (scope == _ReworkScope.all) {
+                          selected = {for (final e in rows) e.key};
+                        }
+                      });
+                    },
+                    child: Column(
+                      children: [
+                        for (final (mode, label) in [
+                          (
+                            _ReworkScope.only,
+                            stage == null ? '仅返工当前步骤' : '仅返工本阶段',
+                          ),
+                          if (initial.length < rows.length)
+                            (
+                              _ReworkScope.all,
+                              stage == null ? '从当前步骤开始全部返工' : '从本阶段开始全部返工',
+                            ),
+                          (_ReworkScope.custom, '自定义返工范围'),
+                        ])
+                          RadioListTile<_ReworkScope>(
+                            value: mode,
+                            title: Text(label),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                          ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const ValueKey('rework-reason'),
+                  decoration: const InputDecoration(
+                    labelText: '原因或观察（选填）',
+                    hintText: '例如显影后发现图形不完整',
+                  ),
+                  minLines: 1,
+                  maxLines: 3,
+                  onChanged: (value) => reason = value,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  first.link.task.isEmpty ? '按实际时间列出已做工艺' : '按方案顺序列出已做工艺',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                for (final e in visible)
+                  CheckboxListTile(
+                    key: ValueKey(('rework', e.key)),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: selected.contains(e.key),
+                    onChanged: e == first
+                        ? null
+                        : (checked) => change(() {
+                            scope = _ReworkScope.custom;
+                            if (checked == true) {
+                              selected.add(e.key);
+                            } else {
+                              selected.remove(e.key);
+                            }
+                          }),
+                    title: Text(
+                      [
+                        if (positions[e.link.task] case final p?) p.number,
+                        e.step.title,
+                      ].join('　'),
+                      style: TextStyle(
+                        color: colors.onSurface,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      [
+                        if (e == first) '返工起点',
+                        positions[e.link.task]?.stage.name ?? '方案外',
+                        _when(e.step.time),
+                      ].join(' · '),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actionsPadding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          actions: [
+            Text(
+              '已选 ${selected.length} 步',
+              style: TextStyle(color: colors.primary),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(c, (keys: selected, reason: reason)),
+              child: const Text('确认返工'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class _FlowDetailState extends State<FlowDetail> {
+  String get id => widget.sampleId;
+  LabStore get store => widget.store;
+  late int tab = widget.showIssues ? 3 : 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.startEntry)
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final w = FlowWorkspace(store, widget.project);
+        final route = w.route(id);
+        if (!w.samples.any((s) => s.id == id)) return;
+        final task = widget.resumeTask == null
+            ? (widget.draftKey == null ? route.next : null)
+            : route.pendingTask(widget.resumeTask!);
+        if (widget.draftKey != null &&
+            store.readDraft(widget.draftKey!) == null)
+          return;
+        if (widget.resumeTask != null && task == null) return;
+        if (!widget.resumeNote && route.status != '进行中') return;
+        _compose(
+          w,
+          task: task,
+          note: widget.resumeNote,
+          repair: widget.resumeRepair,
+        );
+      });
+  }
+
+  String query = '';
+  final expanded = <String, bool>{};
+  final scrolling = ScrollController();
+  final _insertedRow = GlobalKey();
+  String? _insertedTaskId;
+  @override
+  void dispose() {
+    scrolling.dispose();
+    super.dispose();
+  }
+
+  Future<void> _guard(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e is FormatException ? e.message : '$e')),
+        );
+    }
+  }
+
+  Future<void> _compose(
+    FlowWorkspace w, {
+    FlowTask? task,
+    bool note = false,
+    bool repair = false,
+  }) => _guard(() async {
+    final r = w.route(id);
+    final stage = task == null ? '' : r.plan!.stageOf(task.id).name;
+    final previous = task == null
+        ? null
+        : r.events
+              .where((e) => e.link.task == task.id && e.isProcess)
+              .lastOrNull
+              ?.step;
+    final result = await composeFlowEntry(
+      context,
+      store,
+      project: w.project,
+      samples: [
+        for (final s in w.samples)
+          if (s.id == id ||
+              (!repair &&
+                  (task == null
+                      ? w.route(s.id).status == '进行中'
+                      : w.matchingTask(id, s.id, task) != null)))
+            s,
+      ],
+      sampleId: id,
+      stage: stage,
+      task: task?.name ?? '',
+      taskId: task?.id ?? '',
+      hint: task?.hint ?? '',
+      noteOnly: note,
+      repair: repair,
+      previous: previous,
+    );
+    if (result == null) return;
+    await w.append(id, result, task: task, repair: repair);
+    clearFlowEntryDraft(store, result.first.id);
+    if (!mounted) return;
+    setState(() {
+      if (result.first.kind == 'note' || repair)
+        tab = 2;
+      else {
+        tab = 0;
+        if (task != null) expanded[r.plan!.stageOf(task.id).id] = true;
+      }
+    });
+    if (scrolling.hasClients && (tab != 0 || task == null)) scrolling.jumpTo(0);
+  });
+
+  Future<void> _edit(FlowWorkspace w, [FlowTask? selected]) => _guard(() async {
+    final r = w.route(id);
+    final plan = await editFlowPlan(
+      context,
+      store,
+      initial: r.plan,
+      locked: r.locked,
+      selectedTask: selected?.id,
+    );
+    if (plan == null) return;
+    await w.customize(id, plan);
+    if (mounted)
+      setState(() {
+        tab = 0;
+        expanded.clear();
+      });
+  });
+
+  Future<void> _addTask(FlowWorkspace w, FlowStage stage, int index) async {
+    final route = w.route(id);
+    final plan = route.plan!;
+    final label = w.samples.firstWhere((s) => s.id == id).label;
+    final tasks = stage.tasks;
+    final lastDone = tasks.lastIndexWhere(
+      (t) => route.current.containsKey(t.id),
+    );
+    var position = lastDone < 0 ? tasks.length : lastDone + 1;
+    var name = '', hint = '';
+    late FlowTask inserted;
+    final added = await showProjectForm(
+      context,
+      title: '添加步骤',
+      submit: '确认添加',
+      fields: (change) => [
+        Text('$label · ${stage.name}'),
+        DropdownButtonFormField<int>(
+          decoration: const InputDecoration(labelText: '插入位置'),
+          isExpanded: true,
+          menuMaxHeight: 360,
+          initialValue: position,
+          items: [
+            const DropdownMenuItem(value: 0, child: Text('放在阶段最前面')),
+            for (final (i, task) in tasks.indexed)
+              DropdownMenuItem(
+                value: i + 1,
+                child: Text(
+                  '在 $index.${i + 1} ${task.name}后',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: (value) {
+            if (value != null) change(() => position = value);
+          },
+        ),
+        Text(
+          '新增为 $index.${position + 1}' +
+              (position == tasks.length
+                  ? '，位于阶段末尾'
+                  : '，「${tasks[position].name}」顺延为 $index.${position + 2}'),
+          style: TextStyle(color: Theme.of(context).colorScheme.primary),
+        ),
+        TextField(
+          autofocus: MediaQuery.sizeOf(context).width >= 620,
+          decoration: const InputDecoration(
+            labelText: '步骤名称',
+            hintText: '例如 显微复检',
+          ),
+          onChanged: (v) => name = v.trim(),
+        ),
+        TextField(
+          decoration: const InputDecoration(labelText: '记录字段或计划参数（选填）'),
+          minLines: 1,
+          maxLines: 4,
+          onChanged: (v) => hint = v.trim(),
+        ),
+        Text(
+          route.status == '进行中'
+              ? '仅添加到当前样品，保存实际记录后才计入进度。'
+              : '仅添加到当前样品。样品状态为「${route.status}」，切回「进行中」后可记录。',
+        ),
+      ],
+      save: () async {
+        if (name.isEmpty) throw const FormatException('请填写步骤名称。');
+        inserted = FlowTask(name: name, hint: hint);
+        final updated = FlowStage(
+          id: stage.id,
+          name: stage.name,
+          tasks: [...tasks]..insert(position, inserted),
+        );
+        await w.customize(
+          id,
+          FlowPlan(
+            name: plan.name,
+            stages: [
+              for (final s in plan.stages) s.id == stage.id ? updated : s,
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted || !added) return;
+    setState(() {
+      expanded[stage.id] = true;
+      _insertedTaskId = inserted.id;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final row = _insertedRow.currentContext;
+      if (row != null) {
+        Scrollable.ensureVisible(
+          row,
+          alignment: .5,
+          duration: const Duration(milliseconds: 180),
+        );
+      }
+    });
+  }
+
+  Future<void> _redo(FlowWorkspace w, FlowEvent event, {FlowStage? stage}) =>
+      _guard(() async {
+        final route = w.route(id);
+        final rows = route.affected(event);
+        final sample = w.samples.firstWhere((s) => s.id == id);
+        final choice = await _chooseRework(
+          context,
+          sample.label,
+          route.plan,
+          rows,
+          stage,
+        );
+        if (choice == null || !mounted) return;
+        await w.rework(id, event, choice.reason, selectedKeys: choice.keys);
+        if (mounted) {
+          final updated = FlowWorkspace(store, widget.project).route(id);
+          final tasks = choice.keys
+              .map((key) => updated.state.links[key]?.task)
+              .toSet();
+          setState(() {
+            tab = 0;
+            expanded.clear();
+            for (final s in updated.plan?.stages ?? const <FlowStage>[]) {
+              if (s.tasks.any((t) => tasks.contains(t.id))) {
+                expanded[s.id] = true;
+              }
+            }
+          });
+        }
+      });
+
+  void _attempts(SampleRoute r, String task) {
+    final rows = r.events.where((e) => e.link.task == task && e.isProcess);
+    showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('历次对比 · ' + rows.first.step.title),
+        content: SizedBox(
+          width: 510,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (i, e) in rows.indexed) ...[
+                  Text(
+                    '第 ' +
+                        (i + 1).toString() +
+                        ' 次 · ' +
+                        (r.historical(e) ? '历史' : '当前') +
+                        '  ' +
+                        _when(e.step.time),
+                    style: Theme.of(c).textTheme.titleSmall,
+                  ),
+                  SelectableText(
+                    _info(e.step).isEmpty ? '未填参数' : _info(e.step),
+                  ),
+                  for (final a in r.events.where((a) => a.link.parent == e.key))
+                    Text(a.step.title + ' · ' + _info(a.step)),
+                  if (r.state.roundOf(e.key) case final round?)
+                    Text(
+                      '返工原因 · ' + (round.reason.isEmpty ? '未填写' : round.reason),
+                    ),
+                  const Divider(height: 26),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _open(FlowWorkspace w, FlowEvent e) async {
+    final r = w.route(id), s = e.step;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(s.title),
+        content: SizedBox(
+          width: 490,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  [
+                    e.link.stage,
+                    _when(s.time),
+                    e.record.scopeLabel(s),
+                  ].where((v) => v.isNotEmpty).join(' · '),
+                ),
+                if (s.sampleIds.length > 1)
+                  const Text('更正或删除共同记录会同时影响这些样品。返工和异常标记只作用于当前样品。'),
+                const Divider(height: 22),
+                SelectableText(_info(s).isEmpty ? '未填参数' : _info(s)),
+                for (final child in r.events.where(
+                  (a) => a.link.parent == e.key,
+                ))
+                  SelectableText(child.step.title + ' · ' + _info(child.step)),
+                for (final (i, f) in s.files.indexed)
+                  TextButton.icon(
+                    onPressed: () => previewFile(c, store, f, record: e.record),
+                    icon: const Icon(Icons.attach_file),
+                    label: Text('查看附件 ' + (i + 1).toString()),
+                  ),
+                if (r.state.roundOf(e.key) case final round?)
+                  Text(
+                    '历史 · ' + (round.reason.isEmpty ? '返工前记录' : round.reason),
+                  ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(c, 'flag'),
+                      child: Text(r.issue(e) ? '标为已处理' : '标记异常'),
+                    ),
+                    if (r.active.contains(e))
+                      TextButton(
+                        onPressed: () => Navigator.pop(c, 'redo'),
+                        child: const Text('从这步返工'),
+                      ),
+                    if (e.link.task.isNotEmpty)
+                      TextButton(
+                        onPressed: () => Navigator.pop(c, 'compare'),
+                        child: const Text('历次对比'),
+                      ),
+                    if (s.instrument == null)
+                      TextButton(
+                        onPressed: () => Navigator.pop(c, 'edit'),
+                        child: const Text('更正记录'),
+                      ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(c, 'delete'),
+                      child: const Text('移到回收站'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'flag':
+        await _guard(() => w.flag(id, e, !r.issue(e)));
+      case 'redo':
+        await _redo(w, e);
+      case 'compare':
+        _attempts(r, e.link.task);
+      case 'edit':
+        await _correct(e);
+      case 'delete':
+        await deleteStep(context, store, e.record, s);
+    }
+  }
+
+  Future<bool> _correct(FlowEvent e) =>
+      editStep(context, store, target: e.record, step: e.step, sampleId: id);
+
+  Widget _row(
+    FlowWorkspace w,
+    FlowEvent e, {
+    String number = '',
+    bool timeline = false,
+  }) {
+    final r = w.route(id), s = e.step;
+    final colors = Theme.of(context).colorScheme;
+    final issue = r.issue(e);
+    final historical = r.historical(e);
+    final summary = _info(s);
+    final task = number.isEmpty
+        ? null
+        : r.plan?.tasks.where((t) => t.id == e.link.task).firstOrNull;
+    return ListTile(
+      minVerticalPadding: 10,
+      leading: Icon(
+        issue
+            ? Icons.error_outline
+            : historical
+            ? Icons.history
+            : e.isProcess
+            ? Icons.check_circle_outline
+            : Icons.notes_rounded,
+        color: issue
+            ? colors.error
+            : historical
+            ? colors.outline
+            : colors.primary,
+      ),
+      title: Text(
+        [
+          number,
+          if (timeline && e.link.stage.isNotEmpty) e.link.stage,
+          s.title,
+          if (issue) '异常',
+          if (historical) '历史',
+          if (e.link.repair) '补救',
+        ].where((s) => s.isNotEmpty).join(' · '),
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          color: issue ? colors.error : null,
+        ),
+      ),
+      subtitle: Text(
+        [
+          if (task != null && task.name != s.title) '方案 · ${task.name}',
+          _when(s.time),
+          if (s.sampleIds.length > 1) '共同',
+          if (summary.isNotEmpty) summary,
+        ].join(' · '),
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: r.active.contains(e)
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!timeline)
+                  IconButton(
+                    tooltip: '修改记录：${s.title}',
+                    onPressed: () => _correct(e),
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+                IconButton(
+                  tooltip: '从这步返工',
+                  onPressed: () => _redo(w, e),
+                  icon: const Icon(Icons.replay_rounded),
+                ),
+              ],
+            )
+          : const Icon(Icons.chevron_right, size: 18),
+      onTap: () => _open(w, e),
+    );
+  }
+
+  Widget _past(FlowWorkspace w, FlowRound round, String number) {
+    final r = w.route(id);
+    final start = r.byKey[round.start];
+    final children = round.keys
+        .skip(1)
+        .map((k) => r.byKey[k])
+        .whereType<FlowEvent>()
+        .toList();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (start != null) _row(w, start, number: number),
+            Padding(
+              padding: const EdgeInsets.only(left: 16, right: 12, bottom: 8),
+              child: Text(
+                '第 ' +
+                    (r.rounds.indexOf(round) + 1).toString() +
+                    ' 次返工 · ' +
+                    (round.reason.isEmpty ? '未填写原因' : round.reason),
+              ),
+            ),
+            if (children.isNotEmpty)
+              ExpansionTile(
+                key: PageStorageKey(('history', round.start)),
+                title: Text(
+                  '返工前 · 折叠的 ' + children.length.toString() + ' 步',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                subtitle: Text(
+                  children.map((e) => e.step.title).join(' → '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                children: [
+                  for (final e in children) _row(w, e, timeline: true),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _stage(FlowWorkspace w, FlowStage stage, int index) {
+    final r = w.route(id);
+    final count = r.count(stage);
+    final total = stage.tasks.length;
+    final pending = stage.tasks
+        .where((t) => r.pendingRework.contains(t.id))
+        .length;
+    final now = stage.tasks.contains(r.next);
+    final open =
+        expanded[stage.id] ?? (now || tab == 1 || r.plan!.stages.length == 1);
+    final colors = Theme.of(context).colorScheme;
+    final first = stage.tasks
+        .map((t) => r.current[t.id])
+        .whereType<FlowEvent>()
+        .firstOrNull;
+    return Card(
+      elevation: 0,
+      color: colors.surface,
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: now ? colors.primary : colors.outlineVariant),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          ListTile(
+            tileColor: now
+                ? colors.primaryContainer.withValues(alpha: .38)
+                : colors.surfaceContainerLow,
+            leading: CircleAvatar(
+              radius: 17,
+              backgroundColor: now ? colors.primary : colors.surface,
+              foregroundColor: colors.primary,
+              child: count == total
+                  ? const Icon(Icons.done, size: 18)
+                  : Text(
+                      index.toString().padLeft(2, '0'),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: now ? colors.onPrimary : colors.primary,
+                      ),
+                    ),
+            ),
+            title: Text(
+              stage.name,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              (now
+                      ? '当前阶段'
+                      : count == total
+                      ? '已完成'
+                      : count > 0
+                      ? '已记录'
+                      : '待进行') +
+                  ' · $count / $total 步' +
+                  (pending == 0 ? '' : ' · $pending 步待返工'),
+            ),
+            trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
+            onTap: () => setState(() => expanded[stage.id] = !open),
+          ),
+          if (open) ...[
+            for (final (i, t) in stage.tasks.indexed) ...[
+              if (i > 0) const Divider(height: 1, indent: 18, endIndent: 18),
+              if (tab == 0)
+                for (final round in r.rounds.where(
+                  (v) => r.state.links[v.start]?.task == t.id,
+                ))
+                  _past(w, round, '$index.' + (i + 1).toString()),
+              if (tab == 0 && r.current[t.id] != null)
+                _row(
+                  w,
+                  r.current[t.id]!,
+                  number: '$index.' + (i + 1).toString(),
+                )
+              else
+                ListTile(
+                  key: t.id == _insertedTaskId ? _insertedRow : null,
+                  title: Text(
+                    '$index.' + (i + 1).toString() + '　' + t.name,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: r.next == t
+                          ? FontWeight.bold
+                          : FontWeight.normal,
+                    ),
+                  ),
+                  subtitle: tab == 0 && r.pendingRework.contains(t.id)
+                      ? Wrap(
+                          spacing: 8,
+                          children: [
+                            Text('待返工', style: TextStyle(color: colors.error)),
+                            if (t.hint.isNotEmpty) Text(t.hint),
+                          ],
+                        )
+                      : t.hint.isEmpty
+                      ? null
+                      : Text(t.hint),
+                  trailing: tab == 1
+                      ? const Icon(Icons.edit_outlined, size: 18)
+                      : r.status == '进行中'
+                      ? TextButton(
+                          key: ValueKey(('record-task', t.id)),
+                          onPressed: () => _compose(w, task: t),
+                          child: const Text('记录'),
+                        )
+                      : null,
+                  onTap: tab == 1
+                      ? () => _edit(w, t)
+                      : r.status == '进行中'
+                      ? () => _compose(w, task: t)
+                      : null,
+                ),
+            ],
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _addTask(w, stage, index),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('添加步骤'),
+                    ),
+                    if (first != null && tab == 0)
+                      TextButton.icon(
+                        onPressed: () => _redo(w, first, stage: stage),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('整段返工'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _body(FlowWorkspace w) {
+    final r = w.route(id);
+    if (tab > 1) {
+      final rows = r.events.reversed.where(
+        (e) =>
+            (tab == 2 || r.issue(e)) &&
+            [
+              e.step.title,
+              _info(e.step),
+              e.link.stage,
+              r.state.roundOf(e.key)?.reason ?? '',
+            ].join(' ').toLowerCase().contains(query.toLowerCase()),
+      );
+      return [
+        TextField(
+          key: ValueKey(tab),
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: '搜索工艺、参数、随记或返工原因',
+          ),
+          onChanged: (v) => setState(() => query = v.trim()),
+        ),
+        if (rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              query.isNotEmpty
+                  ? '没有匹配的记录'
+                  : tab == 3
+                  ? '暂无待处理的异常'
+                  : '还没有记录',
+            ),
+          ),
+        for (final e in rows) _row(w, e, timeline: true),
+      ];
+    }
+    final plan = r.plan;
+    final free = r.events.where(
+      (e) => e.link.task.isEmpty && e.link.parent.isEmpty && !r.historical(e),
+    );
+    return [
+      if (tab == 1 || plan == null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                plan == null ? '可直接记工艺，也可以先选器件方案。' : '改动只应用到本片。已执行过的小步骤保留原记录。',
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => _edit(w),
+                icon: const Icon(Icons.account_tree_outlined),
+                label: Text(plan == null ? '选择或新建方案' : '调整本片方案'),
+              ),
+              if (tab == 1 && plan == null)
+                for (final p in w.plans)
+                  ListTile(
+                    title: Text(p.name),
+                    subtitle: Text(p.stages.map((s) => s.name).join(' → ')),
+                    trailing: const Icon(Icons.add),
+                    onTap: () => _guard(() async {
+                      await w.apply(p, {id});
+                      if (mounted) setState(() => tab = 0);
+                    }),
+                  ),
+            ],
+          ),
+        ),
+      if (plan != null && tab == 0 && r.status == '进行中' && r.next != null)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: Text('展开任意阶段，点步骤即可记录。已记录的步骤可点铅笔修改。'),
+        ),
+      if (plan != null)
+        for (final (i, stage) in plan.stages.indexed) _stage(w, stage, i + 1),
+      if (tab == 0 && free.isNotEmpty) ...[
+        if (plan != null)
+          Text('方案外记录', style: Theme.of(context).textTheme.titleMedium),
+        for (final e in free) _row(w, e),
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final w = FlowWorkspace(store, widget.project);
+      final sample = w.samples.where((s) => s.id == id).firstOrNull;
+      if (sample == null)
+        return Scaffold(
+          appBar: AppBar(),
+          body: const Center(child: Text('样品已移出项目，请返回样品库。')),
+        );
+      final r = w.route(id);
+      final colors = Theme.of(context).colorScheme;
+      final plan = r.plan;
+      final mobile = MediaQuery.sizeOf(context).width < 620;
+      final profile = SampleProfile(
+        sample,
+        w.records.where((v) => v.participants.any((s) => s.id == id)).toList(),
+        widget.project,
+      );
+      final count = r.events.where(r.issue).length;
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(widget.project + '  /  ' + sample.label),
+          actions: [
+            IconButton(
+              tooltip: '对比样品',
+              icon: const Icon(Icons.compare_arrows),
+              onPressed: () {
+                final profiles = SampleProfile.list(store, RecordSearch(''));
+                if (!profiles.any((p) => p.sample.id != id)) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(const SnackBar(content: Text('请先添加另一片样品。')));
+                  return;
+                }
+                ProcessSummary(
+                  store: store,
+                  profile: profile,
+                  profiles: profiles,
+                  expanded: {},
+                  mobile: mobile,
+                ).compare(context);
+              },
+            ),
+            if (profile.process.isNotEmpty || r.rounds.isNotEmpty)
+              SampleExportButton(store: store, profile: profile),
+          ],
+        ),
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1050),
+              child: ListView(
+                controller: scrolling,
+                padding: EdgeInsets.all(mobile ? 12 : 24),
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer.withValues(alpha: .42),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          [
+                            sample.label,
+                            sample.material,
+                            sample.batch,
+                          ].where((s) => s.isNotEmpty).join(' · '),
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 8),
+                        if (plan != null) ...[
+                          Text(
+                            plan.name +
+                                '　阶段 ' +
+                                r.stageCount.toString() +
+                                ' / ' +
+                                plan.stages.length.toString() +
+                                '　已做 ' +
+                                r.doneCount.toString() +
+                                ' / ' +
+                                plan.tasks.length.toString() +
+                                ' 步',
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: LinearProgressIndicator(
+                              value: r.doneCount / plan.tasks.length,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                        ],
+                        Text(
+                          (r.next == null || r.status != '进行中'
+                                  ? ''
+                                  : '下一步 · ') +
+                              r.nextLabel,
+                          style: TextStyle(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            if (r.status == '进行中')
+                              FilledButton.icon(
+                                onPressed: () => _compose(w, task: r.next),
+                                icon: const Icon(Icons.add, size: 18),
+                                label: Text(r.next == null ? '记录工艺' : '记录下一步'),
+                              ),
+                            TextButton.icon(
+                              onPressed: () => _compose(w, note: true),
+                              icon: const Icon(Icons.edit_note),
+                              label: const Text('随记'),
+                            ),
+                            if (r.rounds.isNotEmpty && r.status == '进行中')
+                              TextButton(
+                                onPressed: () => _compose(w, repair: true),
+                                child: const Text('添加补救工艺'),
+                              ),
+                            if (r.canUndo)
+                              TextButton(
+                                onPressed: () => _guard(() => w.undo(id)),
+                                child: const Text('撤销本次返工'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Wrap(
+                      spacing: 4,
+                      children: [
+                        for (final (i, name) in [
+                          '工艺履历',
+                          '方案与模板',
+                          '时间线',
+                          count > 0 ? '异常 $count' : '异常',
+                        ].indexed)
+                          ChoiceChip(
+                            showCheckmark: false,
+                            label: Text(name),
+                            selected: i == tab,
+                            onSelected: (_) => setState(() {
+                              tab = i;
+                              expanded.clear();
+                              query = '';
+                            }),
+                          ),
+                      ],
+                    ),
+                  ),
+                  ..._body(w),
+                  const SizedBox(height: 54),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}

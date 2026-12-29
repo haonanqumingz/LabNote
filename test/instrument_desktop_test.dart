@@ -1,3 +1,4 @@
+import 'navigation.dart';
 import 'dart:io';
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
@@ -99,7 +100,9 @@ void main() {
       );
       await store.save(record.edit(steps: [before, pending]));
       await tester.pumpWidget(MaterialApp(home: DesktopShell(store: store)));
+      await openSettings(tester);
       expect(find.text('数据归档'), findsOneWidget);
+      await openCurrent(tester);
       expect(find.text('仪器数据'), findsOneWidget);
       await _tap(tester, '补充原件');
       await tester.pumpAndSettle();
@@ -227,6 +230,7 @@ void main() {
       await store.save(match);
       await store.save(LabRecord(title: '另一实验', sample: 'B01'));
       await tester.pumpWidget(MaterialApp(home: DesktopShell(store: store)));
+      await openSettings(tester);
       await _tap(tester, '数据归档');
       await tester.pumpAndSettle();
       await _tap(tester, '选择文件');

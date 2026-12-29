@@ -64,6 +64,7 @@ class _Snapshot {
       json = JsonUtf8Encoder().convert({
         'schema': data['schema'],
         'templates': data['templates'],
+        'flowTemplates': data['flowTemplates'],
         'records': data['records'],
         'history': data['history'],
         'purged': data['purged'],
@@ -322,6 +323,7 @@ Future<File?> runDailyBackup(LabStore store, DateTime now) async {
   final data = store.backupData();
   if ([
     'templates',
+    'flowTemplates',
     'records',
     'history',
     'purged',

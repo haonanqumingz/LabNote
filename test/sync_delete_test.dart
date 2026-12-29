@@ -138,7 +138,7 @@ void main() {
     final image = await photoRecord();
     final fresh = phone.records.single;
     final before = await phone.snapshot();
-    expect(before['schema'], 6);
+    expect(before['schema'], notebookSchema);
     await phone.setDeleted(fresh, true, step: fresh.steps[1]);
     // The destination has never seen the photo before the step was removed.
     await _sync(desktop, phone, pair);
@@ -262,7 +262,7 @@ void main() {
     );
   }
 
-  for (final version in <int?>[null, 2, 3, 4, 5]) {
+  for (final version in <int?>[null, 2, 3, 4, 5, 6]) {
     for (final oldHost in [true, false]) {
       test(
         'reject ${version == null
@@ -312,7 +312,7 @@ void main() {
                   isA<SyncError>().having(
                     (e) => e.message,
                     'message',
-                    contains('1.2.0'),
+                    contains('2.0.0'),
                   ),
                 ),
               ),

@@ -6,6 +6,8 @@ import 'package:labnote/mobile.dart';
 import 'package:labnote/model.dart';
 import 'package:labnote/sample_picker.dart';
 
+import 'navigation.dart';
+
 void main() {
   late Directory root;
   late LabStore store;
@@ -64,7 +66,7 @@ void main() {
     'Quick note saves a new notebook entry once without another dialog',
     (t) async {
       await mount(t, mobile: true);
-      await tap(t, find.text('随记'));
+      await openLegacyEditor(t);
       expectNotebook();
       await type(t, '实验名称 *', '清洗');
       await type(t, '样品编号 *', 'S02');
@@ -84,7 +86,7 @@ void main() {
     'Cancel multi-sample assignment, recover the draft and save one scoped note',
     (t) async {
       await mount(t);
-      await tap(t, find.byTooltip('新建实验'));
+      await openLegacyEditor(t);
       await type(t, '实验名称 *', '检查');
       await type(t, '样品编号 *', 'S01');
       await type(t, '第一条记录（选填）', '复查');
@@ -94,7 +96,7 @@ void main() {
       await tap(t, find.text('取消'));
       expect(store.records, isEmpty);
       await tap(t, find.byTooltip('取消'));
-      await tap(t, find.byTooltip('新建实验'));
+      await openLegacyEditor(t);
       await tap(t, find.text('继续填写'));
       await tap(t, find.text('保存记录'));
       await tap(t, find.widgetWithText(FilterChip, 'S02'));
@@ -119,9 +121,10 @@ void main() {
         );
         await store.save(record);
         await mount(t, mobile: mobile);
+        await openCurrent(t);
         if (mobile) {
           expectNotebook();
-          await tap(t, find.text('继续记录'));
+
           await tap(t, find.byTooltip('实验操作'));
           expectNotebook();
           await t.binding.handlePopRoute();
@@ -158,7 +161,7 @@ void main() {
       await store.save(first);
       await store.save(second);
       await mount(t);
-      await tap(t, find.byTooltip('样品库'));
+      await browseHistory(t);
       await tap(t, find.text('S02'));
       await tap(t, find.text('添加记录'));
       expect(find.text('为 S02 选择实验'), findsOneWidget);

@@ -4,18 +4,19 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'actions.dart';
-import 'backup_page.dart';
-import 'drafts.dart';
+import 'notebook_home.dart';
+import 'flow_detail.dart';
+import 'flow_projects.dart';
 import 'help.dart';
 import 'history.dart';
 import 'instrument_mobile.dart';
 import 'experiment_groups.dart';
-import 'mobile_wafer.dart';
 import 'lab_platform.dart';
 import 'model.dart';
 import 'record_search.dart';
 import 'report.dart';
 import 'sample_lineage.dart';
+import 'sample_process_view.dart';
 import 'timer_record.dart';
 
 const _teal = Color(0xff007964);
@@ -69,6 +70,8 @@ PopupMenuItem<String> _deleteItem(BuildContext context, String label) {
   );
 }
 
+enum _Destination { home, projects, compare, profile, legacy, history }
+
 class MobileShell extends StatefulWidget {
   const MobileShell({
     super.key,
@@ -83,9 +86,11 @@ class MobileShell extends StatefulWidget {
 }
 
 class _MobileShellState extends State<MobileShell> {
-  int _tab = 0;
+  _Destination _tab = _Destination.home;
   String? _detailId;
   String? _sampleId;
+  String? _sampleProject;
+  final _expandedSamples = <String>{};
   String _query = '';
   RecordFilter _filter = RecordFilter.all;
   final _foldedProjects = <String>{};
@@ -98,7 +103,12 @@ class _MobileShellState extends State<MobileShell> {
   void initState() {
     super.initState();
     if (widget.guideOnLaunch) {
-      offerIntroduction(context, store, desktop: false, onNew: _new);
+      offerIntroduction(
+        context,
+        store,
+        desktop: false,
+        onNew: () => _projects(create: true),
+      );
     }
     if (LabPlatform.current.mobile) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -129,11 +139,11 @@ class _MobileShellState extends State<MobileShell> {
   }
 
   void _showRecords() {
-    if (_tab != 1 || _detailId != null) _query = '';
+    if (_tab != _Destination.legacy || _detailId != null) _query = '';
     _detailId = null;
     _sampleId = null;
     _filter = RecordFilter.all;
-    _tab = 1;
+    _tab = _Destination.legacy;
   }
 
   Future<void> _delete(LabRecord record) async {
@@ -143,28 +153,67 @@ class _MobileShellState extends State<MobileShell> {
     }
   }
 
-  void _back() => setState(() {
-    if (_detailId != null) {
-      _detailId = null;
-    } else if (_sampleId != null) {
-      _sampleId = null;
-    } else {
-      _tab = 0;
-    }
-    _query = '';
-  });
+  void _back() {
+    final project = _detailId != null && _tab == _Destination.projects
+        ? store.current?.project
+        : null;
+    setState(() {
+      if (_detailId != null) {
+        _detailId = null;
+      } else if (_sampleId != null) {
+        _sampleId = null;
+      } else if (_tab == _Destination.history) {
+        _tab = _Destination.legacy;
+      } else if (_tab == _Destination.legacy) {
+        _tab = _Destination.profile;
+      } else {
+        _tab = _Destination.home;
+      }
+      _query = '';
+    });
+    if (project != null) _projects(project: project);
+  }
 
   void _openSample(String id) => setState(() {
+    if (_detailId != null || _tab != _Destination.history)
+      _sampleProject = null;
     _detailId = null;
     _sampleId = id;
-    _tab = 2;
+    _tab = _Destination.history;
     _query = '';
     _filter = RecordFilter.all;
   });
 
+  Future<void> _projects({
+    String? project,
+    bool create = false,
+    ProjectView view = ProjectView.project,
+  }) async {
+    if (create) {
+      project = await createProject(context, store);
+      if (!mounted || project == null) return;
+    }
+    final record = await Navigator.of(context).push<LabRecord>(
+      MaterialPageRoute(
+        builder: (ctx) => FlowProjects(
+          store: store,
+          initialProject: project,
+          onOpenBook: (r) => Navigator.pop(ctx, r),
+          view: view,
+        ),
+      ),
+    );
+    if (mounted && record != null) _open(record);
+  }
+
   void _open(LabRecord r) {
     store.select(r.id);
-    if (store.current?.id == r.id) setState(() => _detailId = r.id);
+    if (store.current?.id == r.id)
+      setState(() {
+        if (_tab != _Destination.history)
+          _tab = needsArchive(r) ? _Destination.legacy : _Destination.projects;
+        _detailId = r.id;
+      });
   }
 
   Future<void> _new([LabRecord? copyFrom]) async {
@@ -229,15 +278,17 @@ class _MobileShellState extends State<MobileShell> {
   Widget build(BuildContext context) {
     final record = store.current;
     final detail = record != null && record.id == _detailId;
+    if (!detail && _tab != _Destination.legacy && _tab != _Destination.history)
+      return _main();
     final heading = detail
         ? '实验记录'
-        : _tab == 1
-        ? '全部实验'
+        : _tab == _Destination.legacy
+        ? '旧版与待归属记录'
         : _sampleId != null
         ? '样品履历'
         : '样品库';
     return PopScope(
-      canPop: !detail && _tab == 0,
+      canPop: !detail && _tab == _Destination.home,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _back();
       },
@@ -247,15 +298,15 @@ class _MobileShellState extends State<MobileShell> {
           backgroundColor: _base(context),
           scrolledUnderElevation: 0,
           automaticallyImplyLeading: false,
-          leading: detail || _tab != 0
+          leading: detail || _tab != _Destination.home
               ? IconButton(
                   tooltip: '返回',
                   onPressed: _back,
                   icon: const Icon(Icons.arrow_back_ios_new, size: 20),
                 )
               : null,
-          centerTitle: detail || _tab != 0,
-          title: detail || _tab != 0
+          centerTitle: detail || _tab != _Destination.home,
+          title: detail || _tab != _Destination.home
               ? Text(heading, style: _heading)
               : const Row(
                   mainAxisSize: MainAxisSize.min,
@@ -332,39 +383,24 @@ class _MobileShellState extends State<MobileShell> {
                   _deleteItem(context, '删除实验'),
                 ],
               )
-            else if (_tab == 0) ...[
-              IconButton(
-                tooltip: '使用手册',
-                onPressed: () => openManual(context, desktop: false),
-                icon: const Icon(Icons.help_outline),
-              ),
-              TextButton(
-                onPressed: () => showSync(context, store),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: MediaQuery.sizeOf(context).width * .38,
-                  ),
-                  child: _Badge(
-                    store.syncDisplay,
-                    icon: Icons.sync,
-                    tone: store.syncDisplay.startsWith('上次')
-                        ? _Tone.green
-                        : _Tone.amber,
-                  ),
+            else ...[
+              if (_tab == _Destination.legacy)
+                IconButton(
+                  tooltip: '按样品浏览',
+                  onPressed: () => setState(() {
+                    _tab = _Destination.history;
+                    _sampleProject = null;
+                    _query = '';
+                    _filter = RecordFilter.all;
+                  }),
+                  icon: const Icon(Icons.layers_outlined),
                 ),
-              ),
-            ] else ...[
-              if (_tab == 1)
+              if (_tab == _Destination.legacy)
                 TextButton.icon(
                   onPressed: () => openTrash(context, store),
                   icon: const Icon(Icons.delete_outline, size: 19),
                   label: const Text('回收站'),
                 ),
-              IconButton(
-                tooltip: '新建实验',
-                onPressed: _new,
-                icon: const Icon(Icons.add),
-              ),
             ],
           ],
         ),
@@ -377,9 +413,7 @@ class _MobileShellState extends State<MobileShell> {
               constraints: const BoxConstraints(maxWidth: 720),
               child: detail
                   ? _timeline(record)
-                  : _tab == 0
-                  ? _home()
-                  : _library(_tab == 2),
+                  : _library(_tab == _Destination.history),
             ),
           ),
         ),
@@ -388,173 +422,108 @@ class _MobileShellState extends State<MobileShell> {
     );
   }
 
+  Widget _main() {
+    final home = _tab == _Destination.home;
+    final compare = _tab == _Destination.compare;
+    return PopScope(
+      canPop: home,
+      onPopInvokedWithResult: (pop, _) {
+        if (!pop) _back();
+      },
+      child: Scaffold(
+        backgroundColor: _base(context),
+        appBar: compare
+            ? null
+            : AppBar(
+                automaticallyImplyLeading: false,
+                backgroundColor: _base(context),
+                title: Row(
+                  children: [
+                    const Icon(Icons.science_outlined, color: _teal),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _tab == _Destination.profile ? '我的' : 'LabNote',
+                        style: _heading,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                actions: [
+                  if (home)
+                    TextButton.icon(
+                      onPressed: () => showSync(context, store),
+                      icon: const Icon(Icons.sync, size: 18),
+                      label: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: MediaQuery.sizeOf(context).width * .29,
+                        ),
+                        child: Text(
+                          store.syncDisplay,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: '使用手册',
+                    onPressed: () => openManual(context, desktop: false),
+                    icon: const Icon(Icons.help_outline),
+                  ),
+                ],
+              ),
+        body: switch (_tab) {
+          _Destination.home || _Destination.projects => NotebookHome(
+            key: ValueKey(_tab),
+            store: store,
+            mobile: true,
+            projectsOnly: !home,
+            create: () => _projects(create: true),
+            openProject: (p) => _projects(project: p),
+            openRecord: _open,
+          ),
+          _Destination.compare => FlowProjects(
+            store: store,
+            view: ProjectView.comparison,
+          ),
+          _ => NotebookSettings(
+            store: store,
+            desktop: false,
+            openLegacy: () => setState(_showRecords),
+            openTemplates: () => _projects(view: ProjectView.templates),
+            instrument: store.records.isEmpty
+                ? null
+                : InstrumentInboxButton(
+                    store: store,
+                    onNew: () => _projects(create: true),
+                  ),
+          ),
+        },
+        bottomNavigationBar: _navigation(),
+      ),
+    );
+  }
+
   Widget _navigation() => NavigationBar(
-    selectedIndex: _tab,
+    selectedIndex: _tab.index > 3 ? 3 : _tab.index,
     height: 69,
     indicatorColor: _Tone.green.bg(context),
     backgroundColor: _paper(context),
     elevation: 0,
-    onDestinationSelected: (value) {
-      if (value == 1 && _tab == 1) return;
-      if (value == 4) {
-        openBackups(context, store);
-        return;
-      }
-      if (value == 3) {
-        showSync(context, store);
-        return;
-      }
-      setState(() {
-        _query = '';
-        _filter = RecordFilter.all;
-        _sampleId = null;
-        _tab = value;
-      });
-    },
+    onDestinationSelected: (index) => setState(() {
+      _detailId = null;
+      _sampleId = null;
+      _query = '';
+      _filter = RecordFilter.all;
+      _tab = _Destination.values[index];
+    }),
     destinations: const [
       NavigationDestination(icon: Icon(Icons.home_outlined), label: '首页'),
-      NavigationDestination(icon: Icon(Icons.menu_book_outlined), label: '实验'),
-      NavigationDestination(icon: Icon(Icons.layers_outlined), label: '样品'),
-      NavigationDestination(icon: Icon(Icons.sync), label: '同步'),
-      NavigationDestination(icon: Icon(Icons.backup_outlined), label: '备份'),
+      NavigationDestination(icon: Icon(Icons.folder_outlined), label: '项目'),
+      NavigationDestination(icon: Icon(Icons.compare_arrows), label: '对比'),
+      NavigationDestination(icon: Icon(Icons.person_outline), label: '我的'),
     ],
   );
-
-  Widget _home() {
-    final today = DateTime.now();
-    final active = store.current;
-    final recent = store.records.where((e) => e.id != active?.id).take(3);
-    return ListView(
-      key: const PageStorageKey('home'),
-      padding: const EdgeInsets.fromLTRB(18, 7, 18, 18),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 10,
-                children: [
-                  const Text(
-                    '今天',
-                    style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold),
-                  ),
-                  Text(
-                    '${_date(today)}  周${"一二三四五六日"[today.weekday - 1]}',
-                    style: _sub(context),
-                  ),
-                ],
-              ),
-            ),
-            FilledButton.icon(
-              icon: const Icon(Icons.add, size: 18),
-              style: FilledButton.styleFrom(
-                backgroundColor: _teal,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 15),
-              ),
-              onPressed: _new,
-              label: const Text('新实验'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        GestureDetector(
-          excludeFromSemantics: true,
-          behavior: HitTestBehavior.opaque,
-          onTap: active == null ? _new : () => _open(active),
-          child: _Cover(
-            record: active,
-            onTap: active == null ? _new : () => _open(active),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            const Expanded(child: Text('快速记录', style: _heading)),
-            TextButton.icon(
-              onPressed: () => openDrafts(context, store),
-              icon: const Icon(Icons.drafts_outlined, size: 18),
-              label: const Text('草稿箱'),
-            ),
-          ],
-        ),
-        Row(
-          children: [
-            _shortcut(Icons.camera_alt_outlined, '拍照', 'photo', _Tone.green),
-            _shortcut(Icons.mic_none_outlined, '语音', 'audio', _Tone.blue),
-            _shortcut(Icons.edit_outlined, '随记', 'note', _Tone.amber),
-            _shortcut(Icons.dashboard_outlined, '模板', 'templates', _Tone.lilac),
-          ],
-        ),
-        const SizedBox(height: 9),
-        InstrumentInboxButton(store: store, onNew: _new),
-        Row(
-          children: [
-            const Expanded(child: Text('最近实验', style: _heading)),
-            TextButton(
-              onPressed: () => setState(() {
-                _tab = 1;
-                _filter = RecordFilter.all;
-                _query = '';
-              }),
-              child: Row(
-                children: [
-                  Text('全部', style: _sub(context)),
-                  Icon(Icons.chevron_right, size: 17, color: _muted(context)),
-                ],
-              ),
-            ),
-          ],
-        ),
-        Material(
-          color: _paper(context),
-          borderRadius: _radius,
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              if (recent.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(22),
-                  child: Text(
-                    active == null ? '新建第一项实验，开始本地记录' : '其他实验会显示在这里',
-                    textAlign: TextAlign.center,
-                    style: _sub(context),
-                  ),
-                ),
-              for (final r in recent) ...[
-                if (r != recent.first) const Divider(height: 1, indent: 68),
-                _recordRow(r),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _shortcut(IconData icon, String label, String kind, _Tone tone) =>
-      Expanded(
-        child: InkWell(
-          borderRadius: _radius,
-          onTap: () => _quick(kind),
-          child: Column(
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: tone.bg(context),
-                  borderRadius: _radius,
-                ),
-                child: Icon(icon, color: tone.fg(context)),
-              ),
-              const SizedBox(height: 6),
-              Text(label, style: const TextStyle(fontSize: 13)),
-            ],
-          ),
-        ),
-      );
 
   Widget _recordRow(LabRecord r, {bool dateGrouped = false}) {
     final photo = r.steps.expand((e) => e.files).where(_isPhoto).firstOrNull;
@@ -564,6 +533,7 @@ class _MobileShellState extends State<MobileShell> {
     );
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      key: ValueKey(('legacy', r.id)),
       horizontalTitleGap: 11,
       onTap: () => _open(r),
       leading: ClipRRect(
@@ -716,6 +686,7 @@ class _MobileShellState extends State<MobileShell> {
     final profile = SampleProfile.list(
       store,
       RecordSearch(''),
+      project: _sampleProject,
     ).where((p) => p.sample.id == id).firstOrNull;
     if (profile == null) {
       return Center(
@@ -739,11 +710,27 @@ class _MobileShellState extends State<MobileShell> {
                 ),
                 const SizedBox(height: 6),
                 Text(profile.details, style: _sub(context)),
+                if (_sampleProject != null)
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => FlowDetail(
+                          store: store,
+                          project: _sampleProject!,
+                          sampleId: id,
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.account_tree_outlined),
+                    label: const Text('工艺履历'),
+                  ),
                 const SizedBox(height: 6),
                 Text(
                   profile.records.length.toString() + ' 项实验 · 点实验名称查看完整记录',
                   style: _sub(context),
                 ),
+                if (profile.process.isNotEmpty)
+                  SampleExportButton(store: store, profile: profile),
               ],
             ),
           );
@@ -758,6 +745,71 @@ class _MobileShellState extends State<MobileShell> {
     );
   }
 
+  Widget _projectFilter(List<String?> options) {
+    String label(String? project) => project == null
+        ? '全部项目'
+        : project.isEmpty
+        ? '未分组'
+        : project;
+    return Padding(
+      padding: _horizontal,
+      child: PopupMenuButton<int>(
+        tooltip: '切换项目',
+        position: PopupMenuPosition.under,
+        onSelected: (i) => setState(() {
+          _sampleProject = options[i];
+          _expandedSamples.clear();
+        }),
+        itemBuilder: (_) => [
+          for (final (i, project) in options.indexed)
+            CheckedPopupMenuItem(
+              value: i,
+              checked: project == _sampleProject,
+              child: Text(label(project)),
+            ),
+        ],
+        child: SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              const Icon(Icons.folder_outlined, size: 19),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label(_sampleProject),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const Icon(Icons.expand_more),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _togglePreview(BuildContext card, String id) {
+    FocusScope.of(context).unfocus();
+    final open = !_expandedSamples.contains(id);
+    setState(() {
+      if (open) {
+        _expandedSamples.add(id);
+      } else {
+        _expandedSamples.remove(id);
+      }
+    });
+    if (open) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (card.mounted)
+          Scrollable.ensureVisible(
+            card,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            duration: const Duration(milliseconds: 180),
+          );
+      });
+    }
+  }
+
   Widget _library(bool samples) {
     if (samples && _sampleId != null) return _sampleHistory(_sampleId!);
     final match = _query.trim().toLowerCase();
@@ -765,15 +817,27 @@ class _MobileShellState extends State<MobileShell> {
     final records = samples
         ? const <LabRecord>[]
         : store.records
-              .where((r) => _filter.accepts(r) && search.matches(r))
+              .where(
+                (r) =>
+                    needsArchive(r) && _filter.accepts(r) && search.matches(r),
+              )
               .toList();
+    final projects = <String?>[
+      null,
+      if (samples) ...{for (final r in store.records) r.project},
+    ];
     final profiles = samples
-        ? SampleProfile.list(store, search)
+        ? SampleProfile.list(store, search, project: _sampleProject)
         : const <SampleProfile>[];
+    late final candidates = match.isEmpty
+        ? profiles
+        : SampleProfile.list(store, RecordSearch(''), project: _sampleProject);
     return Column(
       children: [
         Padding(
-          padding: _horizontal.add(const EdgeInsets.only(bottom: 14)),
+          padding: _horizontal.add(
+            EdgeInsets.only(bottom: samples && projects.length > 2 ? 0 : 14),
+          ),
           child: TextField(
             key: ValueKey(_tab),
             onChanged: (v) => setState(() {
@@ -801,6 +865,8 @@ class _MobileShellState extends State<MobileShell> {
             ),
           ),
         ),
+        if (samples && (projects.length > 2 || _sampleProject != null))
+          _projectFilter(projects),
         if (!samples && _filter != RecordFilter.all)
           Align(
             alignment: Alignment.centerLeft,
@@ -822,7 +888,7 @@ class _MobileShellState extends State<MobileShell> {
               ? Center(
                   child: Text(
                     store.records.isEmpty
-                        ? '暂无实验，请点击右上角新建'
+                        ? '暂无旧版记录'
                         : samples
                         ? '没有找到匹配的样品'
                         : '没有找到匹配的实验',
@@ -831,45 +897,80 @@ class _MobileShellState extends State<MobileShell> {
               : !samples
               ? _experimentList(records, match)
               : ListView.separated(
-                  key: PageStorageKey('library-$_tab-$match'),
+                  key: PageStorageKey((
+                    'sample-library',
+                    _sampleProject,
+                    match,
+                  )),
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
                   itemCount: profiles.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 9),
                   itemBuilder: (_, i) {
                     final profile = profiles[i];
+                    final id = profile.sample.id;
+                    final expanded = _expandedSamples.contains(id);
                     return Material(
-                      key: ValueKey(profile.sample.id),
+                      key: ValueKey(id),
                       borderRadius: _radius,
                       color: _paper(context),
                       clipBehavior: Clip.antiAlias,
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 5,
-                        ),
-                        onTap: () => _openSample(profile.sample.id),
-                        title: Wrap(
-                          spacing: 10,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                      child: Builder(
+                        builder: (card) => Column(
                           children: [
-                            Text(
-                              profile.sample.label,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
+                            ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 5,
+                              ),
+                              onTap: () => _openSample(profile.sample.id),
+                              title: Wrap(
+                                spacing: 10,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    profile.sample.label,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    profile.records.length.toString() + ' 项实验',
+                                    style: _sub(context),
+                                  ),
+                                ],
+                              ),
+                              subtitle: Text(
+                                profile.details + '\n' + profile.latest,
+                                style: _sub(context),
+                              ),
+                              trailing: TextButton.icon(
+                                key: ValueKey('process-toggle-$id'),
+                                onPressed: () => _togglePreview(card, id),
+                                iconAlignment: IconAlignment.end,
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                  ),
+                                ),
+                                icon: Icon(
+                                  expanded
+                                      ? Icons.expand_less
+                                      : Icons.expand_more,
+                                  size: 18,
+                                ),
+                                label: Text(expanded ? '收起' : '工艺'),
                               ),
                             ),
-                            Text(
-                              profile.records.length.toString() + ' 项实验',
-                              style: _sub(context),
-                            ),
+                            if (expanded)
+                              ProcessSummary(
+                                mobile: true,
+                                store: store,
+                                profile: profile,
+                                profiles: candidates,
+                                expanded: _expandedSamples,
+                              ),
                           ],
                         ),
-                        subtitle: Text(
-                          profile.details + '\n' + profile.latest,
-                          style: _sub(context),
-                        ),
-                        leading: const Icon(Icons.layers_outlined),
-                        trailing: const Icon(Icons.chevron_right, size: 18),
                       ),
                     );
                   },
@@ -1024,152 +1125,6 @@ class _MobileShellState extends State<MobileShell> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  const _Badge(this.label, {this.icon, this.tone = _Tone.green});
-  final String label;
-  final IconData? icon;
-  final _Tone tone;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: tone.bg(context),
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, color: tone.fg(context), size: 15),
-            const SizedBox(width: 4),
-          ],
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: tone.fg(context),
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _Cover extends StatelessWidget {
-  const _Cover({required this.record, required this.onTap});
-  final LabRecord? record;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = record;
-    final info = r == null
-        ? '照片、语音和工艺参数'
-        : [r.sampleLabel, r.project].where((s) => s.isNotEmpty).join(' · ');
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: const BoxDecoration(
-        borderRadius: BorderRadius.all(Radius.circular(18)),
-        gradient: LinearGradient(
-          begin: Alignment(-1, -.6),
-          end: Alignment(1, .6),
-          colors: [Color(0xff075047), Color(0xff086356), Color(0xff188c84)],
-          stops: [0, .58, 1],
-        ),
-      ),
-      child: Stack(
-        children: [
-          const Positioned.fill(
-            child: FractionallySizedBox(
-              widthFactor: .6,
-              heightFactor: 1.15,
-              alignment: Alignment(1.6, .5),
-              child: WaferArt(),
-            ),
-          ),
-          FractionallySizedBox(
-            widthFactor: .62,
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(17, 17, 4, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DefaultTextStyle.merge(
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xffd8f9ed),
-                    ),
-                    child: Wrap(
-                      spacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.menu_book_outlined,
-                          size: 15,
-                          color: Color(0xffb8e7d9),
-                        ),
-                        Text(
-                          r == null ? '本地实验记录本' : _date(r.created.toLocal()),
-                        ),
-                        if (r != null) Text('${r.steps.length} 条记录'),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 11),
-                  Text(
-                    r?.title ?? '第一项实验',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 20,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    info,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xffdbf5ef),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      foregroundColor: const Color(0xff075749),
-                      backgroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 13),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                    ),
-                    onPressed: onTap,
-                    iconAlignment: IconAlignment.end,
-                    icon: const Icon(Icons.arrow_forward, size: 17),
-                    label: Text(r == null ? '新建记录' : '继续记录'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

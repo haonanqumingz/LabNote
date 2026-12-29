@@ -58,16 +58,13 @@ class _IntroductionState extends State<_Introduction> {
     final first = page == 0;
     final last = page == 2;
     final (heading, body) = switch (page) {
-      0 => (
-        '记下第一条观察',
-        '点「${desktop ? '新建实验' : '新实验'}」，填实验名称和样品编号，写下观察。想按项目整理，可以填写「所属项目」，再点「保存记录」。',
-      ),
+      0 => ('记下第一条观察', '在首页新建项目，添加 S01、S02。打开 S02 卡片写一条随记。没有工艺方案也可以直接记录。'),
       1 => ('这条记录属于哪片？', '先点 S02，试着记录单片检查。再点「全部 2 片」，看看共同清洗的记录会放在哪里。练习不会保存。'),
       _ => (
-        '下次从样品接着记',
+        '从样品接着记',
         desktop
-            ? '在「样品库」选项目，打开 S02 卡片，点「添加记录」。如果有多次实验，选对名称和日期再写。'
-            : '点底部「样品」，找到 S02，点进对应的实验，再点「记一步」。保存前核对适用样品。',
+            ? '在项目的「工艺方案」里设计阶段和小步骤，应用到样品。打开 S02，任选一步添加记录，点铅笔可修改。只想记观察可点「改存为随记」。'
+            : '把项目的工艺方案应用到样品。打开 S02，任选一步记下实际参数，点铅笔可修改。只想拍照或记观察可点「改存为随记」，下一步保持不变。',
       ),
     };
     final sample = example.participants
@@ -149,7 +146,7 @@ class _IntroductionState extends State<_Introduction> {
                                               CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              '表面检查',
+                                              '薄膜工艺 · 表面检查',
                                               style:
                                                   theme.textTheme.titleMedium,
                                             ),
@@ -173,16 +170,18 @@ class _IntroductionState extends State<_Introduction> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '记录保存在本机',
+                                    '发现异常时',
                                     style: theme.textTheme.titleMedium,
                                   ),
                                   const SizedBox(height: 6),
-                                  const Text('没网也能写。需要同步时，只配对自己的手机和电脑。'),
+                                  const Text(
+                                    '点已做步骤的「从这步返工」，默认只重做这一步。也可自选后续步骤或整段返工，原始记录都会保留。',
+                                  ),
                                   const SizedBox(height: 10),
                                   Text(
                                     desktop
-                                        ? '右上角「使用手册」可查看配对步骤。'
-                                        : '首页右上角的问号可打开使用手册。',
+                                        ? '记录保存在本机。右上角「使用手册」可查同步、导出和检查更新。'
+                                        : '记录保存在本机。点首页问号可查同步、导出和检查更新。',
                                     style: TextStyle(color: colors.primary),
                                   ),
                                 ],
@@ -228,7 +227,7 @@ class _IntroductionState extends State<_Introduction> {
                         ? () => Navigator.pop(context, !widget.replay)
                         : () => setState(() => page++),
                     child: Text(
-                      last ? (widget.replay ? '返回手册' : '记第一条') : '下一步',
+                      last ? (widget.replay ? '返回手册' : '新建项目') : '下一步',
                     ),
                   ),
                 ],

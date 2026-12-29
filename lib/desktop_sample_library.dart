@@ -7,7 +7,10 @@ import 'package:flutter/material.dart';
 import 'media.dart' show sampleCoverPng;
 import 'mobile_wafer.dart';
 import 'model.dart';
+import 'record_search.dart';
+import 'report.dart' show SampleExportButton;
 import 'sample_lineage.dart';
+import 'sample_process_view.dart';
 
 String _projectLabel(String? project) => project == null
     ? '全部项目'
@@ -15,8 +18,7 @@ String _projectLabel(String? project) => project == null
     ? '未分组'
     : project;
 
-/// Only the chosen specimen and its history are built while a card is open.
-class DesktopSampleLibrary extends StatelessWidget {
+class DesktopSampleLibrary extends StatefulWidget {
   const DesktopSampleLibrary({
     super.key,
     required this.store,
@@ -42,12 +44,27 @@ class DesktopSampleLibrary extends StatelessWidget {
   final ValueChanged<String> onSelect;
   final Widget history;
 
+  @override
+  State<DesktopSampleLibrary> createState() => _DesktopSampleLibraryState();
+}
+
+class _DesktopSampleLibraryState extends State<DesktopSampleLibrary> {
+  final _expanded = <String>{};
+
+  @override
+  void didUpdateWidget(DesktopSampleLibrary oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.project != widget.project || oldWidget.store != widget.store) {
+      _expanded.clear();
+    }
+  }
+
   Widget _heading(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final projects = <String?>[
       null,
-      ...{for (final r in store.records) r.project},
+      ...{for (final r in widget.store.records) r.project},
     ];
     return Padding(
       padding: const EdgeInsets.only(top: 21, bottom: 18),
@@ -60,12 +77,12 @@ class DesktopSampleLibrary extends StatelessWidget {
           PopupMenuButton<int>(
             tooltip: '切换项目',
             position: PopupMenuPosition.under,
-            onSelected: (i) => onProject(projects[i]),
+            onSelected: (i) => widget.onProject(projects[i]),
             itemBuilder: (_) => [
               for (final (i, name) in projects.indexed)
                 CheckedPopupMenuItem(
                   value: i,
-                  checked: name == project,
+                  checked: name == widget.project,
                   child: Text(_projectLabel(name), overflow: TextOverflow.ellipsis),
                 ),
             ],
@@ -74,7 +91,7 @@ class DesktopSampleLibrary extends StatelessWidget {
               children: [
                 Flexible(
                   child: Text(
-                    _projectLabel(project),
+                    _projectLabel(widget.project),
                     style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -82,7 +99,7 @@ class DesktopSampleLibrary extends StatelessWidget {
                 const SizedBox(width: 5),
                 const Icon(Icons.keyboard_arrow_down_rounded, size: 22),
                 const SizedBox(width: 12),
-                Text('${profiles.length} 片样品', style: theme.textTheme.bodySmall),
+                Text('${widget.profiles.length} 片样品', style: theme.textTheme.bodySmall),
               ],
             ),
           ),
@@ -94,8 +111,8 @@ class DesktopSampleLibrary extends StatelessWidget {
               SizedBox(
                 width: 240,
                 child: TextFormField(
-                  initialValue: query,
-                  onChanged: onSearch,
+                  initialValue: widget.query,
+                  onChanged: widget.onSearch,
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search, size: 19),
                     isDense: true,
@@ -110,7 +127,7 @@ class DesktopSampleLibrary extends StatelessWidget {
                 ),
               ),
               OutlinedButton.icon(
-                onPressed: onList,
+                onPressed: widget.onList,
                 icon: const Icon(Icons.view_list_outlined, size: 18),
                 label: const Text('实验列表'),
                 style: OutlinedButton.styleFrom(
@@ -127,11 +144,16 @@ class DesktopSampleLibrary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final profiles = widget.profiles;
+    final project = widget.project;
+    late final candidates = widget.query.isEmpty
+        ? profiles
+        : SampleProfile.list(widget.store, RecordSearch(''), project: project);
     final names = <String>{}, duplicates = <String>{};
     for (final p in profiles) {
       if (!names.add(p.sample.label)) duplicates.add(p.sample.label);
     }
-    if (selected case final entry?) {
+    if (widget.selected case final entry?) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 22),
         child: CustomScrollView(
@@ -142,7 +164,7 @@ class DesktopSampleLibrary extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 18),
                 child: _LibraryCard(
                   key: ValueKey(entry.sample.id),
-                  store: store,
+                  store: widget.store,
                   profile: entry,
                   duplicate: duplicates.contains(entry.sample.label),
                   position: profiles.indexOf(entry),
@@ -150,7 +172,7 @@ class DesktopSampleLibrary extends StatelessWidget {
                 ),
               ),
             ),
-            history,
+            widget.history,
           ],
         ),
       );
@@ -176,11 +198,23 @@ class DesktopSampleLibrary extends StatelessWidget {
                       width: width,
                       key: ValueKey(profile.sample.id),
                       child: _LibraryCard(
-                        store: store,
+                        store: widget.store,
                         profile: profile,
                         duplicate: duplicates.contains(profile.sample.label),
                         position: i * columns + offset,
-                        onTap: () => onSelect(profile.sample.id),
+                        onTap: () => widget.onSelect(profile.sample.id),
+                        onToggle: () => setState(() {
+                          final id = profile.sample.id;
+                          if (!_expanded.remove(id)) _expanded.add(id);
+                        }),
+                        preview: _expanded.contains(profile.sample.id)
+                            ? ProcessSummary(
+                                store: widget.store,
+                                profile: profile,
+                                profiles: candidates,
+                                expanded: _expanded,
+                              )
+                            : null,
                       ),
                     ),
                 ],
@@ -197,7 +231,9 @@ class DesktopSampleLibrary extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 48),
                     child: Center(
-                      child: Text(query.isNotEmpty ? '没有匹配的样品' : '暂无样品。新建或编辑实验，添加样品编号后即可在这里查看。'),
+                      child: Text(
+                        widget.query.isNotEmpty ? '没有匹配的样品' : '暂无样品。新建或编辑实验，添加样品编号后即可在这里查看。',
+                      ),
                     ),
                   ),
                 ),
@@ -219,6 +255,8 @@ class _LibraryCard extends StatefulWidget {
     required this.position,
     this.projectLabel,
     this.onTap,
+    this.onToggle,
+    this.preview,
   }) : assert((projectLabel == null) != (onTap == null));
   final LabStore store;
   final SampleProfile profile;
@@ -226,6 +264,8 @@ class _LibraryCard extends StatefulWidget {
   final int position;
   final String? projectLabel;
   final VoidCallback? onTap;
+  final VoidCallback? onToggle;
+  final Widget? preview;
 
   @override
   State<_LibraryCard> createState() => _LibraryCardState();
@@ -365,6 +405,8 @@ class _LibraryCardState extends State<_LibraryCard> {
             [project, if (details.isNotEmpty) details].join(' · '),
             style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
           ),
+          if (widget.profile.process.isNotEmpty)
+            SampleExportButton(store: widget.store, profile: widget.profile),
         ],
       );
       return Material(
@@ -389,7 +431,7 @@ class _LibraryCardState extends State<_LibraryCard> {
             }
             return Row(
               children: [
-                SizedBox(width: (size.maxWidth * .26).clamp(172, 272), height: 116, child: cover),
+                SizedBox(width: (size.maxWidth * .26).clamp(172, 272), height: 140, child: cover),
                 Expanded(
                   child: Padding(padding: const EdgeInsets.all(20), child: description),
                 ),
@@ -406,56 +448,67 @@ class _LibraryCardState extends State<_LibraryCard> {
       color: colors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: radius,
-        side: BorderSide(color: colors.outlineVariant),
+        side: BorderSide(color: widget.preview == null ? colors.outlineVariant : colors.primary),
       ),
-      child: Stack(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Tooltip(
-            message: [sample.label, if (details.isNotEmpty) details].join(' · '),
-            child: InkWell(
-              key: ValueKey('sample-card-${sample.id}'),
-              onTap: widget.onTap,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  AspectRatio(aspectRatio: 2.55, child: cover),
-                  Container(
-                    constraints: const BoxConstraints(minHeight: 82),
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              name,
-                              if (details.isNotEmpty)
-                                Text(
-                                  details,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
-                            ],
-                          ),
+          Stack(
+            children: [
+              Tooltip(
+                message: [sample.label, if (details.isNotEmpty) details, '查看详细记录'].join(' · '),
+                child: InkWell(
+                  key: ValueKey('sample-card-${sample.id}'),
+                  onTap: widget.onTap,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AspectRatio(aspectRatio: 2.55, child: cover),
+                      Container(
+                        constraints: const BoxConstraints(minHeight: 82),
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  name,
+                                  if (details.isNotEmpty)
+                                    Text(
+                                      details,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            TextButton.icon(
+                              key: ValueKey('process-toggle-${sample.id}'),
+                              onPressed: widget.onToggle,
+                              iconAlignment: IconAlignment.end,
+                              label: Text(widget.preview == null ? '展开工艺' : '收起工艺'),
+                              icon: Icon(
+                                widget.preview == null ? Icons.expand_more : Icons.expand_less,
+                                size: 19,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '查看记录',
-                          style: theme.textTheme.labelLarge?.copyWith(color: colors.primary),
-                        ),
-                        Icon(Icons.expand_more, color: colors.primary, size: 20),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
+              Positioned(top: 12, right: 12, child: _coverButton()),
+            ],
           ),
-          Positioned(top: 12, right: 12, child: _coverButton()),
+          if (widget.preview case final preview?) preview,
         ],
       ),
     );

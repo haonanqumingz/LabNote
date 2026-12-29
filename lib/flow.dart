@@ -1,0 +1,639 @@
+import 'dart:convert';
+import 'model.dart';
+
+String _key(String? value) {
+  if (value == null) return newLabId();
+  if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(value))
+    throw const FormatException('方案编号无效。');
+  return value;
+}
+
+class FlowTask {
+  final String id, name, hint;
+  FlowTask({String? id, required this.name, this.hint = ''}) : id = _key(id);
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'hint': hint};
+  factory FlowTask.fromJson(Map<String, dynamic> j) =>
+      FlowTask(id: j['id'] as String, name: j['name'], hint: j['hint'] ?? '');
+}
+
+class FlowStage {
+  final String id, name;
+  final List<FlowTask> tasks;
+  FlowStage({String? id, required this.name, required List<FlowTask> tasks})
+    : id = _key(id),
+      tasks = List.unmodifiable(tasks);
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'tasks': tasks.map((t) => t.toJson()).toList(),
+  };
+  factory FlowStage.fromJson(Map<String, dynamic> j) => FlowStage(
+    id: j['id'] as String,
+    name: j['name'],
+    tasks: [for (final t in j['tasks'] as List) FlowTask.fromJson(t)],
+  );
+}
+
+class FlowPlan {
+  final String name;
+  final List<FlowStage> stages;
+  FlowPlan({required this.name, required List<FlowStage> stages})
+    : stages = List.unmodifiable(stages);
+  late final List<FlowTask> tasks = List.unmodifiable(
+    stages.expand((s) => s.tasks),
+  );
+  FlowStage stageOf(String id) =>
+      stages.firstWhere((s) => s.tasks.any((t) => t.id == id));
+  void validate() {
+    if (name.trim().isEmpty ||
+        stages.isEmpty ||
+        stages.any((s) => s.name.trim().isEmpty || s.tasks.isEmpty) ||
+        tasks.any((t) => t.name.trim().isEmpty) ||
+        tasks.map((t) => t.id).toSet().length != tasks.length ||
+        stages.map((s) => s.id).toSet().length != stages.length)
+      throw const FormatException('请核对方案、阶段和步骤。');
+  }
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'stages': stages.map((s) => s.toJson()).toList(),
+  };
+  factory FlowPlan.fromJson(Map<String, dynamic> j) => FlowPlan(
+    name: j['name'],
+    stages: [for (final s in j['stages'] as List) FlowStage.fromJson(s)],
+  )..validate();
+}
+
+// Rounds refer to immutable executions. Restoring, deleting or hiding a row
+// never copies its parameters or attachments to another sample or attempt.
+class FlowRound {
+  final List<String> keys;
+  final String reason;
+  final DateTime time;
+  final String previousStatus, generatedStage;
+  FlowRound(
+    Iterable<String> entries,
+    this.reason,
+    this.time, {
+    this.previousStatus = '进行中',
+    this.generatedStage = '',
+  }) : keys = List.unmodifiable(entries) {
+    if (keys.isEmpty) throw const FormatException('缺少返工起点。');
+  }
+  String get start => keys.first;
+  Map<String, dynamic> toJson() => {
+    'keys': keys,
+    'previousStatus': previousStatus,
+    'generatedStage': generatedStage,
+    'reason': reason,
+    'time': time.toUtc().toIso8601String(),
+  };
+  factory FlowRound.fromJson(Map<String, dynamic> j) => FlowRound(
+    List<String>.from(j['keys']),
+    j['reason'],
+    DateTime.parse(j['time']).toLocal(),
+    previousStatus: j['previousStatus'] ?? '进行中',
+    generatedStage: j['generatedStage'] ?? '',
+  );
+}
+
+class FlowLink {
+  final String task, stage, parent;
+  final bool repair;
+  const FlowLink({
+    this.task = '',
+    this.stage = '',
+    this.parent = '',
+    this.repair = false,
+  });
+  Map<String, dynamic> toJson() => {
+    'task': task,
+    'stage': stage,
+    'parent': parent,
+    'repair': repair,
+  };
+  factory FlowLink.fromJson(Map<String, dynamic> j) => FlowLink(
+    task: j['task'],
+    stage: j['stage'],
+    parent: j['parent'],
+    repair: j['repair'],
+  );
+}
+
+class FlowState {
+  final FlowPlan? plan;
+  final String status;
+  final List<FlowRound> rounds;
+  final Map<String, FlowLink> links;
+  final Map<String, bool> issues;
+  FlowState({
+    this.plan,
+    this.status = '进行中',
+    this.links = const {},
+    this.rounds = const [],
+    this.issues = const {},
+  });
+  FlowState edit({
+    FlowPlan? plan,
+    bool clearPlan = false,
+    String? status,
+    List<FlowRound>? rounds,
+    Map<String, FlowLink>? links,
+    Map<String, bool>? issues,
+  }) => FlowState(
+    plan: clearPlan ? null : plan ?? this.plan,
+    status: status ?? this.status,
+    rounds: List.unmodifiable(rounds ?? this.rounds),
+    links: Map.unmodifiable(links ?? this.links),
+    issues: Map.unmodifiable(issues ?? this.issues),
+  );
+  late final Map<String, FlowRound> history = {
+    for (final r in rounds)
+      for (final k in r.keys) k: r,
+  };
+  FlowRound? roundOf(String key) =>
+      history[links[key]?.parent.isNotEmpty == true ? links[key]!.parent : key];
+  Map<String, dynamic> toJson() => {
+    'plan': plan?.toJson(),
+    'status': status,
+    'rounds': rounds.map((r) => r.toJson()).toList(),
+    'links': links.map((k, v) => MapEntry(k, v.toJson())),
+    'issues': issues,
+  };
+  factory FlowState.fromJson(Map<String, dynamic> j) => FlowState(
+    plan: j['plan'] == null ? null : FlowPlan.fromJson(j['plan']),
+    status: j['status'],
+    rounds: List.unmodifiable([
+      for (final item in j['rounds'] as List) FlowRound.fromJson(item),
+    ]),
+    links: Map.unmodifiable({
+      for (final e in (j['links'] as Map).entries)
+        e.key as String: FlowLink.fromJson(e.value),
+    }),
+    issues: Map<String, bool>.unmodifiable(j['issues']),
+  );
+}
+
+class FlowBook {
+  final List<FlowPlan> plans;
+  final Map<String, FlowState> routes;
+  const FlowBook({this.plans = const [], this.routes = const {}});
+  void validate(List<LabSample> members, List<LabStep> steps) {
+    final ids = members.map((s) => s.id).toSet();
+    if (!ids.containsAll(routes.keys)) {
+      throw const FormatException('方案中的样品不能直接从实验中移除。');
+    }
+    final byId = {for (final step in steps) step.id: step};
+    for (final entry in routes.entries) {
+      final state = entry.value;
+      final tasks = state.plan?.tasks.map((t) => t.id).toSet() ?? <String>{};
+      final seen = <String>{};
+      for (final round in state.rounds) {
+        for (final key in round.keys) {
+          if (!seen.add(key) || state.links[key]?.task.isNotEmpty != true) {
+            throw const FormatException('返工历史与工艺步骤不一致。');
+          }
+        }
+      }
+      for (final link in state.links.entries) {
+        final value = link.value;
+        // A referenced step may have been purged or belong to a legacy record.
+        final step = byId[link.key];
+        if ((value.task.isNotEmpty && !tasks.contains(value.task)) ||
+            (value.parent.isNotEmpty &&
+                !state.links.containsKey(value.parent)) ||
+            (step != null && !step.sampleIds.contains(entry.key))) {
+          throw const FormatException('记录的样品和工艺归属不一致，请核对。');
+        }
+      }
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'plans': plans.map((p) => p.toJson()).toList(),
+    'routes': routes.map((k, v) => MapEntry(k, v.toJson())),
+  };
+  factory FlowBook.fromJson(Map<String, dynamic> j) => FlowBook(
+    plans: List.unmodifiable([
+      for (final p in j['plans'] as List) FlowPlan.fromJson(p),
+    ]),
+    routes: Map.unmodifiable({
+      for (final e in (j['routes'] as Map).entries)
+        _key(e.key): FlowState.fromJson(e.value),
+    }),
+  );
+}
+
+class FlowEvent {
+  final String key;
+  final LabRecord record;
+  final LabStep step;
+  final FlowLink link;
+  FlowEvent(this.key, this.record, this.step, this.link);
+  bool get isProcess =>
+      !const {
+        'note',
+        'photo',
+        'audio',
+        'instrument',
+        'measurement',
+      }.contains(step.kind) &&
+      !link.repair;
+}
+
+class SampleRoute {
+  final FlowState state;
+  final List<FlowEvent> events;
+  SampleRoute(this.state, this.events);
+  FlowPlan? get plan => state.plan;
+  String get status => state.status;
+  List<FlowRound> get rounds => state.rounds;
+  bool historical(FlowEvent e) => state.roundOf(e.key) != null;
+  bool issue(FlowEvent e) =>
+      state.issues[e.key] ??
+      (e.step.fields['异常'] == '待处理' || state.history[e.key]?.start == e.key);
+  late final byKey = {for (final e in events) e.key: e};
+  late final active = events
+      .where((e) => !historical(e) && e.isProcess)
+      .toList();
+  late final current = {
+    for (final e in active)
+      if (e.link.task.isNotEmpty) e.link.task: e,
+  };
+  late final Set<String> pendingRework = {
+    for (final key in state.history.keys)
+      if (state.links[key]?.task case final task?)
+        if (!current.containsKey(task)) task,
+  };
+  late final locked = {
+    for (final l in state.links.values)
+      if (l.task.isNotEmpty) l.task,
+  };
+  int count(FlowStage stage) =>
+      stage.tasks.where((t) => current.containsKey(t.id)).length;
+  int get doneCount => current.length;
+  int get stageCount =>
+      plan?.stages.where((s) => count(s) == s.tasks.length).length ?? 0;
+  FlowTask? pendingTask(String taskId) {
+    if (status != '进行中' || current.containsKey(taskId)) return null;
+    return plan?.tasks.where((t) => t.id == taskId).firstOrNull;
+  }
+
+  FlowTask? get next =>
+      plan?.tasks.where((t) => !current.containsKey(t.id)).firstOrNull;
+  String get nextLabel {
+    if (status != '进行中') return status;
+    final t = next;
+    if (t == null) return plan == null ? '自由记录' : '方案已完成';
+    return plan!.stageOf(t.id).name + ' · ' + t.name;
+  }
+
+  List<FlowEvent> affected(FlowEvent start) {
+    final index = events.indexWhere((e) => e.key == start.key);
+    if (index < 0 ||
+        !active.contains(events[index]) ||
+        events[index].link.parent.isNotEmpty ||
+        events[index].link.task != start.link.task ||
+        (start.link.task.isNotEmpty &&
+            current[start.link.task]?.key != start.key))
+      throw StateError('该步骤已不是当前工艺。');
+    final later = events
+        .skip(index)
+        .where((e) => !historical(e) && e.link.parent.isEmpty && e.isProcess);
+    if (start.link.task.isEmpty) return later.toList();
+    // A late entry for an earlier task must not invalidate an unrelated
+    // earlier step. Free-form operations have only their actual time.
+    final tasks = plan!.tasks.skipWhile((t) => t.id != start.link.task);
+    return [
+      for (final t in tasks)
+        if (current[t.id] case final event?) event,
+      ...later.where((e) => e.link.task.isEmpty),
+    ];
+  }
+
+  bool get canUndo =>
+      rounds.isNotEmpty &&
+      !current.keys.any(
+        (t) => rounds.last.keys.any((key) => state.links[key]?.task == t),
+      ) &&
+      !events.any((e) => e.step.enteredAt.isAfter(rounds.last.time));
+}
+
+const comparisonPrefix = '实验分组 · ';
+bool isComparisonGroup(LabRecord record) =>
+    record.flow == null &&
+    record.title.startsWith(comparisonPrefix) &&
+    record.allSteps.isEmpty;
+
+class FlowWorkspace {
+  final LabStore store;
+  final String project;
+  final List<LabRecord> records;
+  FlowWorkspace(this.store, this.project)
+    : records = store.records.where((r) => r.project == project).toList();
+  late final LabRecord? book = records.where((r) => r.flow != null).firstOrNull;
+  late final FlowBook data = book?.flow ?? const FlowBook();
+  String get goal => book?.purpose ?? '';
+  List<FlowPlan> get plans => data.plans;
+  late final List<LabSample> samples = {
+    for (final r in records.reversed)
+      if (!isComparisonGroup(r))
+        for (final s in r.participants) s.id: s,
+  }.values.toList();
+  final _routes = <String, SampleRoute>{};
+  SampleRoute route(String sampleId) =>
+      _routes.putIfAbsent(sampleId, () => _buildRoute(sampleId));
+  SampleRoute _buildRoute(String sampleId) {
+    final state = data.routes[sampleId] ?? FlowState();
+    final all = <FlowEvent>[];
+    for (final r in records) {
+      for (final s in r.steps) {
+        if (!s.sampleIds.contains(sampleId)) continue;
+        final key = r == book ? s.id : r.id + '/' + s.id;
+        all.add(FlowEvent(key, r, s, state.links[key] ?? const FlowLink()));
+      }
+    }
+    final ordered = all.indexed.toList()
+      ..sort((a, b) {
+        final cmp = a.$2.step.time.compareTo(b.$2.step.time);
+        return cmp != 0 ? cmp : a.$1.compareTo(b.$1);
+      });
+    return SampleRoute(state, [for (final e in ordered) e.$2]);
+  }
+
+  Future<void> _write({
+    String? goal,
+    List<FlowPlan>? plans,
+    Map<String, FlowState> changed = const {},
+    List<LabSample> added = const [],
+    List<LabStep> append = const [],
+  }) async {
+    if (project.trim().isEmpty) throw StateError('请填写项目名。');
+    final latest = store.records.where((r) => r.project == project).toList();
+    if (latest.where((r) => r.flow != null).length > 1 ||
+        latest.length != records.length ||
+        !records.toSet().containsAll(latest))
+      throw StateError('项目数据已变化，请返回项目后重试。');
+    final flow = FlowBook(
+      plans: List.unmodifiable(plans ?? data.plans),
+      routes: Map.unmodifiable({...data.routes, ...changed}),
+    );
+    final members = {
+      for (final s in book?.participants ?? <LabSample>[]) s.id: s,
+      for (final s in added) s.id: s,
+    };
+    for (final id in changed.keys) {
+      members.putIfAbsent(
+        id,
+        () => samples.firstWhere(
+          (s) => s.id == id,
+          orElse: () => throw StateError('样品已不存在。'),
+        ),
+      );
+    }
+    if (members.values.map((s) => s.label).toSet().length != members.length)
+      throw StateError('项目中有同名的不同样品，请先区分编号。');
+    final updated =
+        book?.edit(
+          flow: flow,
+          purpose: goal,
+          participants: members.values.toList(),
+          steps: [...book!.allSteps, ...append],
+        ) ??
+        LabRecord(
+          title: '项目 · ' + project,
+          project: project,
+          purpose: goal ?? '',
+          participants: members.values.toList(),
+          flow: flow,
+          steps: append,
+        );
+    await store.save(updated);
+  }
+
+  Future<void> create(String goal) async {
+    if (records.isNotEmpty || store.records.any((r) => r.project == project))
+      throw StateError('项目名称已存在。');
+    await _write(goal: goal);
+  }
+
+  List<FlowPlan> _include(FlowPlan plan) {
+    plan.validate();
+    return plans.any((p) => p.name == plan.name) ? plans : [...plans, plan];
+  }
+
+  Future<void> addSamples(List<LabSample> list, {FlowPlan? plan}) async {
+    if (list.isEmpty ||
+        list.any(
+          (s) => samples.any((v) => v.label == s.label || v.id == s.id),
+        ) ||
+        list.map((s) => s.id).toSet().length != list.length)
+      throw StateError('请核对样品编号，避免重复添加。');
+    await _write(
+      added: list,
+      plans: plan == null ? null : _include(plan),
+      changed: {for (final s in list) s.id: FlowState(plan: plan)},
+    );
+  }
+
+  Future<void> savePlan(FlowPlan plan, {FlowPlan? previous}) async {
+    plan.validate();
+    if (plans.any((p) => p != previous && p.name == plan.name))
+      throw StateError('请使用不同的方案名。');
+    await _write(
+      plans: [
+        for (final p in plans)
+          if (p != previous) p,
+        plan,
+      ],
+    );
+  }
+
+  Future<void> apply(FlowPlan plan, Set<String> ids) async {
+    if (ids.isEmpty) throw StateError('请选择样品。');
+    final changed = <String, FlowState>{};
+    for (final id in ids) {
+      final r = route(id);
+      if (r.locked.isNotEmpty) throw StateError('已有工艺记录，请在样品中调整后续方案。');
+      changed[id] = r.state.edit(plan: plan);
+    }
+    await _write(plans: _include(plan), changed: changed);
+  }
+
+  Future<void> customize(String id, FlowPlan plan) async {
+    plan.validate();
+    final r = route(id);
+    final frozen = r.locked;
+    String signature(FlowPlan p) => jsonEncode([
+      for (final t in p.tasks)
+        if (frozen.contains(t.id)) [p.stageOf(t.id).id, t.id],
+    ]);
+    if (r.plan != null && signature(r.plan!) != signature(plan))
+      throw StateError('已记录的步骤可以修改名称和计划参数，不能删除或移动到其他阶段。');
+    await _write(changed: {id: r.state.edit(plan: plan)});
+  }
+
+  Future<void> setStatus(String id, String status) =>
+      _write(changed: {id: route(id).state.edit(status: status)});
+  Future<void> flag(String id, FlowEvent event, bool value) {
+    final r = route(id);
+    return _write(
+      changed: {
+        id: r.state.edit(issues: {...r.state.issues, event.key: value}),
+      },
+    );
+  }
+
+  // A shared record must link to the chosen task on each sample. Independent
+  // copies of a plan may use different IDs, so require an unambiguous match.
+  FlowTask? matchingTask(String sourceId, String sampleId, FlowTask task) {
+    final source = route(sourceId);
+    final selected = source.pendingTask(task.id);
+    if (selected == null || selected.name != task.name) return null;
+    if (sourceId == sampleId) return selected;
+    final target = route(sampleId);
+    final plan = target.plan;
+    if (plan == null || target.status != '进行中') return null;
+    final stage = source.plan!.stageOf(task.id).name;
+    bool matches(FlowPlan p, FlowTask t) =>
+        t.name == task.name && p.stageOf(t.id).name == stage;
+    final exact = plan.tasks.where((t) => t.id == task.id).firstOrNull;
+    if (exact != null) {
+      return matches(plan, exact) ? target.pendingTask(exact.id) : null;
+    }
+    final candidates = plan.tasks.where((t) => matches(plan, t)).toList();
+    if (candidates.length != 1 ||
+        source.plan!.tasks.where((t) => matches(source.plan!, t)).length != 1) {
+      return null;
+    }
+    return target.pendingTask(candidates.single.id);
+  }
+
+  Future<void> append(
+    String id,
+    List<LabStep> entries, {
+    FlowTask? task,
+    bool repair = false,
+  }) async {
+    final first = entries.first;
+    if (!first.sampleIds.contains(id) ||
+        entries
+            .skip(1)
+            .any(
+              (s) =>
+                  s.reading == null ||
+                  !first.sampleIds.contains(s.sampleIds.single),
+            ))
+      throw StateError('请核对记录的样品。');
+    final changed = <String, FlowState>{};
+    final execution = task != null && first.kind == 'process' && !repair;
+    if (task != null && route(id).pendingTask(task.id) == null) {
+      throw StateError('这一步已记录或方案已变化，请重新核对。');
+    }
+    final stage = task == null ? '' : route(id).plan!.stageOf(task.id).name;
+    for (final key in first.sampleIds) {
+      final r = route(key);
+      final matched = execution ? matchingTask(id, key, task) : null;
+      if (execution && matched == null) {
+        throw StateError('所选样品没有唯一匹配的待记录步骤，请重新核对。');
+      }
+      final links = {...r.state.links};
+      for (final s in entries.where((s) => s.sampleIds.contains(key))) {
+        links[s.id] = FlowLink(
+          task: matched?.id ?? '',
+          stage: stage,
+          parent: s == first ? '' : first.id,
+          repair: repair,
+        );
+      }
+      changed[key] = r.state.edit(links: links);
+    }
+    await _write(changed: changed, append: entries);
+  }
+
+  Future<void> rework(
+    String id,
+    FlowEvent start,
+    String reason, {
+    Set<String>? selectedKeys,
+  }) async {
+    final r = route(id);
+    final candidates = r.affected(start);
+    // Keep plan order even when the user checks steps in a different order.
+    final affected = selectedKeys == null
+        ? candidates
+        : candidates.where((e) => selectedKeys.contains(e.key)).toList();
+    if (affected.isEmpty ||
+        affected.first.key != start.key ||
+        (selectedKeys != null && affected.length != selectedKeys.length)) {
+      throw StateError('返工范围已变化，请重新选择步骤。');
+    }
+    final links = {...r.state.links};
+    var plan = r.plan;
+    final free = affected.where((e) => e.link.task.isEmpty).toList();
+    String generatedStage = '';
+    if (free.isNotEmpty) {
+      final tasks = [for (final e in free) FlowTask(name: e.step.title)];
+      final stage = FlowStage(name: '临时工艺', tasks: tasks);
+      generatedStage = stage.id;
+      for (final (i, e) in free.indexed) {
+        links[e.key] = FlowLink(task: tasks[i].id, stage: stage.name);
+      }
+      plan = FlowPlan(
+        name: plan?.name ?? '返工方案',
+        stages: [...?plan?.stages, stage],
+      );
+    }
+    final round = FlowRound(
+      affected.map((e) => e.key),
+      reason.trim(),
+      DateTime.now(),
+      previousStatus: r.status,
+      generatedStage: generatedStage,
+    );
+    await _write(
+      changed: {
+        id: r.state.edit(
+          status: '进行中',
+          plan: plan,
+          links: links,
+          rounds: [...r.rounds, round],
+        ),
+      },
+    );
+  }
+
+  Future<void> undo(String id) async {
+    final r = route(id);
+    if (!r.canUndo) throw StateError('返工后已添加记录，不能直接撤销。');
+    final last = r.rounds.last;
+    final links = {...r.state.links};
+    var plan = r.plan;
+    if (last.generatedStage.isNotEmpty && plan != null) {
+      final generated = plan.stages
+          .where((s) => s.id == last.generatedStage)
+          .firstOrNull;
+      if (generated != null &&
+          generated.tasks.every((t) => r.locked.contains(t.id))) {
+        final tasks = generated.tasks.map((t) => t.id).toSet();
+        for (final entry in links.entries.toList()) {
+          if (tasks.contains(entry.value.task))
+            links[entry.key] = const FlowLink();
+        }
+        final kept = plan.stages.where((s) => s != generated).toList();
+        plan = kept.isEmpty ? null : FlowPlan(name: plan.name, stages: kept);
+      }
+    }
+    await _write(
+      changed: {
+        id: r.state.edit(
+          plan: plan,
+          clearPlan: plan == null,
+          status: last.previousStatus,
+          links: links,
+          rounds: r.rounds.take(r.rounds.length - 1).toList(),
+        ),
+      },
+    );
+  }
+}

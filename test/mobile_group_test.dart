@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/mobile.dart';
 import 'package:labnote/model.dart';
 
+import 'navigation.dart';
+
 void main() {
   testWidgets(
     'Mobile grouping, project expansion and filtered actions at 320px',
@@ -53,7 +55,7 @@ void main() {
       }
 
       double top(String text) => tester.getTopLeft(find.text(text)).dy;
-      await tap(find.text('实验'));
+      await openLegacy(tester);
       expect(top('2026年5月12日'), lessThan(top('2026年5月11日')));
       expect(top('显影'), lessThan(top('测厚')));
       expect(find.text('2 项实验'), findsOneWidget);

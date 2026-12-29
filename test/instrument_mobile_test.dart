@@ -1,3 +1,4 @@
+import 'navigation.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -68,7 +69,7 @@ void main() {
           steps: [source, deleted],
         ),
       );
-      await _tap(tester, find.text('继续记录'));
+      await openCurrent(tester);
       await _tap(tester, find.byTooltip('记录操作：测量膜厚'));
       await _tap(tester, find.text('登记仪器数据'));
       expect(find.text('A01'), findsOneWidget);
@@ -80,7 +81,8 @@ void main() {
       expect(store.drafts.length, 1);
       expect(store.current!.steps.length, 1);
       await _tap(tester, find.byTooltip('返回'));
-      await _tap(tester, find.text('草稿箱'));
+      await pressNav(tester, find.text('首页'));
+      await _tap(tester, find.textContaining('条记录未保存'));
       await _tap(tester, find.text('仪器数据登记'));
       await _tap(tester, find.text('继续填写'));
       expect(find.text('A01.csv'), findsOneWidget);
@@ -93,6 +95,7 @@ void main() {
       expect(entry.note, '另有一张显微图');
       expect(store.current!.deletedSteps.single.id, deleted.id);
       await _back(tester);
+      await pressNav(tester, find.text('我的'));
       await _tap(tester, find.text('待归档 1'));
       await _tap(tester, find.text('台阶仪 · 待归档'));
       await _tap(tester, find.text('仅记位置'));
@@ -116,6 +119,7 @@ void main() {
     'A private path is rejected and a stale draft cannot overwrite a newer experiment',
     (tester) async {
       final store = await _open(tester, LabRecord(title: '样品测试', sample: 'A'));
+      await pressNav(tester, find.text('我的'));
       await _tap(tester, find.text('登记'));
       await _fill(tester, 'device', '四探针');
       await _fill(tester, 'expectedName', r'C:\user\secret.txt');
@@ -128,7 +132,8 @@ void main() {
       expect(store.current!.steps, isEmpty);
       expect(store.current!.title, '已更新实验');
       await _back(tester);
-      await _tap(tester, find.text('草稿箱'));
+      await pressNav(tester, find.text('首页'));
+      await _tap(tester, find.textContaining('条记录未保存'));
       await _tap(tester, find.text('仪器数据登记'));
       expect(find.text('草稿的原记录已变更'), findsOneWidget);
       expect(find.text('继续填写'), findsNothing);
@@ -175,6 +180,7 @@ void main() {
       );
       store.updateInstrumentBinding(batch, r'C:\local\user-folder');
       await tester.pumpAndSettle();
+      await pressNav(tester, find.text('我的'));
       await _tap(tester, find.text('待归档 0'));
       await _tap(tester, find.text('SEM · 已关联 · 2 个文件'));
       expect(find.text('仪器文件清单'), findsOneWidget);

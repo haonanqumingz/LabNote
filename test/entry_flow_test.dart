@@ -7,6 +7,8 @@ import 'package:labnote/mobile.dart';
 import 'package:labnote/model.dart';
 import 'package:path/path.dart' as p;
 
+import 'navigation.dart';
+
 void main() {
   testWidgets(
     'Small phone: create experiment, add note and template, reopen and inspect archive',
@@ -68,12 +70,13 @@ void main() {
       const params = {'测点': 'A1', '方阻 (Ω/□)': '12.45'};
       await mount();
       expect(store.records, isEmpty);
-      await tap(find.text('新实验'));
+      await openLegacyEditor(tester);
       await type('实验名称 *', 'SOI 光刻实验');
       await type('样品编号 *', 'SOI-03');
       await type('所属项目', 'PN 结器件制备');
       await type('材料', 'SOI');
       await tap(find.text('保存记录'));
+      await openCurrent(tester);
       await tap(find.text('记一步'));
       await type('步骤名称', '显微镜观察');
       await type('现场观察', observation);
@@ -126,7 +129,7 @@ void main() {
       expect(store.current!.steps.last.fields, params);
       expect(store.archivePath(store.current!), folder);
       await mount();
-      await tap(find.text('继续记录'));
+      await openCurrent(tester);
       expect(find.text(observation), findsOneWidget);
       expect(find.text('12.45'), findsOneWidget);
       await chooseTemplate('四探针测量');

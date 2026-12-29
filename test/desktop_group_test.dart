@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/desktop.dart';
 import 'package:labnote/model.dart';
 
+import 'navigation.dart';
+
 void main() {
   late Directory sandbox;
   late LabStore store;
@@ -72,7 +74,7 @@ void main() {
     'Time and project views group by start date and collapse independently',
     (tester) async {
       await mount(tester);
-      await tap(tester, find.byTooltip('全部实验'));
+      await openLegacy(tester);
       double y(String label) => tester.getTopLeft(find.text(label)).dy;
       expect(y('2026年8月3日'), lessThan(y('晚间复测')));
       expect(y('晚间复测'), lessThan(y('上午复测')));
@@ -106,7 +108,7 @@ void main() {
     'View switch keeps sample and search filters and counts visible records only',
     (tester) async {
       await mount(tester);
-      await tap(tester, find.byTooltip('样品库'));
+      await browseHistory(tester);
       expect(find.text('按项目'), findsNothing);
       await tap(tester, find.text('S-01'));
       await tester.enterText(find.byType(TextFormField), '复测');
@@ -128,8 +130,7 @@ void main() {
     'A narrow window retains the project filter and searches collapsed groups',
     (tester) async {
       await mount(tester, size: const Size(320, 740));
-      await tap(tester, find.byTooltip('导航菜单'));
-      await tap(tester, find.byTooltip('光学'));
+      await browseHistory(tester, project: '光学');
       await tap(tester, find.text('实验列表'));
       await tap(tester, find.text('按项目'));
       await tap(tester, find.byTooltip('收起光学'));

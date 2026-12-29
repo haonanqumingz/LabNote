@@ -906,8 +906,15 @@ class _FormState extends State<_Form> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
-  List<String> get _keys =>
-      widget.step?.fields.keys.toList() ?? _all[_kind]?.skip(1).toList() ?? [];
+  List<String> get _keys {
+    final step = widget.step;
+    if (step == null) return _all[_kind]?.skip(1).toList() ?? [];
+    return [
+      if (step.kind == 'process' && !step.fields.containsKey('实际参数')) '实际参数',
+      ...step.fields.keys,
+    ];
+  }
+
   Future<void> _submit({bool again = false}) async {
     if (_busy) return;
     setState(() {
@@ -1055,7 +1062,12 @@ class _FormState extends State<_Form> {
           if (original == null && _all.containsKey(kind))
             title = _all[kind]!.first;
           for (final key in _keys) {
-            fields[key] = _value(_field(key));
+            final value = _value(_field(key));
+            if (original != null &&
+                value.isEmpty &&
+                !original.fields.containsKey(key))
+              continue;
+            fields[key] = value;
           }
         }
         // Older title-only steps may still need their sample scope confirmed.
@@ -1245,12 +1257,15 @@ class _FormState extends State<_Form> {
                       color: Theme.of(context).colorScheme.primary,
                     ),
                   ),
-                SampleScopePicker(
-                  record: _record!,
-                  selected: _scope,
-                  single: true,
-                  onChanged: _selectScope,
-                ),
+                if (edit && _record!.flow != null)
+                  Text('关联样品 · ' + _record!.scopeLabel(widget.step!))
+                else
+                  SampleScopePicker(
+                    record: _record!,
+                    selected: _scope,
+                    single: true,
+                    onChanged: _selectScope,
+                  ),
                 _input('metric', '指标 *', hint: '如 膜厚'),
                 _input('method', '方法 *', hint: '如 椭偏法'),
                 _input('point', '测点 *', hint: '如 中心'),
@@ -1275,11 +1290,20 @@ class _FormState extends State<_Form> {
                     '保存到「${_record!.title}」',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                SampleScopePicker(
-                  record: _record!,
-                  selected: _scope,
-                  onChanged: _selectScope,
-                ),
+                if (edit && _record!.flow != null)
+                  Text(
+                    '关联样品 · ' +
+                        _record!.scopeLabel(widget.step!) +
+                        (widget.step!.sampleIds.length > 1
+                            ? '\n修改将同步到以上所有样品。'
+                            : ''),
+                  )
+                else
+                  SampleScopePicker(
+                    record: _record!,
+                    selected: _scope,
+                    onChanged: _selectScope,
+                  ),
                 if (!edit) ...[
                   const SizedBox(height: 8),
                   SegmentedButton<bool>(
@@ -1319,7 +1343,8 @@ class _FormState extends State<_Form> {
                 if (edit || _kind == 'note')
                   _input('step', '步骤名称', hint: '现场随记'),
                 if (_kind == 'new') _customFields(),
-                for (final key in _keys) _input(_field(key), key),
+                for (final key in _keys)
+                  _input(_field(key), key, lines: key == '实际参数' ? 2 : 1),
                 _input(_field(null), '现场观察', hint: '记录现象、问题或临时调整…', lines: 3),
               ],
               _timePicker(),

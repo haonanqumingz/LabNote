@@ -1,6 +1,6 @@
 name: labnote
 description: Local-first laboratory notebook for mobile devices and Windows.
-version: 1.4.0+9
+version: 2.0.5+15
 publish_to: none
 environment:
   sdk: ^3.12.0

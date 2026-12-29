@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'model.dart';
+import 'flow.dart';
 import 'sample_picker.dart';
 
 typedef _Entry = ({LabRecord record, LabStep step});
@@ -37,11 +38,11 @@ class InstrumentInboxButton extends StatelessWidget {
   final Future<void> Function() onNew;
 
   Future<void> _new(BuildContext context) async {
-    if (store.records.isEmpty) {
+    if (store.records.every(isComparisonGroup)) {
       await onNew();
       if (!context.mounted || store.current == null) return;
     }
-    final records = store.records;
+    final records = store.records.where((r) => !isComparisonGroup(r)).toList();
     final record = records.length == 1
         ? records.first
         : await showDialog<LabRecord>(

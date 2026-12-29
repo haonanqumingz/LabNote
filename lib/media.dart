@@ -56,8 +56,53 @@ Future<void> _attachPhoto(LabStore store, String id, XFile photo) async {
   );
 }
 
-/// The Android system may terminate LabNote while its camera activity is open.
-/// A recovered photo belongs to the original experiment, even after a restart.
+/// Attach picks to the pending form. Android can stop the process while the
+/// external picker is open, so record its destination before launching it.
+Future<void> pickFlowPhotos(
+  LabStore store,
+  String draftKey, {
+  required bool camera,
+  required void Function(String) onAdded,
+}) async {
+  if (_picking) throw StateError('正在处理其他照片，请稍后再试。');
+  final android = LabPlatform.current == LabPlatform.android;
+  if (android &&
+      (!draftKey.startsWith('flow.') || store.readDraft(draftKey) == null)) {
+    throw StateError('本机草稿未保存，请检查存储空间。');
+  }
+  final pending = _pending(store);
+  HarmonyCapture? capture;
+  _picking = true;
+  try {
+    if (android) await pending.writeAsString(draftKey, flush: true);
+    final List<File> files;
+    if (LabPlatform.current == LabPlatform.harmony) {
+      capture = await HarmonyCapture.pick(gallery: !camera);
+      files = capture?.files ?? [];
+    } else if (camera) {
+      final photo = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        requestFullMetadata: false,
+      );
+      files = [if (photo != null) File(photo.path)];
+    } else {
+      final photos = await ImagePicker().pickMultiImage(
+        requestFullMetadata: false,
+      );
+      files = [for (final photo in photos) File(photo.path)];
+    }
+    for (final file in files) {
+      await _checkPhoto(file);
+      onAdded(await store.importFile(file));
+    }
+  } finally {
+    if (android) await _clearPending(pending);
+    _picking = false;
+    await capture?.release();
+  }
+}
+
+/// Recovered photos belong to the original experiment or unsubmitted draft.
 Future<void> recoverLostPhoto(BuildContext context, LabStore store) async {
   if (LabPlatform.current != LabPlatform.android || _picking) return;
   final pending = _pending(store);
@@ -67,8 +112,25 @@ Future<void> recoverLostPhoto(BuildContext context, LabStore store) async {
     final marker = await pending.readAsString();
     final result = await ImagePicker().retrieveLostData();
     if (result.exception != null) throw result.exception!;
-    final files = result.files ?? const <XFile>[];
+    final files = result.files ?? [if (result.file != null) result.file!];
     if (files.isEmpty || !context.mounted) return;
+    if (marker.startsWith('flow.')) {
+      for (final photo in files) {
+        final raw = store.readDraft(marker);
+        if (raw == null) throw StateError('未找到原样品草稿，请重新选择照片。');
+        final draft = jsonDecode(raw) as Map;
+        if (draft['submitted'] != null) throw StateError('原草稿已提交，请核对后重新添加照片。');
+        final file = File(photo.path);
+        await _checkPhoto(file);
+        final name = await store.importFile(file);
+        if (store.readDraft(marker) != raw)
+          throw StateError('原草稿已变化，请核对后重新添加照片。');
+        draft['files'] = (Set<String>.from(draft['files'])..add(name)).toList();
+        store.writeDraft(marker, jsonEncode(draft));
+      }
+      if (context.mounted) _notice(context, '照片已恢复至原样品草稿，请核对后保存。');
+      return;
+    }
     // Existing camera markers contain only the original experiment ID.
     if (marker.startsWith('gallery:')) {
       final id = marker.substring('gallery:'.length);

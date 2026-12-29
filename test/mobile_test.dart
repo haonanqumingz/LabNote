@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/mobile.dart';
 import 'package:labnote/model.dart';
 
+import 'navigation.dart';
+
 void main() {
   for (final size in [const Size(320, 640), const Size(390, 844)]) {
     testWidgets('Android ${size.width}: local records, timeline and samples', (
@@ -30,7 +32,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('新实验'), findsOneWidget);
+      expect(find.text('新建项目'), findsOneWidget);
       expect(find.text('继续记录'), findsNothing);
       expect(tester.takeException(), isNull);
 
@@ -55,9 +57,9 @@ void main() {
         );
       });
       await tester.pumpAndSettle();
-      expect(find.text('继续记录'), findsOneWidget);
+      expect(find.text('最近使用'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('继续记录'));
+      await openCurrent(tester);
       await tester.pumpAndSettle();
       expect(find.text('4000 rpm'), findsOneWidget);
       expect(find.text('记一步'), findsOneWidget);
@@ -71,7 +73,7 @@ void main() {
 
       await tester.tap(find.byTooltip('返回'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('样品'));
+      await browseHistory(tester);
       await tester.pumpAndSettle();
       expect(find.text('2 项实验'), findsOneWidget);
       await tester.tap(find.text('SOI-03'));

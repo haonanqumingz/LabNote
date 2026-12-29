@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'lab_platform.dart';
+import 'flow.dart';
 
 part 'template_data.dart';
 
@@ -14,8 +15,10 @@ part 'sample_data.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '1.4.0';
-const notebookSchema = 6;
+const labNoteVersion = '2.0.5';
+const notebookSchema = 7;
+
+String newLabId() => _id();
 
 String _backupCopyId(String source) =>
     sha256.convert(utf8.encode('backup/' + source)).toString().substring(0, 32);
@@ -140,6 +143,7 @@ class LabStep {
 }
 
 class LabRecord {
+  final FlowBook? flow;
   final String id, revision, title, project, material;
   final String batch, purpose, conclusion, origin;
   final List<LabSample> participants;
@@ -178,6 +182,7 @@ class LabRecord {
   );
   final DateTime created, updated;
   LabRecord({
+    this.flow,
     String? id,
     String? revision,
     required this.title,
@@ -210,8 +215,10 @@ class LabRecord {
     if (appendFrom != null && !ancestors.contains(appendFrom))
       throw const FormatException('步骤来源版本不匹配。');
     allSteps = _bindSteps(steps, this.participants);
+    flow?.validate(this.participants, allSteps);
   }
   LabRecord edit({
+    FlowBook? flow,
     String? title,
     String? sample,
     List<String>? otherSamples,
@@ -227,6 +234,7 @@ class LabRecord {
     List<LabStep>? steps,
   }) => LabRecord(
     id: id,
+    flow: flow ?? this.flow,
     created: created ?? this.created,
     title: title ?? this.title,
     participants:
@@ -251,6 +259,7 @@ class LabRecord {
     ancestors: [...ancestors, revision],
     appendFrom:
         steps != null &&
+            flow == null &&
             deleted == null &&
             title == null &&
             sample == null &&
@@ -269,6 +278,7 @@ class LabRecord {
         : null,
   );
   Map<String, dynamic> toJson({bool forArchive = false}) => {
+    if (flow != null) 'flow': flow!.toJson(),
     'id': id,
     'revision': revision,
     'ancestors': ancestors,
@@ -290,6 +300,7 @@ class LabRecord {
     'steps': (forArchive ? steps : allSteps).map((s) => s.toJson()).toList(),
   };
   factory LabRecord.fromJson(Map<String, dynamic> j) => LabRecord(
+    flow: j['flow'] == null ? null : FlowBook.fromJson(j['flow']),
     id: _validId(j['id']),
     revision: _validId(j['revision']),
     ancestors: (j['ancestors'] as List).map(_validId).toList(),
@@ -434,11 +445,18 @@ class LabStore extends ChangeNotifier {
   };
 
   String? readDraft(String key) => _setting('draft/$key');
+  final draftChanges = ValueNotifier<int>(0);
   void writeDraft(String key, String? value) {
+    final hadDraft = readDraft(key) != null;
     if (value == null) {
       _db.execute('DELETE FROM settings WHERE k=?', ['draft/$key']);
     } else {
       _set('draft/$key', value);
+    }
+    if (hadDraft != (value != null)) {
+      Future.microtask(() {
+        if (!_closed) draftChanges.value++;
+      });
     }
   }
 
@@ -506,6 +524,7 @@ class LabStore extends ChangeNotifier {
       throw StateError('这项实验已更新，请重新查看历史版本。');
     }
     final restored = current.edit(
+      flow: saved.flow,
       title: saved.title,
       participants: saved.participants,
       batch: saved.batch,
@@ -539,6 +558,7 @@ class LabStore extends ChangeNotifier {
   List<LabSample> get sampleCatalog {
     final indexed = <String, LabSample>{};
     for (final r in records) {
+      if (isComparisonGroup(r)) continue;
       for (final sample in r.participants) {
         indexed.putIfAbsent(sample.id, () => sample);
       }
@@ -562,6 +582,25 @@ class LabStore extends ChangeNotifier {
       ]);
     }
     notifyListeners();
+  }
+
+  static List<FlowStage> _readStages(dynamic value) => [
+    for (final item in value as List? ?? const []) FlowStage.fromJson(item),
+  ];
+
+  List<FlowStage> get flowTemplates =>
+      _readStages(jsonDecode(_setting('flowTemplates') ?? '[]'));
+
+  List<FlowStage> _newStages(Map<String, dynamic> data) {
+    final ids = flowTemplates.map((s) => s.id).toSet();
+    return _readStages(
+      data['flowTemplates'],
+    ).where((s) => ids.add(s.id)).toList();
+  }
+
+  Future<void> saveFlowTemplate(FlowStage stage) async {
+    final copy = FlowStage(name: stage.name, tasks: stage.tasks);
+    _commit([], stages: [copy], local: true);
   }
 
   Map<String, List<String>> get customTemplates {
@@ -747,7 +786,12 @@ class LabStore extends ChangeNotifier {
         );
       }
     }
-    _commit([r], select: r.id, local: true, templates: templates);
+    _commit(
+      [r],
+      select: isComparisonGroup(r) ? null : r.id,
+      local: true,
+      templates: templates,
+    );
   }
 
   Future<void> setDeleted(
@@ -823,7 +867,7 @@ class LabStore extends ChangeNotifier {
     String key = 'records',
   }) {
     final list = (data[key] as List).map((json) {
-      if ((data['schema'] == 5 || data['schema'] == notebookSchema) &&
+      if (const {5, 6, notebookSchema}.contains(data['schema']) &&
           (json['participants'] is! List ||
               (json['steps'] as List).any(
                 (s) => s['sampleIds'] is! List || s['enteredAt'] is! String,
@@ -895,6 +939,8 @@ class LabStore extends ChangeNotifier {
           ...r.toJson(),
           'id': id,
           'title': r.title + '（冲突副本）',
+          if (r.flow != null)
+            'project': r.project + '（冲突副本 ' + id.substring(0, 6) + '）',
           'steps': changed.map((s) => s.toJson()).toList(),
         }),
       );
@@ -961,6 +1007,7 @@ class LabStore extends ChangeNotifier {
     Set<String> purges = const {},
     List<LabRecord> importedHistory = const [],
     Map<String, _Template> templates = const {},
+    List<FlowStage> stages = const [],
     Map<String, List<String>> clearedVersions = const {},
   }) {
     final added = purges.difference(_purged);
@@ -1044,6 +1091,9 @@ class LabStore extends ChangeNotifier {
       if (binding != null)
         _set('instrument/' + _validId(binding.id), binding.value);
       _set('current', nextSelection ?? '');
+      if (stages.isNotEmpty) {
+        _set('flowTemplates', jsonEncode([...flowTemplates, ...stages]));
+      }
       if (cleared.isNotEmpty)
         _set('clearedVersions', jsonEncode({..._clearVersions, ...cleared}));
       if (templates.isNotEmpty) {
@@ -1139,6 +1189,7 @@ class LabStore extends ChangeNotifier {
   }
 
   Map<String, dynamic> backupData() => {
+    'flowTemplates': flowTemplates.map((s) => s.toJson()).toList(),
     'schema': notebookSchema,
     'templates': _templateList(_templates),
     'records': (_records.values.toList()..sort((a, b) => a.id.compareTo(b.id)))
@@ -1172,6 +1223,7 @@ class LabStore extends ChangeNotifier {
     if (data['schema'] != 3 &&
         data['schema'] != 4 &&
         data['schema'] != 5 &&
+        data['schema'] != 6 &&
         data['schema'] != notebookSchema)
       throw const FormatException('备份版本不兼容。');
     if (data['files'] is! Map ||
@@ -1181,6 +1233,7 @@ class LabStore extends ChangeNotifier {
     }
     try {
       final source = _decodeRecords(data, {});
+      _readStages(data['flowTemplates']);
       final history = _decodeRecords(data, {}, key: 'history');
       final markers = _readPurges(data);
       final seen = _readCleared(data['clearedVersions'], markers);
@@ -1219,6 +1272,7 @@ class LabStore extends ChangeNotifier {
     Map<String, File> stagedFiles,
   ) async {
     final parsed = _parseBackup(data);
+    final stages = _newStages(data);
     final (
       :source,
       :history,
@@ -1267,6 +1321,8 @@ class LabStore extends ChangeNotifier {
           ...r.toJson(),
           'id': id,
           'title': r.title + '（备份恢复）',
+          if (r.flow != null)
+            'project': r.project + '（备份恢复 ' + id.substring(0, 6) + '）',
         });
         final previous = _records[id];
         if (previous != null &&
@@ -1295,12 +1351,14 @@ class LabStore extends ChangeNotifier {
     }
     if (startingVersion != dataVersion) throw StateError('接收期间实验有更新，请重新恢复。');
     if (changes.isNotEmpty ||
+        stages.isNotEmpty ||
         templates.isNotEmpty ||
         imported.isNotEmpty ||
         (fresh && markers.isNotEmpty)) {
       _commit(
         changes,
         importedHistory: imported,
+        stages: stages,
         templates: templates,
         local: true,
         purges: fresh ? markers : const {},
@@ -1331,6 +1389,7 @@ class LabStore extends ChangeNotifier {
     }
     return {
       'schema': notebookSchema,
+      'flowTemplates': flowTemplates.map((s) => s.toJson()).toList(),
       'templates': _templateList(_templates),
       'purged': _purged.toList()..sort(),
       'clearedVersions': {..._clearVersions},
@@ -1343,8 +1402,9 @@ class LabStore extends ChangeNotifier {
     Map<String, dynamic> json, {
     Map<String, File> stagedFiles = const {},
   }) async {
-    if (json['schema'] != notebookSchema)
+    if (json['schema'] != notebookSchema && json['schema'] != 6)
       throw const FormatException('实验数据版本不兼容');
+    final stages = _newStages(json);
     final remoteTemplates = _readTemplates(json['templates'] ?? []);
     final startingVersion = dataVersion;
     final purges = _readPurges(json);
@@ -1436,20 +1496,27 @@ class LabStore extends ChangeNotifier {
             ...b.toJson(),
             'id': b.revision,
             'title': b.title + '（冲突副本）',
+            if (b.flow != null)
+              'project':
+                  b.project + '（冲突副本 ' + b.revision.substring(0, 6) + '）',
           }),
         );
       }
     }
     final removed = purges.difference(_purged);
     final templates = _mergeTemplates(_templates, remoteTemplates);
-    if (changes.isNotEmpty || removed.isNotEmpty || templates.isNotEmpty)
+    if (changes.isNotEmpty ||
+        removed.isNotEmpty ||
+        templates.isNotEmpty ||
+        stages.isNotEmpty)
       _commit(
         changes.values.toList(),
+        stages: stages,
         purges: removed,
         templates: templates,
         clearedVersions: seen,
       );
-    return changes.length + removed.length + templates.length;
+    return changes.length + removed.length + templates.length + stages.length;
   }
 
   String archivePath(LabRecord r) {
@@ -1550,6 +1617,7 @@ class LabStore extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    draftChanges.dispose();
     _db.close();
     super.dispose();
   }

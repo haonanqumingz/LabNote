@@ -4,7 +4,8 @@ import 'package:file_selector_platform_interface/file_selector_platform_interfac
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
-import 'actions.dart' show editExperiment;
+import 'flow.dart';
+import 'flow_projects.dart' show createProject;
 import 'instrument_archive.dart';
 import 'instrument_io.dart';
 import 'instrument_mobile.dart' show editInstrument;
@@ -266,18 +267,18 @@ class _ArchiveHomeState extends State<_ArchiveHome> {
                             return _tile(r, s);
                           }
                           if (missing) return const Text('原实验或登记已移除，请返回重新选择。');
-                          if (store.records.isEmpty)
+                          if (store.records.every(isComparisonGroup))
                             return Center(
                               child: Column(
                                 children: [
                                   const SizedBox(height: 40),
-                                  const Text('请先新建实验，再归档仪器数据。'),
+                                  const Text('请先新建项目，再归档仪器数据。'),
                                   const SizedBox(height: 16),
                                   FilledButton.icon(
                                     onPressed: () =>
-                                        editExperiment(context, store),
+                                        createProject(context, store),
                                     icon: const Icon(Icons.add),
-                                    label: const Text('新建实验'),
+                                    label: const Text('新建项目'),
                                   ),
                                 ],
                               ),
@@ -690,7 +691,9 @@ class _ArchiveReviewState extends State<_ArchiveReview> {
   @override
   void initState() {
     super.initState();
-    _records = widget.store.records;
+    _records = widget.store.records
+        .where((r) => !isComparisonGroup(r))
+        .toList();
     _choose(widget.record, widget.pending);
     _refreshSelection();
   }

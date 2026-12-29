@@ -1,0 +1,1313 @@
+import 'dart:io';
+
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart' show ImagePicker, ImageSource;
+
+import 'actions.dart' show openTemplates;
+import 'flow.dart';
+import 'flow_catalog.dart';
+import 'flow_detail.dart';
+import 'flow_editor.dart';
+import 'harmony_media.dart';
+import 'lab_platform.dart';
+import 'media.dart' show sampleCoverPng;
+import 'mobile_wafer.dart';
+import 'model.dart';
+import 'project_form.dart';
+import 'sample_lineage.dart';
+import 'sample_process_view.dart';
+import 'update_dialog.dart';
+
+enum ProjectView { project, comparison, templates }
+
+const _statuses = ['进行中', '暂停', '完成', '报废'];
+
+String _projectName(String name) => name.isEmpty ? '未分组' : name;
+String _metadata(LabSample s) => [
+  if (s.material.isNotEmpty) s.material,
+  if (s.batch.isNotEmpty) '批次 ${s.batch}',
+].join(' · ');
+String _counts(FlowPlan p) => '${p.stages.length} 个阶段 · ${p.tasks.length} 步';
+Future<String?> createProject(BuildContext context, LabStore store) async {
+  var name = '', goal = '';
+  final created = await showProjectForm(
+    context,
+    title: '新建项目',
+    submit: '创建项目',
+    fields: (_) => [
+      TextField(
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: '项目名称',
+          hintText: '例如 混合沟道 GAA',
+        ),
+        onChanged: (v) => name = v.trim(),
+      ),
+      TextField(
+        decoration: const InputDecoration(labelText: '研究目的（选填）'),
+        minLines: 2,
+        maxLines: 5,
+        onChanged: (v) => goal = v.trim(),
+      ),
+    ],
+    save: () async {
+      if (name.isEmpty) throw const FormatException('请填写项目名称。');
+      if (store.records
+          .map((r) => r.project)
+          .any((p) => p.trim().toLowerCase() == name.toLowerCase())) {
+        throw const FormatException('已有同名项目，请在顶部切换项目或换个名称。');
+      }
+      await FlowWorkspace(store, name).create(goal);
+    },
+  );
+  return created ? name : null;
+}
+
+/// A project scopes its samples, plans and progress. A sample can have a different
+/// route in another project, even when both records refer to the same wafer.
+class FlowProjects extends StatefulWidget {
+  const FlowProjects({
+    super.key,
+    required this.store,
+    this.initialProject,
+    this.onOpenBook,
+    this.embedded = false,
+    this.view = ProjectView.project,
+    this.onProjectChanged,
+  });
+
+  final LabStore store;
+  final String? initialProject;
+  final ValueChanged<LabRecord>? onOpenBook;
+  final bool embedded;
+  final ProjectView view;
+  final ValueChanged<String>? onProjectChanged;
+
+  @override
+  State<FlowProjects> createState() => _FlowProjectsState();
+}
+
+class _FlowProjectsState extends State<FlowProjects>
+    with SingleTickerProviderStateMixin {
+  late final _tabs = TabController(length: 3, vsync: this);
+  late String? _project = widget.initialProject;
+  final _expanded = <String>{};
+  String _status = '进行中';
+  final _search = TextEditingController();
+
+  LabStore get store => widget.store;
+  Set<String> get _projects => store.records
+      .map((r) => r.project)
+      .where((p) => p.trim().isNotEmpty)
+      .toSet();
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_projects.contains(_project)) _project = _projects.firstOrNull;
+    if (widget.view == ProjectView.comparison &&
+        (_project == null || FlowWorkspace(store, _project!).samples.isEmpty)) {
+      _project =
+          _projects
+              .where((p) => FlowWorkspace(store, p).samples.isNotEmpty)
+              .firstOrNull ??
+          _project;
+    }
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  void _select(String project, {bool created = false}) {
+    widget.onProjectChanged?.call(project);
+    setState(() {
+      _project = project;
+      _expanded.clear();
+      _search.clear();
+      if (created) {
+        _tabs.index = 0;
+        _status = '进行中';
+      }
+    });
+  }
+
+  void _open(String project, LabSample sample) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            FlowDetail(store: store, project: project, sampleId: sample.id),
+      ),
+    );
+  }
+
+  Future<void> _save(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(projectError(e))));
+    }
+  }
+
+  Future<void> _create() async {
+    final name = await createProject(context, store);
+    if (mounted && name != null) _select(name, created: true);
+  }
+
+  Future<void> _add(FlowWorkspace workspace, {FlowPlan? plan}) async {
+    var names = '', material = '', batch = '';
+    String? parent;
+    final plans = [
+      ...workspace.plans,
+      ...deviceTemplates().where(
+        (p) => !workspace.plans.any((a) => a.name == p.name),
+      ),
+    ];
+    final added = await showProjectForm(
+      context,
+      title: '添加样品',
+      submit: '确认添加',
+      fields: (change) => [
+        TextField(
+          autofocus: true,
+          minLines: 2,
+          maxLines: 5,
+          decoration: const InputDecoration(
+            labelText: '样品编号',
+            hintText: 'S01、S02、S03',
+            helperText: '多个编号用逗号、顿号或换行分隔',
+          ),
+          onChanged: (v) => names = v,
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                decoration: const InputDecoration(labelText: '材料（选填）'),
+                onChanged: (v) => material = v.trim(),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                decoration: const InputDecoration(labelText: '批次（选填）'),
+                onChanged: (v) => batch = v.trim(),
+              ),
+            ),
+          ],
+        ),
+        DropdownButtonFormField<FlowPlan>(
+          decoration: const InputDecoration(labelText: '工艺方案'),
+          isExpanded: true,
+          initialValue: plan,
+          hint: const Text('暂不设置，直接记录'),
+          items: [
+            const DropdownMenuItem(child: Text('暂不设置，直接记录')),
+            for (final p in plans)
+              DropdownMenuItem(
+                value: p,
+                child: Text(p.name, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (v) => change(() => plan = v),
+        ),
+        if (plan case final p?)
+          Text('${_counts(p)}\n${p.stages.map((s) => s.name).join(' → ')}'),
+        if (workspace.samples.isNotEmpty)
+          DropdownButtonFormField<String>(
+            decoration: const InputDecoration(labelText: '来源母片（选填）'),
+            isExpanded: true,
+            hint: const Text('独立样品'),
+            items: [
+              const DropdownMenuItem(child: Text('独立样品')),
+              for (final s in workspace.samples)
+                DropdownMenuItem(
+                  value: s.id,
+                  child: Text(
+                    _identity(workspace, s),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (v) => parent = v,
+          ),
+      ],
+      save: () async {
+        final labels = names
+            .split(RegExp(r'[,，、;；\n\r]+'))
+            .map((n) => n.trim())
+            .where((n) => n.isNotEmpty);
+        final existing = {
+          for (final s in workspace.samples) s.label.toLowerCase(),
+        };
+        final samples = <LabSample>[];
+        for (final label in labels) {
+          if (!existing.add(label.toLowerCase())) {
+            throw FormatException('编号 $label 重复，请检查本批和项目中已有的样品。');
+          }
+          samples.add(
+            LabSample(
+              label: label,
+              material: material,
+              batch: batch,
+              parentId: parent,
+            ),
+          );
+        }
+        if (samples.isEmpty) throw const FormatException('请至少填写一个样品编号。');
+        await workspace.addSamples(samples, plan: plan);
+      },
+    );
+    if (mounted && added)
+      setState(() {
+        _search.clear();
+        _tabs.index = 0;
+      });
+  }
+
+  String _identity(FlowWorkspace w, LabSample s) {
+    if (!w.samples.any((a) => a.label == s.label && a.id != s.id))
+      return s.label;
+    final meta = _metadata(s);
+    return '${s.label} · ${meta.isEmpty ? '' : '$meta · '}档案 ${s.id.substring(0, 8)}';
+  }
+
+  Widget _choose(
+    FlowWorkspace w,
+    Set<String> selected,
+    StateSetter change, {
+    bool needPlan = false,
+  }) {
+    final eligible = w.samples
+        .where((s) => !needPlan || w.route(s.id).plan == null)
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (eligible.length > 1)
+          TextButton(
+            onPressed: () => change(() {
+              if (selected.length == eligible.length) {
+                selected.clear();
+              } else {
+                selected.addAll(eligible.map((s) => s.id));
+              }
+            }),
+            child: Text(selected.length == eligible.length ? '取消全选' : '全选'),
+          ),
+        for (final s in eligible)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: selected.contains(s.id),
+            onChanged: (v) => change(() {
+              if (v == true) {
+                selected.add(s.id);
+              } else {
+                selected.remove(s.id);
+              }
+            }),
+            title: Text(_identity(w, s)),
+            subtitle: _metadata(s).isEmpty ? null : Text(_metadata(s)),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _apply(FlowWorkspace w, FlowPlan plan) async {
+    final selected = <String>{};
+    final applied = await showProjectForm(
+      context,
+      title: '应用到样品',
+      submit: '确认应用',
+      fields: (change) => [
+        Text('${plan.name} · ${_counts(plan)}'),
+        const Text('仅列出尚未设置方案的样品。应用后每片样品可独立调整。'),
+        _choose(w, selected, change, needPlan: true),
+      ],
+      save: () async {
+        if (selected.isEmpty) throw const FormatException('请选择样品。');
+        await w.apply(plan, selected);
+      },
+    );
+    if (mounted && applied) {
+      setState(() {
+        _search.clear();
+        _tabs.index = 0;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已应用到 ${selected.length} 片样品')));
+    }
+  }
+
+  Future<void> _plan(
+    FlowWorkspace w, {
+    FlowPlan? initial,
+    bool template = false,
+  }) async {
+    final plan = await editFlowPlan(context, store, initial: initial);
+    if (plan == null || !mounted) return;
+    final previous = template ? null : initial;
+    if (w.plans.any((p) => p != previous && p.name == plan.name)) {
+      var name = plan.name;
+      await showProjectForm(
+        context,
+        title: '已有同名方案，请换个名称',
+        submit: '另存方案',
+        fields: (_) => [
+          TextFormField(
+            initialValue: name,
+            decoration: const InputDecoration(labelText: '方案名称'),
+            onChanged: (v) => name = v.trim(),
+          ),
+        ],
+        save: () => w.savePlan(
+          FlowPlan(name: name, stages: plan.stages),
+          previous: previous,
+        ),
+      );
+      return;
+    }
+    await _save(() => w.savePlan(plan, previous: previous));
+  }
+
+  Future<void> _group(String project, FlowWorkspace w, [LabRecord? old]) async {
+    var name = old?.title.substring(comparisonPrefix.length) ?? '';
+    var goal = old?.purpose ?? '';
+    var result = old?.conclusion ?? '';
+    final selected = old?.participants.map((s) => s.id).toSet() ?? <String>{};
+    final other = (old?.participants ?? <LabSample>[])
+        .where((p) => !w.samples.any((s) => s.id == p.id))
+        .toList();
+    await showProjectForm(
+      context,
+      title: old == null ? '新建实验分组' : '编辑实验分组',
+      submit: '保存分组',
+      fields: (change) => [
+        TextFormField(
+          initialValue: name,
+          decoration: const InputDecoration(labelText: '分组名称'),
+          onChanged: (v) => name = v.trim(),
+        ),
+        TextFormField(
+          initialValue: goal,
+          decoration: const InputDecoration(labelText: '实验目的（选填）'),
+          maxLines: 3,
+          minLines: 1,
+          onChanged: (v) => goal = v.trim(),
+        ),
+        TextFormField(
+          initialValue: result,
+          decoration: const InputDecoration(labelText: '对比结论（选填）'),
+          maxLines: 5,
+          minLines: 2,
+          onChanged: (v) => result = v.trim(),
+        ),
+        const Text('参与样品 · 同一样品可加入多个分组'),
+        if (other.isNotEmpty)
+          Text('保留原分组中的样品 · ' + other.map((s) => s.label).join('、')),
+        _choose(w, selected, change),
+      ],
+      save: () async {
+        if (name.isEmpty) throw const FormatException('请填写分组名称。');
+        if (selected.isEmpty) throw const FormatException('请选择参与样品。');
+        final participants = [
+          ...w.samples.where((s) => selected.contains(s.id)),
+          ...other,
+        ];
+        final title = '$comparisonPrefix$name';
+        await store.save(
+          old == null
+              ? LabRecord(
+                  title: title,
+                  project: project,
+                  participants: participants,
+                  purpose: goal,
+                  conclusion: result,
+                )
+              : old.edit(
+                  title: title,
+                  participants: participants,
+                  purpose: goal,
+                  conclusion: result,
+                ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final projects = _projects;
+      final current = projects.contains(_project)
+          ? _project
+          : projects.firstOrNull;
+      final workspace = current == null ? null : FlowWorkspace(store, current);
+      final compact =
+          MediaQuery.sizeOf(context).width < (widget.embedded ? 830 : 640);
+      final comparison = widget.view == ProjectView.comparison;
+      final templates = widget.view == ProjectView.templates;
+      final title = comparison
+          ? '样品对比'
+          : templates
+          ? '工艺模板库'
+          : '项目';
+      return Scaffold(
+        appBar: AppBar(
+          title: current == null
+              ? Text(title)
+              : DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: current,
+                    isExpanded: true,
+                    menuMaxHeight: 440,
+                    items: [
+                      for (final name in projects)
+                        DropdownMenuItem(
+                          value: name,
+                          child: Text(
+                            _projectName(name),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (name) {
+                      if (name != null) _select(name);
+                    },
+                  ),
+                ),
+          actions: [
+            if (!comparison &&
+                !templates &&
+                widget.onOpenBook != null &&
+                workspace?.book != null)
+              IconButton(
+                tooltip: '项目记录与附件',
+                onPressed: () => widget.onOpenBook!(workspace!.book!),
+                icon: const Icon(Icons.folder_open_outlined),
+              ),
+            if (current != null && !widget.embedded && !comparison)
+              if (compact)
+                IconButton(
+                  onPressed: _create,
+                  tooltip: '新建项目',
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                )
+              else
+                TextButton.icon(
+                  onPressed: _create,
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                  label: const Text('新建项目'),
+                ),
+            if (!widget.embedded &&
+                (LabPlatform.current.desktop ||
+                    LabPlatform.current == LabPlatform.android))
+              if (compact)
+                IconButton(
+                  tooltip: '检查更新',
+                  onPressed: () => checkForUpdates(context),
+                  icon: const Icon(Icons.system_update_alt_outlined),
+                )
+              else
+                TextButton.icon(
+                  onPressed: () => checkForUpdates(context),
+                  icon: const Icon(Icons.system_update_alt_outlined),
+                  label: const Text('检查更新'),
+                ),
+            const SizedBox(width: 8),
+          ],
+          bottom: current == null || comparison || templates
+              ? null
+              : TabBar(
+                  controller: _tabs,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  isScrollable: !compact,
+                  tabAlignment: compact
+                      ? TabAlignment.fill
+                      : TabAlignment.start,
+                  tabs: [
+                    for (final name in const ['样品库', '工艺方案', '项目进度'])
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compact ? 0 : 22,
+                        ),
+                        child: Tab(child: FittedBox(child: Text(name))),
+                      ),
+                  ],
+                ),
+        ),
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1500),
+              child: current == null || workspace == null
+                  ? _empty(
+                      '从第一个项目开始',
+                      '创建项目后，批量添加样品，再按需选择工艺方案。',
+                      '新建项目',
+                      _create,
+                    )
+                  : comparison
+                  ? _groups(current, workspace)
+                  : templates
+                  ? _plans(workspace)
+                  : TabBarView(
+                      controller: _tabs,
+                      key: ValueKey(current),
+                      children: [
+                        _samples(current, workspace, compact),
+                        _plans(workspace),
+                        _progress(current, workspace),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _empty(
+    String title,
+    String body,
+    String action,
+    VoidCallback onPressed,
+  ) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.folder_open_outlined,
+            color: Theme.of(context).colorScheme.primary,
+            size: 48,
+          ),
+          const SizedBox(height: 16),
+          Text(title, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 10),
+          Text(body, textAlign: TextAlign.center),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: onPressed,
+            icon: const Icon(Icons.add),
+            label: Text(action),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _addFirst(FlowWorkspace w) => _empty(
+    '这个项目还没有样品',
+    w.goal.isEmpty ? '一次添加多片样品，也可以先在工艺方案中设计流程。' : w.goal,
+    '添加第一批样品',
+    () => _add(w),
+  );
+
+  // Comparison is across projects. Keep a single candidate per physical ID
+  // and restrict the open project's samples to this project's own history.
+  Map<String, SampleProfile> _profiles(String project, FlowWorkspace w) {
+    final members = {for (final s in w.samples) s.id: s};
+    final records = <String, List<LabRecord>>{};
+    final samples = {...members};
+    for (final r in store.records) {
+      if (isComparisonGroup(r)) continue;
+      for (final s in r.participants) {
+        if (members.containsKey(s.id) && r.project != project) continue;
+        samples.putIfAbsent(s.id, () => s);
+        records.putIfAbsent(s.id, () => []).add(r);
+      }
+    }
+    return {
+      for (final s in samples.values)
+        s.id: SampleProfile(
+          s,
+          records[s.id] ?? [],
+          [
+            ...?records[s.id]?.map((r) => _projectName(r.project)).toSet(),
+            if (_metadata(s).isNotEmpty) _metadata(s),
+          ].join(' · '),
+        ),
+    };
+  }
+
+  Future<void> _compare(
+    FlowWorkspace w,
+    Map<String, SampleProfile> profiles,
+    bool compact,
+  ) async {
+    final local = w.samples.map((s) => s.id);
+    final left = _expanded.where(local.contains).firstOrNull ?? local.first;
+    final right =
+        _expanded
+            .where((id) => id != left && profiles.containsKey(id))
+            .firstOrNull ??
+        profiles.keys.firstWhere((id) => id != left);
+    final ids = [left, right];
+    final chosen = await showProjectForm(
+      context,
+      title: '样品对比',
+      submit: '开始对比',
+      fields: (_) => [
+        for (final i in [0, 1])
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: i == 0 ? '参照样品 · 本项目' : '对比样品 · 全部项目',
+            ),
+            initialValue: ids[i],
+            items: [
+              for (final id in i == 0 ? local : profiles.keys)
+                DropdownMenuItem(
+                  value: id,
+                  child: Text(
+                    '${profiles[id]!.sample.label} · ${profiles[id]!.details}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (id) {
+              if (id != null) ids[i] = id;
+            },
+          ),
+        const Text('打开后还能继续加入其他项目的样品。'),
+      ],
+      save: () async {
+        if (ids.first == ids.last) throw const FormatException('请选择两片不同的样品。');
+      },
+    );
+    if (!mounted || !chosen) return;
+    ProcessSummary(
+      store: store,
+      profile: profiles[ids.first]!,
+      profiles: profiles.values.toList(),
+      expanded: {ids.last},
+      mobile: compact,
+    ).compare(context);
+  }
+
+  Widget _samples(String project, FlowWorkspace w, bool compact) {
+    if (w.samples.isEmpty) return _addFirst(w);
+    final q = _search.text.toLowerCase().trim();
+    final items = w.samples
+        .where(
+          (s) => [
+            s.label,
+            ...s.aliases,
+            s.batch,
+            s.material,
+          ].any((v) => v.toLowerCase().contains(q)),
+        )
+        .toList();
+    final profiles = _profiles(project, w);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final pad = compact ? 12.0 : 22.0;
+        final cols = ((box.maxWidth - pad * 2 + 14) / 315).floor().clamp(1, 4);
+        return ListView.builder(
+          padding: EdgeInsets.all(pad),
+          itemCount: 1 + (items.length / cols).ceil(),
+          itemBuilder: (_, row) {
+            if (row == 0) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (w.goal.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        w.goal,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ),
+                  Row(
+                    children: [
+                      Text(
+                        '${w.samples.length} 片样品',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const Spacer(),
+                      if (!compact) SizedBox(width: 220, child: _searchBox()),
+                      if (profiles.length > 1)
+                        if (compact)
+                          IconButton(
+                            onPressed: () => _compare(w, profiles, compact),
+                            tooltip: '样品对比',
+                            icon: const Icon(Icons.compare_arrows),
+                          )
+                        else
+                          TextButton.icon(
+                            onPressed: () => _compare(w, profiles, compact),
+                            label: const Text('样品对比'),
+                            icon: const Icon(Icons.compare_arrows),
+                          ),
+                      const SizedBox(width: 6),
+                      FilledButton.icon(
+                        onPressed: () => _add(w),
+                        icon: const Icon(Icons.add),
+                        label: const Text('添加样品'),
+                      ),
+                    ],
+                  ),
+                  if (compact) ...[const SizedBox(height: 10), _searchBox()],
+                  if (items.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(18),
+                      child: Text('未找到匹配的样品'),
+                    ),
+                  const SizedBox(height: 16),
+                ],
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 14,
+                children: List.generate(cols, (col) {
+                  final i = (row - 1) * cols + col;
+                  if (i >= items.length) return const Spacer();
+                  final s = items[i];
+                  final open = _expanded.contains(s.id);
+                  return Expanded(
+                    child: _SampleCard(
+                      key: ValueKey(s.id),
+                      store: store,
+                      sample: s,
+                      title: _identity(w, s),
+                      route: w.route(s.id),
+                      position: i,
+                      onOpen: () => _open(project, s),
+                      status: _statusMenu(w, s),
+                      onToggle: () => setState(() {
+                        if (open) {
+                          _expanded.remove(s.id);
+                        } else {
+                          _expanded.add(s.id);
+                        }
+                      }),
+                      preview: !open
+                          ? null
+                          : ProcessSummary(
+                              store: store,
+                              profile: profiles[s.id]!,
+                              profiles: profiles.values.toList(),
+                              expanded: _expanded,
+                              mobile: compact,
+                            ),
+                    ),
+                  );
+                }),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _searchBox() => TextField(
+    controller: _search,
+    decoration: const InputDecoration(
+      prefixIcon: Icon(Icons.search),
+      hintText: '搜索样品、批次或材料',
+      isDense: true,
+      border: OutlineInputBorder(),
+    ),
+    onChanged: (_) => setState(() {}),
+  );
+
+  Widget _plans(FlowWorkspace w) {
+    final available = w.samples.any((s) => w.route(s.id).plan == null);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '项目方案',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: () => _plan(w),
+              icon: const Icon(Icons.add),
+              label: const Text('新建方案'),
+            ),
+          ],
+        ),
+        if (w.plans.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text('编辑项目方案只影响之后的应用，已分配样品的步骤保持独立。'),
+          ),
+        for (final p in w.plans)
+          Card(
+            child: ExpansionTile(
+              initiallyExpanded: p == w.plans.first,
+              title: Text(p.name),
+              subtitle: Text(_counts(p)),
+              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              children: [
+                for (final (i, stage) in p.stages.indexed)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${i + 1}  ${stage.name}'),
+                    subtitle: Text(stage.tasks.map((t) => t.name).join(' → ')),
+                  ),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 10,
+                  children: [
+                    TextButton(
+                      onPressed: () => _plan(w, initial: p),
+                      child: const Text('编辑方案'),
+                    ),
+                    if (w.samples.isEmpty)
+                      FilledButton(
+                        onPressed: () => _add(w, plan: p),
+                        child: const Text('添加样品'),
+                      )
+                    else if (available)
+                      FilledButton(
+                        onPressed: () => _apply(w, p),
+                        child: const Text('应用到样品'),
+                      )
+                    else
+                      const Text('所有样品都已有方案'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 22),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.view_list_outlined),
+            label: const Text('单步工艺模板'),
+            onPressed: () => openTemplates(context, store),
+          ),
+        ),
+        Text('从器件模板开始', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        for (final p in deviceTemplates())
+          Card(
+            child: ListTile(
+              title: Text(p.name),
+              subtitle: Text(
+                '${_counts(p)}\n${p.stages.map((s) => s.name).join(' → ')}',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _plan(w, initial: p, template: true),
+            ),
+          ),
+        const SizedBox(height: 18),
+        Text('阶段模板', style: Theme.of(context).textTheme.titleMedium),
+        for (final s in [...store.flowTemplates, ...stageTemplates()])
+          ListTile(
+            title: Text(s.name),
+            subtitle: Text(s.tasks.map((t) => t.name).join(' → ')),
+            trailing: const Icon(Icons.add),
+            onTap: () => _plan(
+              w,
+              initial: FlowPlan(name: s.name, stages: [s]),
+              template: true,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _groups(String project, FlowWorkspace w) {
+    final profiles = _profiles(project, w);
+    final groups = store.records.where(
+      (r) => r.project == project && isComparisonGroup(r),
+    );
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('样品对比', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        Text(profiles.length < 2 ? '再添加一片样品即可对比。' : '从上方项目选择参照样品，其他样品可跨项目添加。'),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton.icon(
+            icon: const Icon(Icons.compare_arrows),
+            label: const Text('选择样品'),
+            onPressed: profiles.length < 2 || w.samples.isEmpty
+                ? null
+                : () => _compare(
+                    w,
+                    profiles,
+                    MediaQuery.sizeOf(context).width < 640,
+                  ),
+          ),
+        ),
+        const Divider(height: 36),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '实验分组',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: () => _group(project, w),
+              icon: const Icon(Icons.add),
+              label: const Text('新建分组'),
+            ),
+          ],
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Text('把参与同一组实验的样品放在一起，记录目的和横向对比结论。分组不改变工艺进度。'),
+        ),
+        for (final r in groups)
+          Card(
+            child: ListTile(
+              title: Text(r.title.substring(comparisonPrefix.length)),
+              subtitle: Text(
+                [
+                  r.participants.map((s) => _identity(w, s)).join('、'),
+                  if (r.purpose.isNotEmpty) '目的　${r.purpose}',
+                  if (r.conclusion.isNotEmpty) '结论　${r.conclusion}',
+                ].join('\n'),
+              ),
+              trailing: const Icon(Icons.edit_outlined),
+              onTap: () => _group(project, w, r),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _statusMenu(FlowWorkspace w, LabSample s) {
+    final value = w.route(s.id).status;
+    return PopupMenuButton<String>(
+      tooltip: '更改 ${s.label} 的状态',
+      initialValue: value,
+      onSelected: (v) {
+        if (v != value) _save(() => w.setStatus(s.id, v));
+      },
+      itemBuilder: (_) => [
+        for (final v in _statuses) PopupMenuItem(value: v, child: Text(v)),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              value,
+              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+            ),
+            const Icon(Icons.arrow_drop_down, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _progress(String project, FlowWorkspace w) {
+    if (w.samples.isEmpty) return _addFirst(w);
+    final items = w.samples.where(
+      (s) => _status == '全部' || w.route(s.id).status == _status,
+    );
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final status in ['全部', ..._statuses])
+              ChoiceChip(
+                label: Text(
+                  '$status · ${status == '全部' ? w.samples.length : w.samples.where((s) => w.route(s.id).status == status).length}',
+                ),
+                selected: status == _status,
+                onSelected: (_) => setState(() => _status = status),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (items.isEmpty) Text('当前项目没有「$_status」样品。'),
+        for (final s in items)
+          Card(
+            child: ListTile(
+              title: Text(_identity(w, s)),
+              subtitle: _Meter(route: w.route(s.id)),
+              trailing: _statusMenu(w, s),
+              onTap: () => _open(project, s),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _Meter extends StatelessWidget {
+  const _Meter({required this.route});
+  final SampleRoute route;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = route.plan;
+    final issues = route.events.where(route.issue).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: [
+        if (p != null) ...[
+          Text(
+            '${p.name} · 阶段 ${route.stageCount}/${p.stages.length} · 步骤 ${route.doneCount}/${p.tasks.length}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          LinearProgressIndicator(
+            value: route.doneCount / p.tasks.length,
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ],
+        Text(
+          route.status == '进行中' && route.next != null
+              ? '下一步 · ${route.nextLabel}'
+              : route.nextLabel,
+        ),
+        if (issues > 0)
+          Text(
+            '$issues 处异常待处理',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    );
+  }
+}
+
+class _SampleCard extends StatefulWidget {
+  const _SampleCard({
+    super.key,
+    required this.store,
+    required this.sample,
+    required this.title,
+    required this.route,
+    required this.position,
+    required this.onOpen,
+    required this.onToggle,
+    required this.status,
+    required this.preview,
+  });
+  final LabStore store;
+  final LabSample sample;
+  final String title;
+  final SampleRoute route;
+  final int position;
+  final VoidCallback onOpen, onToggle;
+  final Widget status;
+  final Widget? preview;
+
+  @override
+  State<_SampleCard> createState() => _SampleCardState();
+}
+
+class _SampleCardState extends State<_SampleCard> {
+  bool _busy = false;
+  late var _cover = widget.store.sampleCover(widget.sample.id);
+
+  Future<void> _editCover(bool remove) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    HarmonyCapture? capture;
+    try {
+      String? path;
+      if (!remove) {
+        switch (LabPlatform.current) {
+          case LabPlatform.harmony:
+            capture = await HarmonyCapture.pick(gallery: true);
+            path = capture?.files.first.path;
+          case LabPlatform.android:
+            path = (await ImagePicker().pickImage(
+              source: ImageSource.gallery,
+            ))?.path;
+          default:
+            path = (await FileSelectorPlatform.instance.openFile(
+              acceptedTypeGroups: const [
+                XTypeGroup(
+                  label: '样品图片',
+                  extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif'],
+                ),
+              ],
+              confirmButtonText: '设为封面',
+            ))?.path;
+        }
+        if (path == null) return;
+      }
+      final image = path == null ? null : await sampleCoverPng(File(path));
+      if (!mounted) return;
+      widget.store.setSampleCover(widget.sample.id, image);
+      _cover = image;
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法保存样品封面，请检查图片和本机存储。')));
+    } finally {
+      await capture?.release();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const colors = [
+      [Color(0xff064a46), Color(0xff159b83)],
+      [Color(0xff263963), Color(0xff6879bd)],
+      [Color(0xff10415c), Color(0xff3b97a3)],
+      [Color(0xff483368), Color(0xff936cb5)],
+    ];
+    final metadata = _metadata(widget.sample);
+    final placeholder = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: colors[widget.position % colors.length],
+        ),
+      ),
+      child: const Center(child: FittedBox(child: WaferArt())),
+    );
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            onTap: widget.onOpen,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 112,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (_cover == null)
+                        placeholder
+                      else
+                        Image.memory(
+                          _cover!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => placeholder,
+                        ),
+                      Positioned(
+                        right: 9,
+                        top: 9,
+                        child: Material(
+                          color: Theme.of(context).colorScheme.surface,
+                          shape: const CircleBorder(),
+                          child: _cover == null
+                              ? IconButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _editCover(false),
+                                  tooltip: '设置封面',
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                  ),
+                                )
+                              : PopupMenuButton<bool>(
+                                  enabled: !_busy,
+                                  tooltip: '编辑封面',
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                  ),
+                                  onSelected: _editCover,
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: false,
+                                      child: Text('更换封面'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: true,
+                                      child: Text('移除封面'),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              widget.title,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ),
+                          widget.status,
+                        ],
+                      ),
+                      if (metadata.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            metadata,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      _Meter(route: widget.route),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                TextButton(onPressed: widget.onOpen, child: const Text('查看记录')),
+                TextButton.icon(
+                  onPressed: widget.onToggle,
+                  iconAlignment: IconAlignment.end,
+                  icon: Icon(
+                    widget.preview != null
+                        ? Icons.expand_less
+                        : Icons.expand_more,
+                  ),
+                  label: Text(widget.preview != null ? '收起工艺' : '展开工艺'),
+                ),
+              ],
+            ),
+          ),
+          if (widget.preview != null) widget.preview!,
+        ],
+      ),
+    );
+  }
+}

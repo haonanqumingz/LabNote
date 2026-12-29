@@ -1,7 +1,10 @@
 package org.labnote.labnote
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -12,6 +15,7 @@ class MainActivity : FlutterActivity() {
     private val requestCode = 27841
     private var pending: MethodChannel.Result? = null
     private var export: File? = null
+    private var replacing = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -28,7 +32,7 @@ class MainActivity : FlutterActivity() {
                 }
                 try {
                     val file = when (call.method) {
-                        "save", "saveReport" -> File(call.arguments as String).canonicalFile.also {
+                        "save", "saveReport", "replaceReport" -> File(call.arguments as String).canonicalFile.also {
                             require(it.path.startsWith(cacheDir.canonicalPath + File.separator)
                                     && it.isFile)
                             if (call.method == "save") {
@@ -43,7 +47,11 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                     }
-                    val intent = if (file == null) {
+                    val replace = call.method == "replaceReport"
+                    val intent = if (replace) {
+                        Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    } else if (file == null) {
                         Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
                     } else {
                         val type = when (file.extension) {
@@ -55,6 +63,7 @@ class MainActivity : FlutterActivity() {
                             .putExtra(Intent.EXTRA_TITLE, file.name)
                     }
                     export = file
+                    replacing = replace
                     pending = result
                     startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE), requestCode)
                 } catch (e: Exception) {
@@ -73,11 +82,17 @@ class MainActivity : FlutterActivity() {
         }
         val result = pending ?: return
         val file = export
+        val replace = replacing
+        replacing = false
         pending = null
         export = null
         val uri = intent?.data
         if (code != Activity.RESULT_OK || uri == null) {
             result.success(null)
+            return
+        }
+        if (replace && file != null) {
+            confirmReplacement(file, uri, result)
             return
         }
         // Only transfer the document the user selected, without storage permissions.
@@ -102,5 +117,74 @@ class MainActivity : FlutterActivity() {
                 runOnUiThread { result.error("document", "请检查所选文件、目录权限及剩余空间。", null) }
             }
         }.start()
+    }
+
+    private fun confirmReplacement(file: File, uri: Uri, result: MethodChannel.Result) {
+        val name = try {
+            require(uri.scheme == "content")
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        } catch (_: Exception) { null }
+        if (name == null || !name.endsWith("." + file.extension, ignoreCase = true)) {
+            result.error("document", "请选取已有的 .${file.extension} 文件。", null)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("覆盖已有文件？")
+            .setMessage("将用 ${file.name} 的内容替换「$name」。文件中手动修改的内容也会被替换。")
+            .setOnCancelListener { result.success(null) }
+            .setNegativeButton("取消") { _, _ -> result.success(null) }
+            .setPositiveButton("确认覆盖") { _, _ ->
+                Thread {
+                    val error = replaceDocument(uri, file)
+                    runOnUiThread {
+                        if (error == null) result.success(name)
+                        else result.error("document", error, null)
+                    }
+                }.start()
+            }.show()
+    }
+
+    // Document providers need not expose a filesystem path or an atomic rename.
+    private fun replaceDocument(uri: Uri, file: File): String? {
+        var started = false
+        fun write(source: File) {
+            val output = contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
+            started = true
+            output.use { out ->
+                source.inputStream().use { input ->
+                    if (input.copyTo(out) != source.length()) throw IOException()
+                }
+            }
+            // Some providers defer errors until close. Check the stored length
+            // before discarding the local recovery copy.
+            val stored = contentResolver.openAssetFileDescriptor(uri, "r") ?: throw IOException()
+            stored.use { if (it.length >= 0 && it.length != source.length()) throw IOException() }
+        }
+        var keep = false
+        val original = try {
+            File.createTempFile("labnote-original-", "." + file.extension, filesDir)
+        } catch (_: IOException) { return "空间不足，未覆盖文件。" }
+        try {
+            val input = contentResolver.openInputStream(uri) ?: throw IOException()
+            input.use { src -> original.outputStream().use { src.copyTo(it) } }
+            try {
+                write(file)
+            } catch (_: Exception) {
+                if (!started) return "无法写入，请检查所选文件的权限。"
+                try {
+                    write(original)
+                } catch (_: Exception) {
+                    keep = true
+                    return "覆盖失败，无法确认恢复结果。原件副本保存在应用目录 ${original.name}，请勿卸载应用。"
+                }
+                return "覆盖失败，已还原原文件。请检查剩余空间。"
+            }
+            return null
+        } catch (_: Exception) {
+            return "无法读取原文件，已取消覆盖。"
+        } finally {
+            if (!keep) original.delete()
+        }
     }
 }

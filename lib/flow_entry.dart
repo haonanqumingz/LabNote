@@ -1,0 +1,743 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+
+import 'lab_platform.dart';
+import 'media.dart' show pickFlowPhotos, previewFile;
+import 'model.dart';
+
+/// Compose a process (or note) and its per-sample readings. The caller binds the
+/// returned steps to the plan and saves them together in a single revision.
+Future<List<LabStep>?> composeFlowEntry(
+  BuildContext context,
+  LabStore store, {
+  required List<LabSample> samples,
+  required String sampleId,
+  String project = '',
+  String stage = '',
+  String task = '',
+  String taskId = '',
+  String hint = '',
+  bool noteOnly = false,
+  bool repair = false,
+  LabStep? previous,
+}) {
+  if (!samples.any((s) => s.id == sampleId)) {
+    throw const FormatException('当前样品已不在可记录的范围内，请重新选择。');
+  }
+  final editor = _Entry(
+    store: store,
+    samples: samples,
+    sampleId: sampleId,
+    project: project,
+    stage: stage,
+    task: task,
+    hint: hint,
+    noteOnly: noteOnly,
+    repair: repair,
+    previous: previous,
+    draftKey:
+        'flow.' +
+        jsonEncode([
+          project,
+          sampleId,
+          taskId.isNotEmpty ? taskId : [stage, task],
+          noteOnly,
+          repair,
+        ]),
+  );
+  if (MediaQuery.sizeOf(context).width < 620) {
+    return showModalBottomSheet<List<LabStep>>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      enableDrag: false,
+      isDismissible: false,
+      builder: (c) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
+        child: editor,
+      ),
+    );
+  }
+  return showDialog<List<LabStep>>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => Dialog(child: SizedBox(width: 570, child: editor)),
+  );
+}
+
+/// A dialog can close before an actual database write fails. Clear only the
+/// matching submission after the caller has successfully saved the record.
+void clearFlowEntryDraft(LabStore store, String stepId) {
+  for (final draft in store.drafts.entries) {
+    if (!draft.key.startsWith('flow.')) continue;
+    try {
+      final data = jsonDecode(draft.value);
+      if (data is Map && data['submitted'] == stepId) {
+        store.writeDraft(draft.key, null);
+        return;
+      }
+    } on FormatException {
+      // An unrelated unreadable draft must not prevent cleanup of this one.
+    }
+  }
+}
+
+class _Entry extends StatefulWidget {
+  final LabStore store;
+  final List<LabSample> samples;
+  final String sampleId, project, stage, task, hint, draftKey;
+  final bool noteOnly, repair;
+  final LabStep? previous;
+  const _Entry({
+    required this.store,
+    required this.samples,
+    required this.sampleId,
+    required this.project,
+    required this.stage,
+    required this.task,
+    required this.hint,
+    required this.noteOnly,
+    required this.repair,
+    required this.previous,
+    required this.draftKey,
+  });
+
+  @override
+  State<_Entry> createState() => _EntryState();
+}
+
+class _EntryState extends State<_Entry> {
+  final _fields = <String, TextEditingController>{};
+  final _chosen = <String>{};
+  final _files = <String>{};
+  DateTime? _time;
+  String? _error, _draftError;
+  bool _warning = false, _busy = false, _hasDraft = false, _restored = false;
+  bool _readingsOpen = false;
+  String get _action => widget.noteOnly
+      ? '现场随记'
+      : widget.repair
+      ? '补救工艺'
+      : widget.previous != null
+      ? '记录重做步骤'
+      : '记录工艺';
+  late final String _origin = [
+    widget.project,
+    widget.samples.firstWhere((s) => s.id == widget.sampleId).label,
+    widget.stage,
+    widget.task,
+    _action,
+  ].where((v) => v.isNotEmpty).join(' · ');
+
+  TextEditingController _field(String key) =>
+      _fields.putIfAbsent(key, () => TextEditingController());
+  String _value(String key) => _fields[key]?.text.trim() ?? '';
+  List<LabSample> get _samples =>
+      widget.samples.where((s) => _chosen.contains(s.id)).toList();
+  bool get _hasReading => [
+    'metric',
+    'unit',
+    'point',
+    'method',
+    ..._chosen,
+  ].any((key) => _value(key).isNotEmpty);
+
+  @override
+  void initState() {
+    super.initState();
+    _chosen.add(widget.sampleId);
+    final raw = widget.store.readDraft(widget.draftKey);
+    if (raw == null) return;
+    try {
+      final draft = jsonDecode(raw) as Map;
+      // The app could have exited after saving but before clearing the draft.
+      final submitted = draft['submitted'];
+      if (submitted != null &&
+          widget.store.records.any(
+            (r) => r.allSteps.any((s) => s.id == submitted),
+          )) {
+        widget.store.writeDraft(widget.draftKey, null);
+        return;
+      }
+      final data = Map<String, String>.from(draft['text']);
+      final files = Set<String>.from(draft['files']);
+      for (final file in files) {
+        widget.store.mediaPath(file);
+      }
+      final ids = Set<String>.from(draft['samples']);
+      _time = DateTime.tryParse(draft['time'] ?? '')?.toLocal();
+      _warning = draft['warning'] == true;
+      _chosen.addAll(widget.samples.map((s) => s.id).where(ids.contains));
+      if (!_chosen.containsAll(ids)) {
+        _error = '部分样品已不适用，请核对本次记录的样品。';
+      }
+      _files.addAll(files);
+      for (final entry in data.entries) {
+        _field(entry.key).text = entry.value;
+      }
+      _readingsOpen = _hasReading;
+      _hasDraft = _restored = true;
+    } catch (_) {
+      _draftError = '原草稿无法读取，已保留原文。';
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final field in _fields.values) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  void _draft([String? submitted]) {
+    if (_draftError != null && !_hasDraft) return;
+    _hasDraft = true;
+    try {
+      widget.store.writeDraft(
+        widget.draftKey,
+        jsonEncode({
+          'origin': _origin,
+          'labels': {for (final s in _samples) s.id: s.label},
+          'text': {
+            for (final e in _fields.entries)
+              if (e.value.text.isNotEmpty) e.key: e.value.text,
+          },
+          'samples': _chosen.toList(),
+          'time': _time?.toUtc().toIso8601String(),
+          'warning': _warning,
+          'files': _files.toList(),
+          if (submitted != null) 'submitted': submitted,
+        }),
+      );
+      _draftError = null;
+    } catch (_) {
+      _draftError = '本机草稿写入失败，请先保存记录或检查存储空间。';
+    }
+  }
+
+  void _change(VoidCallback mutation) => setState(() {
+    _error = null;
+    mutation();
+    _draft();
+  });
+
+  Future<void> _discard() async {
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('放弃本次记录？'),
+        content: const Text('这份本机草稿将被删除，已保存的记录不受影响。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('继续填写'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('放弃草稿'),
+          ),
+        ],
+      ),
+    );
+    if (discard != true || !mounted) return;
+    try {
+      widget.store.writeDraft(widget.draftKey, null);
+      Navigator.pop(context);
+    } catch (_) {
+      setState(() => _error = '清除草稿失败，请稍后重试。');
+    }
+  }
+
+  Future<void> _pickTime() async {
+    FocusScope.of(context).unfocus();
+    final now = DateTime.now();
+    final current = _time ?? now;
+    final day = await showDatePicker(
+      context: context,
+      initialDate: current,
+      firstDate: DateTime(1900),
+      lastDate: current.isAfter(now) ? current : now,
+      helpText: '实际日期',
+    );
+    if (!mounted || day == null) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(current),
+      helpText: '实际时间',
+      builder: (c, child) => MediaQuery(
+        data: MediaQuery.of(c).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (!mounted || time == null) return;
+    _change(
+      () => _time = DateTime(
+        day.year,
+        day.month,
+        day.day,
+        time.hour,
+        time.minute,
+      ),
+    );
+  }
+
+  Future<void> _photos({bool camera = false}) async {
+    FocusScope.of(context).unfocus();
+    setState(() => _busy = true);
+    final android = LabPlatform.current == LabPlatform.android;
+    final empty = !_hasDraft;
+    try {
+      if (android) {
+        _draft();
+        if (_draftError != null) return;
+      }
+      await pickFlowPhotos(
+        widget.store,
+        widget.draftKey,
+        camera: camera,
+        onAdded: (name) {
+          if (mounted) _change(() => _files.add(name));
+        },
+      );
+      if (android && mounted && empty && _files.isEmpty) {
+        widget.store.writeDraft(widget.draftKey, null);
+        _hasDraft = false;
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = '无法添加照片，请检查文件和访问权限。$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  List<LabStep> _readings(DateTime time) {
+    if (!_hasReading) return [];
+    final metric = _value('metric'),
+        unit = _value('unit'),
+        point = _value('point'),
+        method = _value('method');
+    if (metric.isEmpty || unit.isEmpty) {
+      throw const FormatException('附加读数需要填写指标和单位。');
+    }
+    final next = <String, int>{};
+    for (final record in widget.store.records) {
+      if (widget.project.isNotEmpty && record.project != widget.project)
+        continue;
+      for (final step in record.steps) {
+        final r = step.reading;
+        if (r != null &&
+            r.metric == metric &&
+            r.point == point &&
+            r.method == method) {
+          final id = step.sampleIds.single;
+          if (r.repeat >= (next[id] ?? 1)) next[id] = r.repeat + 1;
+        }
+      }
+    }
+    return _samples.map((s) {
+      final raw = _value(s.id);
+      if (double.tryParse(raw)?.isFinite != true) {
+        throw FormatException('请填写 ' + s.label + ' 的有效读数，零值请填 0。');
+      }
+      return LabStep(
+        kind: 'measurement',
+        title: metric,
+        time: time,
+        sampleIds: [s.id],
+        reading: LabReading(
+          metric: metric,
+          unit: unit,
+          point: point,
+          method: method,
+          repeat: next[s.id] ?? 1,
+          value: raw,
+        ),
+      );
+    }).toList();
+  }
+
+  Future<void> _save({bool asNote = false}) async {
+    FocusScope.of(context).unfocus();
+    setState(() => _busy = true);
+    try {
+      final note = widget.noteOnly || asNote;
+      final title = widget.task.isEmpty || widget.repair
+          ? _value('title')
+          : widget.task;
+      final actual = _value('actual'), text = _value('note');
+      final time = _time ?? DateTime.now();
+      if (time.isAfter(DateTime.now())) {
+        throw const FormatException('实际时间不能晚于现在。');
+      }
+      if (!note && title.isEmpty) throw const FormatException('请填写工艺名称。');
+      if (asNote && _hasReading) {
+        throw const FormatException('附加读数需随工艺保存，请先清空读数再改存为随记。');
+      }
+      final readings = note ? <LabStep>[] : _readings(time);
+      if (actual.isEmpty &&
+          text.isEmpty &&
+          readings.isEmpty &&
+          _files.isEmpty) {
+        throw FormatException(note ? '请填写随记或添加照片。' : '请填写实际参数或本次完成情况。');
+      }
+      for (final file in _files) {
+        if (!await widget.store.mediaIsValid(file)) {
+          throw const FormatException('照片丢失或损坏，请重新添加或移除该照片。');
+        }
+      }
+      if (!mounted) return;
+      final first = LabStep(
+        title: note ? (title.isEmpty ? '现场随记' : '$title · 随记') : title,
+        kind: note ? 'note' : 'process',
+        note: text,
+        time: time,
+        sampleIds: _chosen.toList(),
+        files: _files.toList(),
+        fields: {
+          if (actual.isNotEmpty) '实际参数': actual,
+          if (_warning) '异常': '待处理',
+        },
+      );
+      _draft(first.id);
+      Navigator.pop(context, [first, ...readings]);
+    } on FormatException catch (e) {
+      if (mounted)
+        setState(() {
+          _error = e.message;
+          _busy = false;
+        });
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          _error = '请检查记录后重试。$e';
+          _busy = false;
+        });
+    }
+  }
+
+  Widget _input(
+    String key,
+    String label, {
+    String? hint,
+    int lines = 1,
+    bool number = false,
+  }) {
+    return TextField(
+      key: ValueKey('flow-$key'),
+      controller: _field(key),
+      minLines: lines,
+      maxLines: lines == 1 ? 1 : lines + 3,
+      keyboardType: number
+          ? const TextInputType.numberWithOptions(signed: true, decimal: true)
+          : null,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        border: const OutlineInputBorder(),
+        alignLabelWithHint: true,
+      ),
+      onChanged: (_) => _change(() {}),
+    );
+  }
+
+  Widget _owners() {
+    final all = _chosen.length == widget.samples.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: Text('适用样品')),
+            if (widget.samples.length > 1)
+              TextButton(
+                onPressed: () => _change(() {
+                  if (all) {
+                    _chosen.retainAll([widget.sampleId]);
+                  } else {
+                    _chosen.addAll(widget.samples.map((s) => s.id));
+                  }
+                }),
+                child: Text(all ? '仅当前样品' : '全选'),
+              ),
+          ],
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final s in widget.samples)
+              FilterChip(
+                label: Text(s.label, overflow: TextOverflow.ellipsis),
+                tooltip: s.id == widget.sampleId ? '当前样品' : s.label,
+                selected: _chosen.contains(s.id),
+                onSelected: s.id == widget.sampleId
+                    ? null
+                    : (v) => _change(() {
+                        if (v) {
+                          _chosen.add(s.id);
+                        } else {
+                          _chosen.remove(s.id);
+                        }
+                      }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _readingFields() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.straighten_outlined),
+        title: Text(_hasReading ? '附加读数' : '附加读数（选填）'),
+        trailing: Icon(_readingsOpen ? Icons.expand_less : Icons.expand_more),
+        onTap: () => setState(() => _readingsOpen = !_readingsOpen),
+      ),
+      if (_readingsOpen)
+        Column(
+          spacing: 12,
+          children: [
+            Row(
+              spacing: 10,
+              children: [
+                Expanded(flex: 3, child: _input('metric', '指标', hint: '如膜厚')),
+                Expanded(flex: 2, child: _input('unit', '单位', hint: '如 nm')),
+              ],
+            ),
+            for (final s in _samples)
+              _input(s.id, s.label + ' · 读数', number: true),
+            _input('point', '测点或位置（选填）', hint: '如中心'),
+            _input('method', '测量方法（选填）', hint: '如台阶仪'),
+          ],
+        ),
+    ],
+  );
+
+  Widget _photoFields() => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      if (LabPlatform.current.mobile)
+        OutlinedButton.icon(
+          onPressed: () => _photos(camera: true),
+          icon: const Icon(Icons.camera_alt_outlined),
+          label: const Text('拍照'),
+        ),
+      OutlinedButton.icon(
+        onPressed: _photos,
+        icon: const Icon(Icons.add_photo_alternate_outlined),
+        label: const Text('添加照片'),
+      ),
+      for (final file in _files)
+        SizedBox(
+          width: 96,
+          height: 80,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              InkWell(
+                onTap: () => previewFile(context, widget.store, file),
+                child: Image.file(
+                  widget.store.mediaFile(file),
+                  semanticLabel: '预览照片',
+                  fit: BoxFit.cover,
+                  cacheWidth: 260,
+                  errorBuilder: (_, _, _) =>
+                      const Icon(Icons.broken_image_outlined),
+                ),
+              ),
+              Align(
+                alignment: Alignment.topRight,
+                child: IconButton.filledTonal(
+                  tooltip: '移除照片',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => _change(() => _files.remove(file)),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final previous = widget.previous?.fields['实际参数'] ?? '';
+    final time = _time;
+    final error = _error ?? _draftError;
+    return PopScope(
+      canPop: !_busy && _draftError == null,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: IgnorePointer(
+                    ignoring: _busy,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 12,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _action,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ),
+                            if (_hasDraft || _draftError != null)
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline),
+                                tooltip: '放弃草稿',
+                                onPressed: _discard,
+                              ),
+                          ],
+                        ),
+                        if (_restored) const Text('已恢复上次未保存的本机草稿，请核对后保存。'),
+                        if (widget.project.isNotEmpty ||
+                            widget.stage.isNotEmpty ||
+                            widget.task.isNotEmpty)
+                          Text(
+                            [
+                              widget.project,
+                              widget.stage,
+                              widget.task,
+                            ].where((s) => s.isNotEmpty).join('  ›  '),
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        if (widget.hint.isNotEmpty)
+                          Text('计划要求 · ' + widget.hint),
+                        _owners(),
+                        if (widget.noteOnly)
+                          const Text('随记只追加履历，不推进工艺进度。')
+                        else ...[
+                          if (widget.task.isEmpty || widget.repair)
+                            _input('title', '工艺名称', hint: '如匀胶、去胶清洗'),
+                          if (widget.repair) ...[
+                            Wrap(
+                              spacing: 6,
+                              children: [
+                                for (final name in ['去胶清洗', '去胶', '表面检查'])
+                                  ActionChip(
+                                    label: Text(name),
+                                    onPressed: () => _change(
+                                      () => _field('title').text = name,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const Text('补救工艺按实际时间追加，保留下一步返工任务。'),
+                          ],
+                          if (previous.isNotEmpty) ...[
+                            Text('上次 · $previous'),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: () => _change(
+                                  () => _field('actual').text = previous,
+                                ),
+                                icon: const Icon(Icons.content_copy, size: 18),
+                                label: const Text('带入上次参数'),
+                              ),
+                            ),
+                          ],
+                          _input(
+                            'actual',
+                            '实际参数或完成情况',
+                            hint: '填写实际值或操作结果',
+                            lines: 2,
+                          ),
+                          _readingFields(),
+                        ],
+                        _input(
+                          'note',
+                          widget.noteOnly ? '随记内容' : '备注（选填）',
+                          hint: '记录现象、备注或补充说明',
+                          lines: widget.noteOnly ? 4 : 2,
+                        ),
+                        _photoFields(),
+                        CheckboxListTile(
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('发现异常，稍后处理'),
+                          value: _warning,
+                          onChanged: (v) => _change(() => _warning = v == true),
+                        ),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.schedule),
+                          title: const Text('实际时间'),
+                          subtitle: Text(
+                            time == null
+                                ? '保存时自动记录'
+                                : time.toString().substring(0, 16),
+                          ),
+                          onTap: _pickTime,
+                          trailing: time == null
+                              ? const Icon(Icons.chevron_right)
+                              : IconButton(
+                                  tooltip: '还原时间',
+                                  icon: const Icon(Icons.undo),
+                                  onPressed: () => _change(() => _time = null),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const Divider(),
+              if (error != null)
+                Text(
+                  error,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              if (_busy) const LinearProgressIndicator(),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 4,
+                children: [
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : _draftError != null
+                        ? _discard
+                        : () => Navigator.pop(context),
+                    child: Text(
+                      _draftError != null
+                          ? '放弃'
+                          : _hasDraft
+                          ? '保留草稿'
+                          : '取消',
+                    ),
+                  ),
+                  if (!widget.noteOnly)
+                    TextButton(
+                      onPressed: _busy ? null : () => _save(asNote: true),
+                      child: const Text('改存为随记'),
+                    ),
+                  FilledButton(
+                    onPressed: _busy ? null : _save,
+                    child: const Text('保存记录'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

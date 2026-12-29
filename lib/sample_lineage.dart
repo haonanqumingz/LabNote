@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'actions.dart' show editStep;
 import 'model.dart';
+import 'flow.dart';
 import 'record_search.dart';
 import 'sample_picker.dart' show chooseStepSamples;
+import 'sample_process.dart';
 
 String _date(DateTime value) =>
     value.toLocal().toIso8601String().substring(0, 10);
@@ -13,10 +15,12 @@ String _time(DateTime value) =>
 /// A search finds a physical sample. Its history includes all its experiments
 /// in the requested project, or across projects when no project is specified.
 class SampleProfile {
-  const SampleProfile(this.sample, this.records, this.details);
+  SampleProfile(this.sample, this.records, this.details, {this.full = false});
+  final bool full;
   final LabSample sample;
   final List<LabRecord> records;
   final String details;
+  late final process = processHistory(sample.id, records, full: full);
 
   String get latest =>
       '最近实验 · ' + records.first.title + ' · ' + _date(records.first.created);
@@ -29,6 +33,7 @@ class SampleProfile {
     final groups = <String, List<LabRecord>>{};
     final catalog = <String, LabSample>{};
     for (final r in store.records) {
+      if (isComparisonGroup(r)) continue;
       if (project != null && r.project != project) continue;
       for (final p in r.participants) {
         groups.putIfAbsent(p.id, () => []).add(r);

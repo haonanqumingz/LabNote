@@ -1,3 +1,4 @@
+import 'navigation.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:labnote/backup_page.dart';
 import 'package:labnote/device_files.dart';
 import 'package:labnote/lab_platform.dart';
 import 'package:labnote/main.dart';
+import 'package:labnote/mobile.dart';
 import 'package:labnote/model.dart';
 import 'package:labnote/report.dart';
 import 'package:path/path.dart' as p;
@@ -55,7 +57,9 @@ void main() {
     messenger.setMockMethodCallHandler(docs, (call) async {
       requested.add(call.method);
       if (call.method == 'open') return picked;
-      if (call.method != 'save' && call.method != 'saveReport')
+      if (call.method != 'save' &&
+          call.method != 'saveReport' &&
+          call.method != 'replaceReport')
         throw MissingPluginException();
       final file = File(call.arguments as String);
       expect(p.isWithin(cache.path, file.path), isTrue);
@@ -197,6 +201,118 @@ void main() {
         }
         expect(cache.listSync(), isEmpty);
       });
+      testWidgets(
+        'Phone previews, compares and exports one whole project sample',
+        (t) async {
+          final a = LabSample(label: 'A01');
+          final b = LabSample(label: 'A02');
+          final c = LabSample(label: 'A03');
+          await store.save(
+            LabRecord(
+              title: '其他项目',
+              project: '二期',
+              participants: [a],
+              steps: [LabStep(title: '其他项目记录')],
+            ),
+          );
+          await store.save(
+            LabRecord(
+              title: '共同实验',
+              project: '一期',
+              participants: [a, b, c],
+              steps: [
+                LabStep(title: '共同处理', sampleIds: [a.id, b.id]),
+                for (var i = 1; i <= 12; i++)
+                  for (final s in [a, b])
+                    LabStep(
+                      title: '步骤 $i',
+                      sampleIds: [s.id],
+                      fields: {'温度 (℃)': s == a ? '120' : '130'},
+                    ),
+                LabStep(title: '第二片备注', sampleIds: [b.id]),
+                LabStep(title: '共同处理', sampleIds: [c.id]),
+              ],
+            ),
+          );
+          t.view.physicalSize = const Size(320, 640);
+          t.view.devicePixelRatio = 1;
+          addTearDown(t.view.resetDevicePixelRatio);
+          addTearDown(t.view.resetPhysicalSize);
+          await t.pumpWidget(MaterialApp(home: MobileShell(store: store)));
+          Future<void> tap(Finder f) async {
+            if (f.hitTestable().evaluate().isEmpty) await t.ensureVisible(f);
+            await t.pumpAndSettle();
+            await t.tap(f);
+            await t.pumpAndSettle();
+            expect(t.takeException(), isNull);
+          }
+
+          await browseHistory(t);
+          await tap(find.byTooltip('切换项目'));
+          await tap(find.widgetWithText(CheckedPopupMenuItem<int>, '一期'));
+          await tap(find.byKey(ValueKey('process-toggle-${a.id}')));
+          expect(find.text('样品履历'), findsNothing);
+          expect(find.text('共 13 条'), findsOneWidget);
+          final list = find.descendant(
+            of: find.byKey(ValueKey(a.id)),
+            matching: find.byType(ListView),
+          );
+          expect(t.getSize(list).height, lessThanOrEqualTo(252));
+          await t.drag(list, const Offset(0, -1800));
+          await t.pumpAndSettle();
+          expect(find.text('步骤 12').hitTestable(), findsOneWidget);
+          await tap(find.text('对比样品'));
+          expect(find.text('样品工艺对比'), findsOneWidget);
+          expect(find.byType(Dialog), findsNothing);
+          expect(find.text('A01'), findsOneWidget);
+          expect(find.text('A02'), findsOneWidget);
+          expect(find.textContaining('120'), findsWidgets);
+          expect(find.textContaining('130'), findsWidgets);
+          await tap(find.text('添加样品'));
+          await tap(find.widgetWithText(CheckboxListTile, 'A03'));
+          await tap(find.text('添加（1）'));
+          expect(find.text('A03').hitTestable(), findsOneWidget);
+          expect(find.text('A01').hitTestable(), findsNothing);
+          await t.drag(find.text('A03'), const Offset(320, 0));
+          await t.pumpAndSettle();
+          expect(find.text('A01').hitTestable(), findsOneWidget);
+          await t.binding.handlePopRoute();
+          await t.pumpAndSettle();
+          expect(find.text('步骤 12').hitTestable(), findsOneWidget);
+          for (final ext in ['CSV', 'HTML']) {
+            await tap(find.text('导出工艺'));
+            await tap(find.textContaining(ext));
+            await waitFor(t, find.textContaining('工艺已导出到所选位置'));
+            final file = exports.remove('saveReport')!;
+            expect(p.extension(file.path), '.${ext.toLowerCase()}');
+            final text = file.readAsStringSync();
+            for (final item in ['共同处理', '步骤 12', '120']) {
+              expect(text, contains(item));
+            }
+            for (final item in ['其他项目记录', '第二片备注', 'A02']) {
+              expect(text, isNot(contains(item)));
+            }
+            expect(cache.listSync(), isEmpty);
+            await t.pump(const Duration(seconds: 6));
+            await t.pumpAndSettle();
+          }
+          if (platform == LabPlatform.android) {
+            await tap(find.text('导出工艺'));
+            await tap(find.text('覆盖已有参数表'));
+            await waitFor(t, find.textContaining('工艺已导出到所选位置'));
+            expect(
+              exports['replaceReport']!.readAsStringSync(),
+              contains('步骤 12'),
+            );
+            expect(cache.listSync(), isEmpty);
+          }
+          await tap(find.text('A01'));
+          expect(find.text('样品履历'), findsOneWidget);
+          expect(find.text('导出工艺'), findsOneWidget);
+          expect(find.text('其他项目'), findsNothing);
+          await t.pumpWidget(const SizedBox());
+        },
+      );
       testWidgets('Mobile home, camera choices and manual pairing fallback', (
         t,
       ) async {
@@ -216,14 +332,16 @@ void main() {
           await t.tap(find.text('稍后'));
           await t.pumpAndSettle();
         }
-        expect(find.text('随记'), findsOneWidget);
+        await openCurrent(t);
+        expect(find.text('记一步'), findsOneWidget);
         expect(find.text('语音'), findsOneWidget);
         await t.tap(find.text('拍照'));
         await t.pumpAndSettle();
         expect(find.text('从相册选择'), findsOneWidget);
         await t.binding.handlePopRoute();
         await t.pumpAndSettle();
-        await t.tap(find.text('同步').first);
+        await pressNav(t, find.byTooltip('实验操作'));
+        await t.tap(find.text('设备同步'));
         await waitFor(t, find.text('手动配对'));
         expect(find.text('扫描电脑配对码'), findsOneWidget);
         if (platform == LabPlatform.harmony) {

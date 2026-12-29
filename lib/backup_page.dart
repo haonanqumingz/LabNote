@@ -72,8 +72,8 @@ class _HarmonyInvite extends StatelessWidget {
                   Text('试用步骤', style: heading),
                   const SizedBox(height: 8),
                   const Text(
-                    '1. 点「新实验」，填写虚构的实验名和样品编号。\n'
-                    '2. 添加一条「随记」，试拍一张空白纸。重新打开应用，核对记录和照片是否在原实验中。\n'
+                    '1. 点「新建项目」，创建测试项目并添加虚构样品。\n'
+                    '2. 打开样品写一条「随记」，试拍一张空白纸。重新打开应用，核对记录和照片是否在原样品中。\n'
                     '3. 回到「备份与恢复」，导出并校验新的 .labnote 文件。',
                   ),
                   const SizedBox(height: 20),
