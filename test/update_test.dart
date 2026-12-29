@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -44,9 +45,65 @@ class _Cache extends PathProviderPlatform {
   Future<String?> getTemporaryPath() async => folder.path;
 }
 
+class _Headers extends Fake implements HttpHeaders {
+  @override
+  ContentType? contentType;
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+  @override
+  String? value(String name) => 'https://github.com/unexpected';
+}
+
+class _Response extends StreamView<List<int>> implements HttpClientResponse {
+  _Response(List<int> body, {this.statusCode = 200})
+    : contentLength = body.length,
+      super(Stream.value(body));
+  @override
+  final int statusCode, contentLength;
+  @override
+  final headers = _Headers();
+  @override
+  bool get isRedirect => statusCode == 302;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _Request extends Fake implements HttpClientRequest {
+  _Request(this.response);
+  final _Response response;
+  @override
+  final headers = _Headers();
+  @override
+  bool followRedirects = true;
+  @override
+  Future<HttpClientResponse> close() async {
+    expect(followRedirects, isFalse);
+    return response;
+  }
+}
+
+class _Http extends Fake implements HttpClient {
+  final urls = <Uri>[];
+  late _Response response;
+  @override
+  Duration? connectionTimeout;
+  @override
+  String? userAgent;
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    urls.add(url);
+    return _Request(response);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
 class _Updates extends GitHubUpdates {
   int downloads = 0;
   bool offline = false;
+  bool interruptDownload = false;
+  final sources = <bool>[];
   @override
   Future<ReleaseUpdate?> check({
     required String installed,
@@ -60,14 +117,66 @@ class _Updates extends GitHubUpdates {
   Future<File> download(
     ReleaseUpdate release,
     Directory folder,
-    void Function(int) progress,
-  ) {
+    void Function(int) progress, {
+    bool mirror = false,
+  }) {
+    sources.add(mirror);
     downloads++;
+    if (interruptDownload) {
+      return release.save(
+        Stream<List<int>>.error(const SocketException('offline')),
+        folder,
+        progress,
+      );
+    }
     return release.save(Stream.value(_bytes), folder, progress);
   }
 }
 
 void main() {
+  test('两端备用下载只请求指定的公开文件，拒绝跳转、错误页面和损坏的安装包', () async {
+    final http = _Http();
+    final client = HttpOverrides.runZoned(
+      GitHubUpdates.new,
+      createHttpClient: (_) => http,
+    );
+    addTearDown(client.close);
+    final folder = await Directory.systemTemp.createTemp('labnote-routes-');
+    addTearDown(() => folder.delete(recursive: true));
+    for (final android in [true, false]) {
+      final r = _parse(_release(), android: android)!;
+      final mirror = Uri.parse('https://gh-proxy.com/${r.url}');
+      for (final response in [
+        _Response([], statusCode: 302),
+        _Response(_bytes)..headers.contentType = ContentType.html,
+        _Response([1, 2]),
+        _Response([1, 2, 0]),
+      ]) {
+        http.urls.clear();
+        http.response = response;
+        await expectLater(
+          client.download(r, folder, (_) {}, mirror: true),
+          throwsA(anyOf(isA<FormatException>(), isA<HttpException>())),
+        );
+        expect(http.urls, [mirror]);
+        expect(folder.listSync(), isEmpty);
+      }
+      for (final alternate in [false, true]) {
+        http.urls.clear();
+        http.response = _Response(_bytes);
+        final file = await client.download(
+          r,
+          folder,
+          (_) {},
+          mirror: alternate,
+        );
+        expect(http.urls, [alternate ? mirror : r.url]);
+        expect(await r.verifies(file), isTrue);
+        await file.delete();
+      }
+    }
+  });
+
   test(
     'v1.4 can find this build and this build can still select a later release',
     () {
@@ -175,6 +284,55 @@ void main() {
       expect(await update.verifies(file), isFalse);
     },
   );
+
+  testWidgets('版本信息成功、直连下载中断时可以明确选择备用下载', (t) async {
+    final original = PathProviderPlatform.instance;
+    final folder = Directory.systemTemp.createTempSync('labnote-mirror-ui-');
+    PathProviderPlatform.instance = _Cache(folder);
+    LabPlatform.debugOverride = LabPlatform.android;
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 620);
+    addTearDown(() {
+      LabPlatform.debugOverride = null;
+      PathProviderPlatform.instance = original;
+      folder.deleteSync(recursive: true);
+      t.view.reset();
+    });
+    final client = _Updates()..interruptDownload = true;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: UpdateDialog(client: client)),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> press(String action, String expected) async {
+      await t.tap(find.text(action));
+      for (
+        var i = 0;
+        i < 100 && find.textContaining(expected).evaluate().isEmpty;
+        i++
+      ) {
+        await t.pump(const Duration(milliseconds: 30));
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await t.pumpAndSettle();
+    }
+
+    await press('下载更新', '复制发布页链接');
+    expect(client.downloads, 1);
+    expect(find.text('备用下载'), findsOneWidget);
+    expect(find.textContaining('gh-proxy.com'), findsWidgets);
+    expect(find.text('安装更新'), findsNothing);
+    client.interruptDownload = false;
+    await press('备用下载', '安装包已校验');
+    expect(client.downloads, 2);
+    expect(client.sources, [false, true]);
+    expect(find.text('安装更新'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'Android asks before downloading and before the system install request',

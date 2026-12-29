@@ -2,29 +2,37 @@
 
 在实验室用 Android 手机记录工艺、拍照和录音，回到办公室用 Windows 电脑整理原始数据、比较样品、导出报告。两端都能离线使用，回到同一局域网后再同步，无需注册账号或搭建常驻服务器。
 
-[在线使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.7/LabNote-2.0.7-Manual.html) · [更新说明与文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v2.0.7) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
+[在线使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Manual.html) · [更新说明与文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v2.0.8) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
 
 ## 下载安装
 
-| 平台 | v2.0.7 正式版 | 安装方法 |
-| --- | --- | --- |
-| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.7/LabNote-2.0.7-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |
-| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.7/LabNote-2.0.7-Windows-x64.zip) | 退出旧版，完整解压到新目录，打开 `Windows` 文件夹中的 `LabNote.exe`。保留同目录的 DLL 和 `data` 文件夹。 |
+| 平台 | v2.0.8 正式版 | 备用下载（第三方） | 安装方法 |
+| --- | --- | --- | --- |
+| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Android.apk) | [备用 APK](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |
+| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Windows-x64.zip) | [备用 ZIP](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Windows-x64.zip) | 退出旧版，完整解压到新目录，打开 `Windows` 文件夹中的 `LabNote.exe`。保留同目录的 DLL 和 `data` 文件夹。 |
 
 <details>
-<summary>手机扫码下载 Android v2.0.7</summary>
+<summary>手机扫码下载 Android v2.0.8</summary>
 
-![Android 安装包下载二维码](docs/screenshots/android-download.png)
+| GitHub 直连 | 备用下载（gh-proxy.com） |
+| --- | --- |
+| <img src="docs/screenshots/android-download.png" width="212" alt="GitHub 直连下载 APK"> | <img src="docs/screenshots/android-alternate.png" width="212" alt="通过第三方备用线路下载 APK"> |
 
-此码仅用于下载 APK。配对时请扫描自己电脑「设备同步」页面生成的一次性二维码。
+这两个码仅用于下载 APK。配对时请扫描自己电脑「设备同步」页面生成的一次性二维码。
 
 </details>
 
-**升级前请在手机和电脑上分别[备份并校验](#备份与换机)。** 建议两端都升级到 v2.0.7，核对原有项目、样品和附件后再同步。删除和恢复操作也会同步。
+**升级前请在手机和电脑上分别[备份并校验](#备份与换机)。** 建议两端都升级到 v2.0.8，核对原有项目、样品和附件后再同步。删除和恢复操作也会同步。
 
-已安装 v1.4.0 或 v2.0.6 的用户可直接用「检查更新」。Windows 入口在右上角，Android 入口在「我的」。检查更新只访问 GitHub，不上传实验记录。从 v1.x 升级时，首次启动会复制并核对旧实验库，请预留空间。v1.x 与 v2.x 无法互相同步。
+**旧版能查到更新却下不动？** v2.0.7 及更早版本可直接用上方备用链接升级到 v2.0.8。浏览器下载请自行核对 [GitHub 发布页的 SHA-256](https://github.com/haonanqumingz/LabNote/releases/tag/v2.0.8)，不一致请勿安装。从 v1.x 升级时，首次启动会复制并核对旧实验库，请预留空间。v1.x 与 v2.x 无法互相同步。
 
 HarmonyOS 暂时只提供[工程源码与验证说明](#鸿蒙开发与验证)，本次没有发布鸿蒙安装包。
+
+## v2.0.8 新增备用下载
+
+Windows 点右上角「检查更新」，Android 点「我的」→「检查更新」。发现新版后，可点「下载更新」直连 GitHub，或点「备用下载」通过第三方 gh-proxy.com 获取同一份公开安装包。只有主动选择备用线路时才会联系该服务，不上传实验数据。
+
+版本信息、文件大小和 SHA-256 均直接从 GitHub 获取。两条线路都会自动校验安装包，校验失败会停止安装。如果连版本信息都查不到，请更换网络或使用上方链接手动下载。
 
 ## v2.0.7 新增项目和样品管理
 

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 const _repo = 'haonanqumingz/LabNote';
 const releasePage = 'https://github.com/$_repo/releases/latest';
 const _latest = 'https://api.github.com/repos/$_repo/releases/latest';
+const mirrorHost = 'gh-proxy.com';
 
 class ReleaseUpdate {
   const ReleaseUpdate._(
@@ -22,6 +23,10 @@ class ReleaseUpdate {
 
   Uri get url =>
       Uri.https('github.com', '/$_repo/releases/download/v$version/$name');
+
+  // Only the public, validated asset URL is shared. Metadata, including
+  // the expected digest, always comes directly from GitHub.
+  Uri get mirrorUrl => Uri.parse('https://$mirrorHost/$url');
 
   static List<int> _parts(String version) {
     if (!RegExp(
@@ -133,18 +138,26 @@ class GitHubUpdates {
     ..userAgent = 'LabNote-Updater';
   void close() => _client.close(force: true);
 
-  Future<Stream<List<int>>> _get(Uri uri, {bool download = false}) async {
+  Future<Stream<List<int>>> _get(
+    Uri uri, {
+    ReleaseUpdate? release,
+    bool mirror = false,
+  }) async {
+    final download = release != null;
     for (var n = 0; n < 4; n++) {
+      final allowed = switch (release) {
+        null => uri.toString() == _latest,
+        _ when mirror => uri == release.mirrorUrl,
+        _ => const {
+          'github.com',
+          'release-assets.githubusercontent.com',
+          'objects.githubusercontent.com',
+        }.contains(uri.host),
+      };
       if (uri.scheme != 'https' ||
           uri.userInfo.isNotEmpty ||
           uri.port != 443 ||
-          !(download
-              ? const {
-                  'github.com',
-                  'release-assets.githubusercontent.com',
-                  'objects.githubusercontent.com',
-                }.contains(uri.host)
-              : uri.toString() == _latest)) {
+          !allowed) {
         throw const FormatException('更新地址不受信任，已停止连接。');
       }
       const timeout = Duration(seconds: 25);
@@ -155,11 +168,27 @@ class GitHubUpdates {
         download ? 'application/octet-stream' : 'application/vnd.github+json',
       );
       final response = await request.close().timeout(timeout);
-      if (response.statusCode == 200) return response.timeout(timeout);
+      if (response.statusCode == HttpStatus.ok) {
+        if (release != null) {
+          final type = response.headers.contentType?.mimeType;
+          if ((response.contentLength >= 0 &&
+                  response.contentLength != release.bytes) ||
+              type == 'text/html' ||
+              type == 'application/json') {
+            await response.listen(null).cancel();
+            throw const FormatException('下载内容与正式版安装包不符，已停止下载。请换一条线路。');
+          }
+        }
+        return response.timeout(timeout);
+      }
       final location = response.headers.value(HttpHeaders.locationHeader);
       await response.listen(null).cancel();
+      // Never follow redirects supplied by a third-party mirror.
+      if (mirror) throw const HttpException('备用线路暂时无法提供安装包。');
       if (response.statusCode == 403 || response.statusCode == 429) {
-        throw const FormatException('GitHub 暂时限制了请求，请稍后再试。');
+        throw FormatException(
+          download ? 'GitHub 暂时限制了下载，请稍后再试或选择备用下载。' : 'GitHub 暂时限制了请求，请稍后再试。',
+        );
       }
       if (!download || !response.isRedirect || location == null)
         throw const HttpException('GitHub 请求失败');
@@ -188,9 +217,14 @@ class GitHubUpdates {
   Future<File> download(
     ReleaseUpdate release,
     Directory destination,
-    void Function(int) progress,
-  ) async {
-    final stream = await _get(release.url, download: true);
+    void Function(int) progress, {
+    bool mirror = false,
+  }) async {
+    final stream = await _get(
+      mirror ? release.mirrorUrl : release.url,
+      release: release,
+      mirror: mirror,
+    );
     return release.save(stream, destination, progress);
   }
 }

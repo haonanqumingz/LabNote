@@ -16,7 +16,7 @@ part 'project_management.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '2.0.7';
+const labNoteVersion = '2.0.8';
 const notebookSchema = 7;
 
 String newLabId() => _id();

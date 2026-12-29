@@ -59,7 +59,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
               (android ? '更新时保留原应用，按系统提示覆盖安装。' : '将新版解压到下载文件夹，旧版程序和实验库会保留。');
   });
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    bool mirror = false,
+  }) async {
     setState(() {
       busy = true;
       failed = false;
@@ -77,7 +80,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
               ? '请检查剩余空间和文件夹权限。'
               : '请在下载文件夹中手动解压已校验的 ZIP。\n${archive!.path}',
         PlatformException() => e.message ?? '无法打开安装程序，请保留原应用。',
-        _ => '未能连接 GitHub。请检查网络后重试，或复制发布页链接在浏览器打开。',
+        _ when update == null => '无法从 GitHub 获取版本信息。请检查网络后重试，或复制发布页链接。',
+        _ when archive != null => '无法打开安装文件，请手动打开或稍后再试。',
+        _ when mirror => '备用线路下载中断。可以重试，或点「下载更新」使用 GitHub 直连。',
+        _ => '已找到新版，但 GitHub 直连下载失败。请试试「备用下载」。',
       };
     } finally {
       if (mounted)
@@ -88,9 +94,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
     }
   }
 
-  Future<void> _download() => _run(() async {
+  Future<void> _download({bool mirror = false}) => _run(() async {
     final release = update!;
-    message = '正在下载，完成后将核对文件大小和 SHA-256…';
+    message = mirror
+        ? '正在通过 $mirrorHost 下载，完成后将校验安装包…'
+        : '正在从 GitHub 下载，完成后将校验安装包…';
     final Directory folder;
     if (android) {
       folder = await Directory(
@@ -115,7 +123,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       if (mounted &&
           (progress == null || value - progress! >= 0.01 || value == 1))
         setState(() => progress = value);
-    });
+    }, mirror: mirror);
     if (!mounted) return;
     if (android) {
       message = '安装包已校验。点「安装更新」，在系统提示中确认。请勿卸载旧版。';
@@ -129,7 +137,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       message =
           '新版已准备好。打开文件夹，退出当前 LabNote 后双击新版 LabNote.exe。以后从这个目录启动。\n${exe!.parent.path}';
     }
-  });
+  }, mirror: mirror);
 
   Future<void> _install() => _run(() async {
     preparing = true;
@@ -160,6 +168,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     return PopScope(
       canPop: !preparing,
       child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         title: Text(release == null ? '检查更新' : '发现新版 v${release.version}'),
         scrollable: true,
         content: SizedBox(
@@ -185,7 +194,21 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     ? TextStyle(color: Theme.of(context).colorScheme.error)
                     : null,
               ),
+              if (!busy && release != null && archive == null) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => _download(mirror: true),
+                  icon: const Icon(Icons.alt_route, size: 18),
+                  label: const Text('备用下载'),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '「下载更新」直连 GitHub。备用下载由第三方 $mirrorHost 转发公开安装包。两条线路都按 GitHub 公布的大小和 SHA-256 校验。',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
               if (!busy &&
+                  !failed &&
                   release != null &&
                   archive == null &&
                   release.notes.isNotEmpty) ...[
@@ -194,7 +217,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
               ],
               const Divider(height: 28),
               Text(
-                '仅访问 GitHub 上的 LabNote 正式版，不上传实验数据。',
+                '从 GitHub 检查正式版，不上传实验数据。',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               if (failed)
@@ -224,7 +247,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
               onPressed: release == null
                   ? _check
                   : archive == null
-                  ? _download
+                  ? () => _download()
                   : _install,
               child: Text(
                 release == null
