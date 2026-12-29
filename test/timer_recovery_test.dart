@@ -61,7 +61,11 @@ void main() {
     (t) async {
       await mount(t);
       await openCurrent(t);
-      await tap(t, '计时');
+      expect(find.text('计时'), findsNothing);
+      // Simulate a timer already started in a previous version.
+      final sessions = TimerSessions();
+      sessions.open(t.element(find.byType(MobileShell)), store, store.current!);
+      await t.pumpAndSettle();
       await tap(t, '开始');
       expect(store.readDraft(key()), isNotNull);
       await reopen(t);

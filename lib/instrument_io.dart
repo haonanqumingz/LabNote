@@ -54,6 +54,10 @@ const _extensions = {
   '.xlsb',
   '.ods',
   '.pdf',
+  '.docx',
+  '.pptx',
+  '.md',
+  '.json',
   '.tif',
   '.tiff',
   '.jpg',
@@ -389,6 +393,28 @@ Future<InstrumentScan> copyInstrumentFiles(
     }
     rethrow;
   }
+}
+
+// Only local bindings supply paths. Recheck the chosen file before passing
+// it to Windows, including directory links and changes since the last import.
+Future<String> verifiedOriginalPath(
+  InstrumentScan scan,
+  ScannedFile? file,
+) async {
+  final folder = Directory(_absolute(scan.folder.path));
+  if (file == null) {
+    if (!await _folderExists(folder))
+      throw const FormatException('文件夹已移动，请重新定位。');
+    return folder.path;
+  }
+  if (!scan.files.contains(file)) throw const FormatException('文件不在本次关联清单中。');
+  final check = await checkInstrumentFiles(
+    InstrumentScan(folder: folder, files: [file]),
+  );
+  if (check != InstrumentCheck.valid) {
+    throw const FormatException('原文件已移动、变化或无法读取，请先核对或重新定位。');
+  }
+  return _relativeFile(folder, file.relativePath).path;
 }
 
 Future<InstrumentCheck> checkInstrumentFiles(

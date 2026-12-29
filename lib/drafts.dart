@@ -237,7 +237,8 @@ String _flowSummary(String raw) {
     final inputs = Map<String, String>.from(data['text']);
     final labels = Map<String, String>.from(data['labels']);
     final time = DateTime.tryParse(data['time'] ?? '')?.toLocal();
-    final files = data['files'] as List;
+    final files = List<String>.from(data['files']);
+    final audio = files.where(isAudioFile).length;
     return [
       data['origin'] as String,
       if (labels.length > 1) '共同 · ' + labels.values.join('、'),
@@ -255,7 +256,9 @@ String _flowSummary(String raw) {
         if (inputs.containsKey(k)) inputs[k]!,
       for (final s in labels.entries)
         if (inputs.containsKey(s.key)) s.value + ' · ' + inputs[s.key]!,
-      if (files.isNotEmpty) '照片 ' + files.length.toString() + ' 张',
+      if (files.length > audio) '照片 ${files.length - audio} 张',
+      if (audio > 0) '录音 $audio 段',
+      if (data['recording'] != null) '有一段待恢复的录音',
     ].join('\n');
   } catch (_) {
     return '草稿内容暂时无法读取，原文已保留。';

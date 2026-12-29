@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/mobile.dart';
+import 'package:labnote/instrument_mobile.dart' show editInstrument;
 import 'package:labnote/model.dart';
 
 Future<LabStore> _open(
@@ -71,7 +72,17 @@ void main() {
       );
       await openCurrent(tester);
       await _tap(tester, find.byTooltip('记录操作：测量膜厚'));
-      await _tap(tester, find.text('登记仪器数据'));
+      expect(find.text('登记仪器数据'), findsNothing);
+      expect(find.byTooltip('登记仪器数据'), findsNothing);
+      await _back(tester);
+      // Seed the old editor directly to exercise recovery of pre-upgrade drafts.
+      editInstrument(
+        tester.element(find.byType(MobileShell)),
+        store,
+        store.current!,
+        related: source,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('A01'), findsOneWidget);
       expect(find.text('B02'), findsNothing);
       await _fill(tester, 'device', '台阶仪');
@@ -120,7 +131,13 @@ void main() {
     (tester) async {
       final store = await _open(tester, LabRecord(title: '样品测试', sample: 'A'));
       await pressNav(tester, find.text('我的'));
-      await _tap(tester, find.text('登记'));
+      expect(find.text('登记'), findsNothing);
+      editInstrument(
+        tester.element(find.byType(MobileShell)),
+        store,
+        store.current!,
+      );
+      await tester.pumpAndSettle();
       await _fill(tester, 'device', '四探针');
       await _fill(tester, 'expectedName', r'C:\user\secret.txt');
       await _tap(tester, find.text('保存登记'));

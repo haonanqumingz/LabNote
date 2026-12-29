@@ -299,26 +299,9 @@ class _ArchiveHomeState extends State<_ArchiveHome> {
                                 _sources(),
                               if (widget.stepId == null) ...[
                                 const SizedBox(height: 22),
-                                Wrap(
-                                  alignment: WrapAlignment.spaceBetween,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  runSpacing: 8,
-                                  children: [
-                                    Text(
-                                      '仪器数据记录 · ' + all.length.toString(),
-                                      style: theme.textTheme.titleMedium,
-                                    ),
-                                    if (record != null)
-                                      TextButton.icon(
-                                        onPressed: () => editInstrument(
-                                          context,
-                                          store,
-                                          record,
-                                        ),
-                                        icon: const Icon(Icons.add),
-                                        label: const Text('登记仪器数据'),
-                                      ),
-                                  ],
+                                Text(
+                                  '仪器数据记录 · ' + all.length.toString(),
+                                  style: theme.textTheme.titleMedium,
                                 ),
                                 if (all.isNotEmpty) ...[
                                   const SizedBox(height: 10),
@@ -352,7 +335,7 @@ class _ArchiveHomeState extends State<_ArchiveHome> {
                                     ),
                                     child: Text(
                                       all.isEmpty
-                                          ? '手机上登记的仪器数据会在同步后显示在这里。也可以直接从电脑选择文件。'
+                                          ? '可以打开样品的具体工艺步骤关联文件，也可以在这里选择原件。'
                                           : '没有符合条件的记录。',
                                     ),
                                   ),

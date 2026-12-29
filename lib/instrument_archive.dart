@@ -49,6 +49,7 @@ Future<void> setInstrumentRoot(LabStore store, Directory root) async {
 
 String _binding(InstrumentScan scan) => jsonEncode({
   'folder': scan.folder.absolute.path,
+  if (scan.wholeFolder) 'wholeFolder': true,
   'items': [
     for (final file in scan.files)
       {
@@ -88,7 +89,11 @@ InstrumentScan? localInstrumentScan(LabStore store, InstrumentInfo info) {
         ),
       );
     }
-    return InstrumentScan(folder: Directory(path), files: files);
+    return InstrumentScan(
+      folder: Directory(path),
+      files: files,
+      wholeFolder: data['wholeFolder'] == true,
+    );
   } on FormatException {
     return null;
   } on TypeError {
@@ -108,7 +113,11 @@ Future<void> relinkInstrument(
   final oldValue = store.instrumentBinding(info.batchId!);
   InstrumentScan? candidate;
   if (old != null) {
-    candidate = InstrumentScan(folder: folder, files: old.files);
+    candidate = InstrumentScan(
+      folder: folder,
+      files: old.files,
+      wholeFolder: old.wholeFolder,
+    );
     if (await checkInstrumentFiles(candidate, progress: progress) !=
         InstrumentCheck.valid)
       candidate = null;
@@ -131,7 +140,11 @@ Future<void> relinkInstrument(
       }
       files.add(same.removeLast());
     }
-    candidate = InstrumentScan(folder: found.folder, files: files);
+    candidate = InstrumentScan(
+      folder: found.folder,
+      files: files,
+      wholeFolder: old?.wholeFolder ?? false,
+    );
   }
   _checkSource(store, candidate);
   if (store.instrumentBinding(info.batchId!) != oldValue)
@@ -277,6 +290,7 @@ Future<LabStep> archiveInstrument(
   required List<String> sampleIds,
   LabStep? pending,
   LabStep? related,
+  String? title,
   bool allowDuplicates = false,
   void Function(String)? progress,
 }) async {
@@ -325,7 +339,7 @@ Future<LabStep> archiveInstrument(
     final batch = store.nextInstrumentBatchId;
     final step = LabStep(
       id: previous?.id,
-      title: device.trim() + ' · 仪器数据',
+      title: title ?? device.trim() + ' · 仪器数据',
       kind: 'instrument',
       sampleIds: ids,
       time: previous?.time,

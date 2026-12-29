@@ -253,6 +253,28 @@ class SampleRoute {
       state.issues[e.key] ??
       (e.step.fields['异常'] == '待处理' || state.history[e.key]?.start == e.key);
   late final byKey = {for (final e in events) e.key: e};
+  late final Set<String> attachedFiles = () {
+    final parents = {
+      for (final e in events)
+        if (e.isProcess || e.link.repair) (e.record.id, e.step.id),
+    };
+    return {
+      for (final e in events)
+        if (e.step.instrument?.registered == true &&
+            parents.contains((e.record.id, e.step.instrument!.stepId)))
+          e.key,
+    };
+  }();
+  late final Map<(String, String), int> fileCounts = () {
+    final counts = <(String, String), int>{};
+    for (final key in attachedFiles) {
+      final e = byKey[key]!;
+      final info = e.step.instrument!;
+      final parent = (e.record.id, info.stepId!);
+      counts[parent] = (counts[parent] ?? 0) + info.files.length;
+    }
+    return counts;
+  }();
   late final active = events
       .where((e) => !historical(e) && e.isProcess)
       .toList();

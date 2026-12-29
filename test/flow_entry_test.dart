@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:labnote/drafts.dart';
@@ -337,6 +338,107 @@ void main() {
       store.mediaFile(saved.files.single).readAsBytesSync(),
       photo.readAsBytesSync(),
     );
+  });
+
+  testWidgets('手机工艺和随记提供录音，电脑保留照片入口', (t) async {
+    final old = LabPlatform.debugOverride;
+    addTearDown(() => LabPlatform.debugOverride = old);
+    LabPlatform.debugOverride = LabPlatform.android;
+    await mount(t);
+    for (final mode in ['一层', '随记']) {
+      await tap(t, mode);
+      expect(find.text('录音'), findsOneWidget);
+      expect(find.text('计时'), findsNothing);
+      expect(find.text('登记仪器数据'), findsNothing);
+      await tap(t, '取消');
+    }
+    LabPlatform.debugOverride = LabPlatform.windows;
+    await mount(t, desktop: true);
+    await tap(t, '一层');
+    expect(find.text('录音'), findsNothing);
+    expect(find.text('添加照片'), findsOneWidget);
+  });
+
+  testWidgets('Android 快捷录音随原草稿保存，不写入其他实验，支持中断恢复', (t) async {
+    final old = LabPlatform.debugOverride;
+    LabPlatform.debugOverride = LabPlatform.android;
+    const channel = MethodChannel('com.llfbandit.record/messages');
+    final messenger = t.binding.defaultBinaryMessenger;
+    late File clip;
+    var allowed = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'create':
+          final events = MethodChannel(
+            'com.llfbandit.record/events/${call.arguments['recorderId']}',
+          );
+          messenger.setMockMethodCallHandler(events, (_) async => null);
+          addTearDown(() => messenger.setMockMethodCallHandler(events, null));
+        case 'hasPermission':
+          return allowed;
+        case 'start':
+          clip = File(call.arguments['path']);
+          expect(store.drafts.keys.single, startsWith('flow.'));
+          expect(store.drafts.values.single, contains('recording-'));
+          clip.writeAsBytesSync([1, 2, 3, 4]);
+        case 'stop':
+          return clip.path;
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      LabPlatform.debugOverride = old;
+    });
+    await store.save(LabRecord(title: '另一项目', sample: 'S00'));
+    await mount(t);
+    await tap(t, '一层');
+    await tap(t, '录音');
+    await tap(t, '开始录音');
+    expect(find.textContaining('麦克风'), findsOneWidget);
+    allowed = true;
+    await tap(t, '开始录音');
+    Future<void> finish(String label, bool Function() ready) async {
+      final f = find.text(label).last;
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f);
+      for (int i = 0; i < 120 && !ready(); i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await t.pumpAndSettle();
+      expect(ready(), isTrue);
+    }
+
+    await finish('停止并添加', () => !clip.existsSync());
+    expect(find.text('试听录音 1'), findsOneWidget);
+    expect(store.current!.steps, isEmpty);
+    await tap(t, '保留草稿');
+    final key = store.drafts.keys.single;
+    final draft = jsonDecode(store.readDraft(key)!) as Map;
+    expect(draft['recording'], isNull);
+    final interrupted = File('${dir.path}/recording-77.m4a')
+      ..writeAsBytesSync([5, 6, 7]);
+    draft['recording'] = jsonEncode({
+      'file': 'recording-77.m4a',
+      'started': DateTime.now().toIso8601String(),
+    });
+    store.writeDraft(key, jsonEncode(draft));
+    await tap(t, '一层');
+    await tap(t, '保存记录');
+    expect(result, isNull);
+    await tap(t, '恢复录音');
+    await finish('恢复录音', () => !interrupted.existsSync());
+    expect(find.text('试听录音 2'), findsOneWidget);
+    await finish('保存记录', () => store.readDraft(key)!.contains('submitted'));
+    expect(result!.single.files, hasLength(2));
+    expect(result!.single.sampleIds, [a.id]);
+    expect(result!.single.files.every(isAudioFile), isTrue);
+    expect(store.current!.steps, isEmpty);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('Android 照片恢复只回原样品草稿，保留旧实验拍照恢复', (t) async {

@@ -1,10 +1,16 @@
 import 'navigation.dart';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/desktop.dart';
+import 'package:labnote/flow.dart';
+import 'package:labnote/flow_detail.dart';
+import 'package:labnote/instrument_io.dart';
+import 'package:labnote/lab_platform.dart';
 import 'package:labnote/instrument_archive.dart';
 import 'package:labnote/instrument_desktop.dart';
 import 'package:labnote/model.dart';
@@ -72,6 +78,125 @@ void main() {
     FileSelectorPlatform.instance = previous;
     store.dispose();
     await root.delete(recursive: true);
+  });
+
+  testWidgets('步骤中选择文件并拖入文件夹，共同工艺按样品隔离，返工仍能找回原件', (t) async {
+    final old = LabPlatform.debugOverride;
+    LabPlatform.debugOverride = LabPlatform.windows;
+    t.view.physicalSize = const Size(1160, 790);
+    t.view.devicePixelRatio = 1;
+    const drops = MethodChannel('org.labnote/step-files');
+    final messenger = t.binding.defaultBinaryMessenger;
+    bool accepting = false;
+    messenger.setMockMethodCallHandler(drops, (call) async {
+      accepting = call.arguments as bool;
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(drops, null);
+      LabPlatform.debugOverride = old;
+      t.view.reset();
+    });
+    final a = LabSample(label: 'S01'), b = LabSample(label: 'S02');
+    final task = FlowTask(name: '结果检查');
+    FlowWorkspace w() => FlowWorkspace(store, '测试项目');
+    await w().create('');
+    await w().addSamples(
+      [a, b],
+      plan: FlowPlan(
+        name: '工艺',
+        stages: [
+          FlowStage(name: '检测', tasks: [task]),
+        ],
+      ),
+    );
+    final step = LabStep(
+      title: task.name,
+      kind: 'process',
+      sampleIds: [a.id, b.id],
+    );
+    await w().append(a.id, [step], task: task);
+    await t.pumpWidget(
+      MaterialApp(
+        home: FlowDetail(store: store, project: '测试项目', sampleId: a.id),
+      ),
+    );
+    await t.pumpAndSettle();
+    await pressNav(t, find.text('1.1 · 结果检查'));
+    expect(accepting, isTrue);
+    expect(find.text('关联文件夹'), findsOneWidget);
+    picker.files.removeLast();
+    await _tap(t, '添加文件');
+    await _waitFor(t, '确认关联文件');
+    expect(find.textContaining('S01  /  结果检查'), findsOneWidget);
+    await _tap(t, '原位关联');
+    await _waitFor(t, '关联 1 个文件');
+    final linked = w().book!.steps.last;
+    expect(linked.sampleIds, [a.id]);
+    expect(linked.instrument!.stepId, step.id);
+    expect(linked.instrument!.status, InstrumentStatus.linked);
+    final scan = localInstrumentScan(store, linked.instrument!)!;
+    await t.runAsync(() async {
+      expect(
+        await verifiedOriginalPath(scan, scan.files.single),
+        picker.files.first.path,
+      );
+      expect(await verifiedOriginalPath(scan, null), source.path);
+    });
+    picker.folder = source.path;
+    await _tap(t, '关联文件夹');
+    await _waitFor(t, '确认关联文件');
+    await pressNav(t, find.text('取消'));
+    expect(w().book!.steps.length, 2);
+    unawaited(
+      messenger.handlePlatformMessage(
+        drops.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('drop', [source.path]),
+        ),
+        (_) {},
+      ),
+    );
+    await _waitFor(t, '确认关联文件');
+    await _tap(t, '原位关联');
+    await _waitFor(t, '仪器导出 · 2 个文件');
+    final r = w().route(a.id);
+    expect(r.doneCount, 1);
+    expect(r.fileCounts.values.single, 3);
+    expect(w().route(b.id).fileCounts, isEmpty);
+    expect(w().book!.toJson().toString(), isNot(contains(source.path)));
+    await pressNav(t, find.text('从这步返工'));
+    await pressNav(t, find.text('确认返工'));
+    expect(accepting, isFalse);
+    expect(w().route(a.id).doneCount, 0);
+    expect(w().route(b.id).doneCount, 1);
+    final next = LabStep(title: task.name, kind: 'process', sampleIds: [a.id]);
+    await w().append(a.id, [next], task: task);
+    await t.pumpAndSettle();
+    await pressNav(t, find.text('1.1 · 结果检查'));
+    expect(find.text('01.csv'), findsNothing);
+    await pressNav(t, find.text('关闭'));
+    await pressNav(t, find.textContaining('结果检查 · 异常 · 历史'));
+    expect(find.text('01.csv'), findsOneWidget);
+    await t.runAsync(() async {
+      await File(picker.files.first.path).writeAsString('changed');
+      await expectLater(
+        verifiedOriginalPath(scan, scan.files.single),
+        throwsFormatException,
+      );
+      final phone = await LabStore.open(Directory(p.join(root.path, 'phone')));
+      try {
+        await phone.mergeSnapshot(await store.snapshot());
+        expect(
+          FlowWorkspace(phone, '测试项目').route(a.id).fileCounts.values.single,
+          3,
+        );
+        expect(phone.instrumentBinding(linked.instrument!.batchId!), isNull);
+      } finally {
+        phone.dispose();
+      }
+    });
+    expect(t.takeException(), isNull);
   });
 
   testWidgets(

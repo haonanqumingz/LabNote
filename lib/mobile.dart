@@ -339,12 +339,6 @@ class _MobileShellState extends State<MobileShell> {
                 ),
           actions: [
             if (detail)
-              IconButton(
-                tooltip: '登记仪器数据',
-                icon: const Icon(Icons.note_add_outlined),
-                onPressed: () => editInstrument(context, store, record),
-              ),
-            if (detail)
               PopupMenuButton<String>(
                 tooltip: '实验操作',
                 icon: const Icon(Icons.more_vert),
@@ -491,12 +485,9 @@ class _MobileShellState extends State<MobileShell> {
             desktop: false,
             openLegacy: () => setState(_showRecords),
             openTemplates: () => _projects(view: ProjectView.templates),
-            instrument: store.records.isEmpty
-                ? null
-                : InstrumentInboxButton(
-                    store: store,
-                    onNew: () => _projects(create: true),
-                  ),
+            instrument: store.records.any((r) => r.steps.any((s) => s.instrument != null))
+                ? InstrumentInboxButton(store: store)
+                : null,
           ),
         },
         bottomNavigationBar: _navigation(),
@@ -1068,7 +1059,7 @@ class _MobileShellState extends State<MobileShell> {
   );
 
   Widget _dock(LabRecord r) {
-    final timerLabel = _timers.label(store, r.id);
+    final hasOldTimer = store.readDraft('timer.${r.id}') != null;
     Widget item(IconData icon, String label, String kind) => Expanded(
       flex: 2,
       child: InkWell(
@@ -1102,7 +1093,8 @@ class _MobileShellState extends State<MobileShell> {
                 item(Icons.camera_alt_outlined, '拍照', 'photo'),
                 item(Icons.mic_none_outlined, '语音', 'audio'),
                 item(Icons.straighten_outlined, '实测', 'measurement'),
-                item(Icons.timer_outlined, timerLabel, 'timer'),
+                if (hasOldTimer)
+                  item(Icons.history, _timers.label(store, r.id), 'timer'),
                 const SizedBox(width: 6),
                 Expanded(
                   flex: 5,
@@ -1253,13 +1245,6 @@ class _TimelineEntryState extends State<_TimelineEntry> {
                             widget.record,
                             step,
                           );
-                        } else if (key == 'instrument') {
-                          editInstrument(
-                            context,
-                            widget.store,
-                            widget.record,
-                            related: step,
-                          );
                         } else if (step.instrument != null) {
                           editInstrument(
                             context,
@@ -1279,16 +1264,11 @@ class _TimelineEntryState extends State<_TimelineEntry> {
                               step.instrument!.registered ? '查看文件清单' : '更正登记',
                             ),
                           )
-                        else ...[
+                        else
                           const PopupMenuItem(
                             value: 'edit',
                             child: Text('编辑记录'),
                           ),
-                          const PopupMenuItem(
-                            value: 'instrument',
-                            child: Text('登记仪器数据'),
-                          ),
-                        ],
                         _deleteItem(context, '删除记录'),
                       ],
                     ),

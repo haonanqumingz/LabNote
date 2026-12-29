@@ -10,6 +10,7 @@ import 'record_search.dart';
 import 'report.dart' show SampleExportButton;
 import 'sample_lineage.dart';
 import 'sample_process_view.dart';
+import 'step_files.dart';
 import 'trash.dart' show deleteStep;
 
 class FlowDetail extends StatefulWidget {
@@ -542,8 +543,19 @@ class _FlowDetailState extends State<FlowDetail> {
                 for (final (i, f) in s.files.indexed)
                   TextButton.icon(
                     onPressed: () => previewFile(c, store, f, record: e.record),
-                    icon: const Icon(Icons.attach_file),
-                    label: Text('查看附件 ' + (i + 1).toString()),
+                    icon: Icon(
+                      isAudioFile(f) ? Icons.play_arrow : Icons.attach_file,
+                    ),
+                    label: Text(
+                      (isAudioFile(f) ? '播放录音 ' : '查看附件 ') + (i + 1).toString(),
+                    ),
+                  ),
+                if (e.isProcess || e.link.repair)
+                  StepFiles(
+                    store: store,
+                    recordId: e.record.id,
+                    stepId: s.id,
+                    sampleId: id,
                   ),
                 if (r.state.roundOf(e.key) case final round?)
                   Text(
@@ -590,18 +602,22 @@ class _FlowDetailState extends State<FlowDetail> {
         ],
       ),
     );
-    if (!mounted) return;
+    if (!mounted || action == null) return;
+    // Adding/removing a file creates a new revision while this dialog is open.
+    final latest = FlowWorkspace(store, widget.project);
+    final current = latest.route(id).byKey[e.key];
+    if (current == null) return;
     switch (action) {
       case 'flag':
-        await _guard(() => w.flag(id, e, !r.issue(e)));
+        await _guard(() => latest.flag(id, current, !r.issue(e)));
       case 'redo':
-        await _redo(w, e);
+        await _redo(latest, current);
       case 'compare':
-        _attempts(r, e.link.task);
+        _attempts(latest.route(id), current.link.task);
       case 'edit':
-        await _correct(e);
+        await _correct(current);
       case 'delete':
-        await deleteStep(context, store, e.record, s);
+        await deleteStep(context, store, current.record, current.step);
     }
   }
 
@@ -658,6 +674,8 @@ class _FlowDetailState extends State<FlowDetail> {
           if (task != null && task.name != s.title) '方案 · ${task.name}',
           _when(s.time),
           if (s.sampleIds.length > 1) '共同',
+          if (r.fileCounts[(e.record.id, s.id)] case final count?)
+            '关联 $count 个文件',
           if (summary.isNotEmpty) summary,
         ].join(' · '),
         maxLines: 3,
@@ -915,7 +933,11 @@ class _FlowDetailState extends State<FlowDetail> {
     }
     final plan = r.plan;
     final free = r.events.where(
-      (e) => e.link.task.isEmpty && e.link.parent.isEmpty && !r.historical(e),
+      (e) =>
+          e.link.task.isEmpty &&
+          e.link.parent.isEmpty &&
+          !r.historical(e) &&
+          !r.attachedFiles.contains(e.key),
     );
     return [
       if (tab == 1 || plan == null)

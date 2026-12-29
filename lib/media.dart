@@ -263,6 +263,42 @@ String _duration(Duration d) =>
 bool _audioBusy = false;
 String _audioKey(LabRecord r) => 'audio.${r.id}';
 
+// Standalone recordings have their own draft. In a sample form the marker
+// and the final attachment belong to that exact form, never store.current.
+Map<String, dynamic> _entryDraft(LabStore store, String key) {
+  final raw = store.readDraft(key);
+  if (raw == null) throw StateError('原样品草稿已移除。');
+  final draft = jsonDecode(raw) as Map<String, dynamic>;
+  if (draft['submitted'] != null) throw StateError('这份记录已提交，请重新打开。');
+  return draft;
+}
+
+String? _markerFor(LabStore store, String key) => key.startsWith('flow.')
+    ? _entryDraft(store, key)['recording'] as String?
+    : store.readDraft(key);
+
+void _updateAudioDraft(
+  LabStore store,
+  String key,
+  String? marker, {
+  String? file,
+}) {
+  if (!key.startsWith('flow.')) {
+    store.writeDraft(key, marker);
+    return;
+  }
+  final draft = _entryDraft(store, key);
+  if (marker == null) {
+    draft.remove('recording');
+  } else {
+    draft['recording'] = marker;
+  }
+  if (file != null) {
+    draft['files'] = (Set<String>.from(draft['files'])..add(file)).toList();
+  }
+  store.writeDraft(key, jsonEncode(draft));
+}
+
 Future<bool> _confirmDiscardAudio(BuildContext context) async =>
     await showDialog<bool>(
       context: context,
@@ -317,6 +353,7 @@ Future<bool> _reviewAudio(
   String raw,
   String key,
 ) async {
+  final inForm = key.startsWith('flow.');
   File? source;
   DateTime? started;
   int? seconds;
@@ -357,12 +394,12 @@ Future<bool> _reviewAudio(
             Text('${r.title} · ${r.sample}')
           else ...[
             if (original != null) Text(original),
-            const Text('原实验已移除，可将录音另存到其他实验。'),
+            if (!inForm) const Text('原实验已移除，可将录音另存到其他实验。'),
           ],
           if (time != null) Text(time.toString().split('.').first),
           if (available) ...[
             const Text('录音可能不完整，请先试听。'),
-            if (time == null) const Text('原时间无效，另存将使用当前时间。'),
+            if (time == null && !inForm) const Text('原时间无效，另存将使用当前时间。'),
             TextButton.icon(
               onPressed: () => showDialog<void>(
                 context: dialog,
@@ -371,10 +408,11 @@ Future<bool> _reviewAudio(
               icon: const Icon(Icons.play_arrow),
               label: const Text('试听'),
             ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialog, _AudioAction.saveAs),
-              child: const Text('另存录音'),
-            ),
+            if (!inForm)
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, _AudioAction.saveAs),
+                child: const Text('另存录音'),
+              ),
           ] else
             const Text('未找到可读取的录音文件。可稍后重试，或放弃这段录音。'),
           TextButton(
@@ -392,7 +430,7 @@ Future<bool> _reviewAudio(
           onPressed: () => Navigator.pop(dialog),
           child: const Text('稍后'),
         ),
-        if (available && time != null && r != null)
+        if (available && (inForm || time != null && r != null))
           FilledButton(
             onPressed: () => Navigator.pop(dialog, _AudioAction.restore),
             child: const Text('恢复录音'),
@@ -401,8 +439,15 @@ Future<bool> _reviewAudio(
     ),
   );
   if (action == null || !context.mounted) return false;
-  if (store.readDraft(key) != raw) throw StateError('录音草稿已变化。');
+  if (_markerFor(store, key) != raw) throw StateError('录音草稿已变化。');
   final save = action != _AudioAction.discard;
+  if (inForm) {
+    final name = save ? await store.importFile(file!) : null;
+    if (_markerFor(store, key) != raw) throw StateError('录音草稿已变化。');
+    _updateAudioDraft(store, key, null, file: name);
+    if (file != null) await _clearPending(file);
+    return save;
+  }
   if (save) {
     final record = action == _AudioAction.restore
         ? r
@@ -476,21 +521,27 @@ Future<void> recoverAudioDraft(BuildContext context, LabStore store) async {
   }
 }
 
-Future<bool> recordAudio(BuildContext context, LabStore store) async {
-  final r = store.current;
-  if (r == null || _audioBusy) return false;
+typedef EntryAudioTarget = ({String key, String label, List<String> samples});
+
+Future<bool> recordAudio(
+  BuildContext context,
+  LabStore store, {
+  EntryAudioTarget? entry,
+}) async {
+  final r = entry == null ? store.current : null;
+  if ((entry == null && r == null) || _audioBusy) return false;
+  final key = entry?.key ?? _audioKey(r!);
   _audioBusy = true;
   try {
-    final raw = store.readDraft(_audioKey(r));
-    if (raw != null)
-      return await _reviewAudio(context, store, r, raw, _audioKey(r));
+    final raw = _markerFor(store, key);
+    if (raw != null) return await _reviewAudio(context, store, r, raw, key);
     return await showModalBottomSheet<bool>(
           context: context,
           useSafeArea: true,
           enableDrag: false,
           isDismissible: false,
           isScrollControlled: true,
-          builder: (_) => _Recording(store, r),
+          builder: (_) => _Recording(store, r, entry),
         ) ??
         false;
   } catch (e) {
@@ -502,9 +553,10 @@ Future<bool> recordAudio(BuildContext context, LabStore store) async {
 }
 
 class _Recording extends StatefulWidget {
-  const _Recording(this.store, this.record);
+  const _Recording(this.store, this.record, this.entry);
   final LabStore store;
-  final LabRecord record;
+  final LabRecord? record;
+  final EntryAudioTarget? entry;
   @override
   State<_Recording> createState() => _RecordingState();
 }
@@ -533,9 +585,15 @@ class _RecordingState extends State<_Recording> {
     });
   }
 
-  late List<String> _scope = widget.record.participants.length == 1
-      ? [widget.record.participants.single.id]
-      : [];
+  late final String _key = widget.entry?.key ?? _audioKey(widget.record!);
+  late final String _label =
+      widget.entry?.label ??
+      '${widget.record!.title} · ${widget.record!.sample}';
+  late List<String> _scope =
+      widget.entry?.samples ??
+      (widget.record!.participants.length == 1
+          ? [widget.record!.participants.single.id]
+          : []);
   final _watch = Stopwatch();
   DateTime? _started;
   late File _stage;
@@ -545,7 +603,7 @@ class _RecordingState extends State<_Recording> {
   String? _error;
 
   void _checkMarker() {
-    if (widget.store.readDraft(_audioKey(widget.record)) != _marker) {
+    if (_markerFor(widget.store, _key) != _marker) {
       throw StateError('录音草稿已变化，请在草稿箱中核对。');
     }
   }
@@ -557,11 +615,11 @@ class _RecordingState extends State<_Recording> {
         : jsonEncode({
             'file': p.basename(_stage.path),
             'sampleIds': _scope,
-            'source': '${widget.record.title} · ${widget.record.sample}',
+            'source': _label,
             'started': started.toUtc().toIso8601String(),
             if (seconds != null) 'seconds': seconds,
           });
-    widget.store.writeDraft(_audioKey(widget.record), value);
+    _updateAudioDraft(widget.store, _key, value);
     _marker = value;
   }
 
@@ -577,8 +635,7 @@ class _RecordingState extends State<_Recording> {
       throw StateError('请在系统设置中允许 LabNote 使用麦克风。');
     }
     if (!mounted) return;
-    final key = _audioKey(widget.record);
-    if (widget.store.readDraft(key) != null) {
+    if (_markerFor(widget.store, _key) != null) {
       throw StateError('请退出后重新打开语音，先处理上次的录音。');
     }
     final started = DateTime.now();
@@ -637,6 +694,12 @@ class _RecordingState extends State<_Recording> {
     _writeMarker(_started!, seconds: _watch.elapsed.inSeconds);
     final file = await widget.store.importFile(_recorded!);
     _checkMarker();
+    if (widget.entry != null) {
+      _updateAudioDraft(widget.store, _key, null, file: file);
+      await _clearPending(_recorded!);
+      if (mounted) Navigator.pop(context, true);
+      return;
+    }
     await widget.store.addStep(
       LabStep(
         title: '语音记录',
@@ -646,7 +709,7 @@ class _RecordingState extends State<_Recording> {
         fields: {'录音时长': _duration(_watch.elapsed)},
         files: [file],
       ),
-      recordId: widget.record.id,
+      recordId: widget.record!.id,
     );
     // Only remove the staging recording after the media and step are committed.
     try {
@@ -703,12 +766,13 @@ class _RecordingState extends State<_Recording> {
             children: [
               Text('语音记录', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 6),
-              Text(widget.record.title, textAlign: TextAlign.center),
-              if (widget.record.participants.length > 1)
+              Text(widget.record?.title ?? _label, textAlign: TextAlign.center),
+              if (widget.record != null &&
+                  widget.record!.participants.length > 1)
                 AbsorbPointer(
                   absorbing: _busy || _started != null,
                   child: SampleScopePicker(
-                    record: widget.record,
+                    record: widget.record!,
                     selected: _scope,
                     onChanged: (ids) => setState(() => _scope = ids),
                   ),
@@ -737,7 +801,13 @@ class _RecordingState extends State<_Recording> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 )
               else
-                Text(active ? '正在录音，请保持应用在前台。' : '录音将保存到本机。'),
+                Text(
+                  active
+                      ? '正在录音，请保持应用在前台。'
+                      : widget.entry == null
+                      ? '录音将保存到本机。'
+                      : '停止后加入当前记录，保存记录后随样品同步。',
+                ),
               const SizedBox(height: 12),
               if (!_interrupted)
                 FilledButton.icon(
@@ -753,7 +823,7 @@ class _RecordingState extends State<_Recording> {
                   ),
                   label: Text(
                     active
-                        ? '停止并保存'
+                        ? (widget.entry == null ? '停止并保存' : '停止并添加')
                         : _recorded != null
                         ? '重试保存'
                         : '开始录音',
@@ -789,7 +859,7 @@ Future<void> previewFile(
     _notice(context, '附件不在本机，请检查同步状态。');
     return;
   }
-  if (fileName.endsWith('.m4a') || fileName.endsWith('.wav')) {
+  if (isAudioFile(fileName)) {
     await showDialog<void>(
       context: context,
       builder: (_) => _AudioPreview(file),

@@ -15,7 +15,7 @@ part 'sample_data.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '2.0.5';
+const labNoteVersion = '2.0.6';
 const notebookSchema = 7;
 
 String newLabId() => _id();
@@ -53,7 +53,7 @@ String _two(int n) => n.toString().padLeft(2, '0');
 String _day(DateTime d) => [d.year, _two(d.month), _two(d.day)].join('-');
 String _time(DateTime d) =>
     [_two(d.hour), _two(d.minute), _two(d.second)].join(':');
-bool _audio(String path) => path.endsWith('.m4a') || path.endsWith('.wav');
+bool isAudioFile(String path) => path.endsWith('.m4a') || path.endsWith('.wav');
 
 class LabStep {
   final String id, title, note, kind;
@@ -1569,7 +1569,7 @@ class LabStore extends ChangeNotifier {
           ..writeln()
           ..writeln(s.note);
       for (final f in s.files) {
-        final audio = _audio(f), folder = audio ? '录音' : '原始照片';
+        final audio = isAudioFile(f), folder = audio ? '录音' : '原始照片';
         Directory(p.join(dir.path, folder)).createSync(recursive: true);
         final dest = File(p.join(dir.path, folder, f));
         if (!dest.existsSync()) {

@@ -1,8 +1,17 @@
 #include "flutter_window.h"
 
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+#include <shellapi.h>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "utils.h"
+
+namespace {
+constexpr char kStepFiles[] = "org.labnote/step-files";
+using Channel = flutter::MethodChannel<flutter::EncodableValue>;
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -26,6 +35,18 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+
+  Channel channel(flutter_controller_->engine()->messenger(), kStepFiles,
+                  &flutter::StandardMethodCodec::GetInstance());
+  channel.SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto* enabled = std::get_if<bool>(call.arguments());
+    if (call.method_name() != "acceptDrops" || !enabled) {
+      result->NotImplemented();
+      return;
+    }
+    DragAcceptFiles(GetHandle(), *enabled);
+    result->Success();
+  });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -62,6 +83,26 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_DROPFILES: {
+      const auto drop = reinterpret_cast<HDROP>(wparam);
+      const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+      flutter::EncodableList paths;
+      for (UINT i = 0; i < count; ++i) {
+        const UINT length = DragQueryFileW(drop, i, nullptr, 0);
+        std::wstring path(length + 1, L'\0');
+        if (length && DragQueryFileW(drop, i, path.data(), length + 1) == length) {
+          paths.emplace_back(Utf8FromUtf16(path.c_str()));
+        }
+      }
+      DragFinish(drop);
+      if (flutter_controller_ && !paths.empty()) {
+        Channel channel(flutter_controller_->engine()->messenger(), kStepFiles,
+                        &flutter::StandardMethodCodec::GetInstance());
+        channel.InvokeMethod("drop",
+            std::make_unique<flutter::EncodableValue>(std::move(paths)));
+      }
+      return 0;
+    }
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'lab_platform.dart';
-import 'media.dart' show pickFlowPhotos, previewFile;
+import 'media.dart' show pickFlowPhotos, previewFile, recordAudio;
 import 'model.dart';
 
 /// Compose a process (or note) and its per-sample readings. The caller binds the
@@ -112,7 +112,7 @@ class _EntryState extends State<_Entry> {
   final _chosen = <String>{};
   final _files = <String>{};
   DateTime? _time;
-  String? _error, _draftError;
+  String? _error, _draftError, _recording;
   bool _warning = false, _busy = false, _hasDraft = false, _restored = false;
   bool _readingsOpen = false;
   String get _action => widget.noteOnly
@@ -173,6 +173,7 @@ class _EntryState extends State<_Entry> {
         _error = '部分样品已不适用，请核对本次记录的样品。';
       }
       _files.addAll(files);
+      _recording = draft['recording'] as String?;
       for (final entry in data.entries) {
         _field(entry.key).text = entry.value;
       }
@@ -208,6 +209,7 @@ class _EntryState extends State<_Entry> {
           'time': _time?.toUtc().toIso8601String(),
           'warning': _warning,
           'files': _files.toList(),
+          if (_recording != null) 'recording': _recording,
           if (submitted != null) 'submitted': submitted,
         }),
       );
@@ -312,6 +314,46 @@ class _EntryState extends State<_Entry> {
     }
   }
 
+  Future<void> _record() async {
+    FocusScope.of(context).unfocus();
+    final empty = !_hasDraft;
+    try {
+      setState(_draft);
+      if (_draftError != null) return;
+      await recordAudio(
+        context,
+        widget.store,
+        entry: (
+          key: widget.draftKey,
+          label: [
+            widget.project,
+            _samples.map((s) => s.label).join('、'),
+            widget.stage,
+            widget.task,
+            _action,
+          ].where((s) => s.isNotEmpty).join(' · '),
+          samples: _chosen.toList(),
+        ),
+      );
+      if (!mounted) return;
+      final raw = widget.store.readDraft(widget.draftKey);
+      if (raw == null) throw StateError('样品草稿已变化，请重新打开。');
+      final draft = jsonDecode(raw) as Map;
+      final recordings = draft['recording'] as String?;
+      final files = List<String>.from(draft['files']);
+      final clear = empty && recordings == null && files.isEmpty;
+      if (clear) widget.store.writeDraft(widget.draftKey, null);
+      setState(() {
+        _recording = recordings;
+        _files.addAll(files);
+        _hasDraft = !clear;
+        _error = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = '录音未添加，请检查草稿。$e');
+    }
+  }
+
   List<LabStep> _readings(DateTime time) {
     if (!_hasReading) return [];
     final metric = _value('metric'),
@@ -359,6 +401,10 @@ class _EntryState extends State<_Entry> {
   }
 
   Future<void> _save({bool asNote = false}) async {
+    if (_recording != null) {
+      setState(() => _error = '有一段未完成的录音，请先点「恢复录音」核对。');
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
@@ -380,11 +426,11 @@ class _EntryState extends State<_Entry> {
           text.isEmpty &&
           readings.isEmpty &&
           _files.isEmpty) {
-        throw FormatException(note ? '请填写随记或添加照片。' : '请填写实际参数或本次完成情况。');
+        throw FormatException(note ? '请填写随记或添加附件。' : '请填写实际参数或本次完成情况。');
       }
       for (final file in _files) {
         if (!await widget.store.mediaIsValid(file)) {
-          throw const FormatException('照片丢失或损坏，请重新添加或移除该照片。');
+          throw const FormatException('附件丢失或损坏，请重新添加或移除该附件。');
         }
       }
       if (!mounted) return;
@@ -517,7 +563,7 @@ class _EntryState extends State<_Entry> {
     ],
   );
 
-  Widget _photoFields() => Wrap(
+  Widget _attachments() => Wrap(
     spacing: 8,
     runSpacing: 8,
     children: [
@@ -532,7 +578,21 @@ class _EntryState extends State<_Entry> {
         icon: const Icon(Icons.add_photo_alternate_outlined),
         label: const Text('添加照片'),
       ),
-      for (final file in _files)
+      if (LabPlatform.current.mobile)
+        OutlinedButton.icon(
+          onPressed: _record,
+          icon: const Icon(Icons.mic_none_outlined),
+          label: Text(_recording == null ? '录音' : '恢复录音'),
+        ),
+      for (final (i, audio) in _files.where(isAudioFile).indexed)
+        InputChip(
+          avatar: const Icon(Icons.play_arrow_rounded),
+          label: Text('试听录音 ${i + 1}'),
+          onPressed: () => previewFile(context, widget.store, audio),
+          deleteButtonTooltipMessage: '移除录音',
+          onDeleted: () => _change(() => _files.remove(audio)),
+        ),
+      for (final file in _files.where((f) => !isAudioFile(f)))
         SizedBox(
           width: 96,
           height: 80,
@@ -665,7 +725,7 @@ class _EntryState extends State<_Entry> {
                           hint: '记录现象、备注或补充说明',
                           lines: widget.noteOnly ? 4 : 2,
                         ),
-                        _photoFields(),
+                        _attachments(),
                         CheckboxListTile(
                           controlAffinity: ListTileControlAffinity.leading,
                           contentPadding: EdgeInsets.zero,

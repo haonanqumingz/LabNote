@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'model.dart';
-import 'flow.dart';
 import 'sample_picker.dart';
 
 typedef _Entry = ({LabRecord record, LabStep step});
@@ -29,45 +28,8 @@ String? _relatedName(LabRecord record, InstrumentInfo info) {
 }
 
 class InstrumentInboxButton extends StatelessWidget {
-  const InstrumentInboxButton({
-    super.key,
-    required this.store,
-    required this.onNew,
-  });
+  const InstrumentInboxButton({super.key, required this.store});
   final LabStore store;
-  final Future<void> Function() onNew;
-
-  Future<void> _new(BuildContext context) async {
-    if (store.records.every(isComparisonGroup)) {
-      await onNew();
-      if (!context.mounted || store.current == null) return;
-    }
-    final records = store.records.where((r) => !isComparisonGroup(r)).toList();
-    final record = records.length == 1
-        ? records.first
-        : await showDialog<LabRecord>(
-            context: context,
-            builder: (dialog) => SimpleDialog(
-              title: const Text('选择要登记的实验'),
-              children: [
-                for (final r in records)
-                  ListTile(
-                    title: Text(r.title),
-                    subtitle: Text(
-                      [
-                        r.sampleLabel,
-                        r.batch,
-                        _date(r.created),
-                      ].where((s) => s.isNotEmpty).join(' · '),
-                    ),
-                    onTap: () => Navigator.pop(dialog, r),
-                  ),
-              ],
-            ),
-          );
-    if (record != null && context.mounted)
-      await editInstrument(context, store, record);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -122,12 +84,6 @@ class InstrumentInboxButton extends StatelessWidget {
               ),
             ),
           ),
-          TextButton.icon(
-            onPressed: () => _new(context),
-            icon: const Icon(Icons.add, size: 17),
-            label: const Text('登记'),
-          ),
-          const SizedBox(width: 4),
         ],
       ),
     );
