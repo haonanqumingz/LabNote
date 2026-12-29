@@ -2,17 +2,17 @@
 
 在实验室用 Android 手机记录工艺、拍照和录音，回到办公室用 Windows 电脑整理原始数据、比较样品、导出报告。两端都能离线使用，回到同一局域网后再同步，无需注册账号或搭建常驻服务器。
 
-[在线使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.6/LabNote-2.0.6-Manual.html) · [更新说明与文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v2.0.6) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
+[在线使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.7/LabNote-2.0.7-Manual.html) · [更新说明与文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v2.0.7) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
 
 ## 下载安装
 
-| 平台 | v2.0.6 正式版 | 安装方法 |
+| 平台 | v2.0.7 正式版 | 安装方法 |
 | --- | --- | --- |
-| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.6/LabNote-2.0.6-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |
-| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.6/LabNote-2.0.6-Windows-x64.zip) | 退出旧版，完整解压到新目录，打开 `Windows` 文件夹中的 `LabNote.exe`。保留同目录的 DLL 和 `data` 文件夹。 |
+| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.7/LabNote-2.0.7-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |
+| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.7/LabNote-2.0.7-Windows-x64.zip) | 退出旧版，完整解压到新目录，打开 `Windows` 文件夹中的 `LabNote.exe`。保留同目录的 DLL 和 `data` 文件夹。 |
 
 <details>
-<summary>手机扫码下载 Android v2.0.6</summary>
+<summary>手机扫码下载 Android v2.0.7</summary>
 
 ![Android 安装包下载二维码](docs/screenshots/android-download.png)
 
@@ -20,13 +20,26 @@
 
 </details>
 
-**从 v1.x 升级前，请先在两端分别[备份并校验](#备份与换机)。** 新版首次启动会复制旧实验库并核对数据，请预留空间。两端都升级到 v2.0.6，核对原有项目、样品和附件后再同步。v1.x 与 v2.x 无法互相同步。
+**升级前请在手机和电脑上分别[备份并校验](#备份与换机)。** 建议两端都升级到 v2.0.7，核对原有项目、样品和附件后再同步。删除和恢复操作也会同步。
 
-已安装 v1.4.0 的用户可以直接用「检查更新」。更新至 v2.0.6 后，Windows 入口在右上角，Android 入口在「我的」。检查更新只访问 GitHub，不上传实验记录。
+已安装 v1.4.0 或 v2.0.6 的用户可直接用「检查更新」。Windows 入口在右上角，Android 入口在「我的」。检查更新只访问 GitHub，不上传实验记录。从 v1.x 升级时，首次启动会复制并核对旧实验库，请预留空间。v1.x 与 v2.x 无法互相同步。
 
 HarmonyOS 暂时只提供[工程源码与验证说明](#鸿蒙开发与验证)，本次没有发布鸿蒙安装包。
 
-## v2.0.6 有哪些变化
+## v2.0.7 新增项目和样品管理
+
+| 想做什么 | 操作方法 |
+| --- | --- |
+| 给整个项目改名 | 电脑点左侧项目名旁的「⋮」，手机在「项目」页长按项目名。选「编辑项目」可修改名称、研究目的和颜色。样品、方案、独立实验及分组会一起更新。 |
+| 暂时收起项目 | 选「归档项目」，项目会从日常列表和提醒中隐藏。需要继续时，展开首页「已归档项目」，点「⋮」→「取消归档」。 |
+| 修改样品编号 | 点样品卡片右上角「⋮」→「编辑样品」，也可点详情页编号旁的铅笔。可修改材料、批次、母片和备注，用曾用编号仍能找到这片样品。 |
+| 给新样品套用同一方案 | 选「复制样品方案」并输入新编号。新样品从零进度开始，原片的记录、附件和封面留在原片。 |
+| 把样品移到另一个项目 | 先保存涉及多片样品的草稿，再选「移动到其他项目」。工艺、进度、返工历史和附件随样品移动。共同做过的步骤在两个项目中各自保留，之后独立编辑。 |
+| 删除或找回项目、样品 | 选「删除项目」或「删除样品」，核对影响范围后移入回收站。电脑从「设置」、手机从「我的」打开「回收站」恢复。若两者都已删除，先恢复项目，再恢复样品。 |
+
+例如，S01 和 S02 一起做了清洗，随后单独删除 S01。S02 仍保留这次清洗。即使后来修改了 S02 的清洗参数，从回收站恢复 S01 时也能找回它原来的参数。
+
+## 日常记录与对比
 
 - **按项目管理样品。** 先建项目、添加样品，再选择工艺方案或直接记录。每片样品独立显示进度，步骤可以跳着记、补记或在中间插入。
 - **只返工需要重做的步骤。** 支持单步、整段和自选范围。保留每次执行的参数与附件，导出时可以选当前工艺或完整履历。
@@ -36,13 +49,13 @@ HarmonyOS 暂时只提供[工程源码与验证说明](#鸿蒙开发与验证)�
 
 ## 界面预览
 
-| Windows 工艺履历 | Android 快捷记录 |
+| Windows 编辑项目 | Android 管理样品 |
 | :---: | :---: |
-| <img src="docs/screenshots/v206-workflow.png" alt="按阶段展示样品工艺和独立进度" width="690"> | <img src="docs/screenshots/v206-mobile.png" alt="在手机上填写参数、拍照或录音" width="245"> |
+| <img src="docs/screenshots/v207-edit-project.png" alt="在电脑上修改项目名称、目的和颜色" width="690"> | <img src="docs/screenshots/v207-mobile.png" alt="在样品卡片菜单编辑、复制方案、移动或删除样品" width="245"> |
 
-[查看选择性返工](docs/screenshots/v206-rework.png) · [查看步骤文件关联](docs/screenshots/v206-files.png)
+[项目菜单](docs/screenshots/v207-desktop.png) · [编辑样品](docs/screenshots/v207-edit-sample.png) · [工艺履历](docs/screenshots/v207-workflow.png) · [选择性返工](docs/screenshots/v207-rework.png) · [步骤文件关联](docs/screenshots/v207-files.png) · [快捷录音](docs/screenshots/v207-recording.png)
 
-截图由 v2.0.6 的界面测试生成，使用虚构的项目和样品数据。
+截图来自 v2.0.7 界面测试，使用虚构的项目和样品数据。
 
 ## 记录一次实验
 
@@ -149,6 +162,7 @@ node test/harmony_audio_test.cjs
 | --- | --- |
 | 应用入口与两端界面 | [main.dart](lib/main.dart) · [mobile.dart](lib/mobile.dart) · [desktop.dart](lib/desktop.dart) |
 | 项目、样品和工艺 | [notebook_home.dart](lib/notebook_home.dart) · [flow_projects.dart](lib/flow_projects.dart) · [flow_detail.dart](lib/flow_detail.dart) · [flow.dart](lib/flow.dart) |
+| 项目和样品管理 | [management_menu.dart](lib/management_menu.dart) · [project_management.dart](lib/project_management.dart) · [trash.dart](lib/trash.dart) |
 | 现场记录与文件关联 | [flow_entry.dart](lib/flow_entry.dart) · [media.dart](lib/media.dart) · [step_files.dart](lib/step_files.dart) |
 | 样品卡片与新手引导 | [desktop_sample_library.dart](lib/desktop_sample_library.dart) · [help.dart](lib/help.dart) · [手册正文](docs/manual.md) |
 | 版本检查与下载 | [updates.dart](lib/updates.dart) · [update_dialog.dart](lib/update_dialog.dart) |
