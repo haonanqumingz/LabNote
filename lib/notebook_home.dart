@@ -9,6 +9,7 @@ import 'update_dialog.dart';
 import 'flow.dart';
 import 'flow_detail.dart';
 import 'model.dart';
+import 'management_menu.dart';
 import 'record_search.dart';
 
 // A project book can have an unattributed import. Keep that record accessible
@@ -75,9 +76,10 @@ class _NotebookHomeState extends State<NotebookHome> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final records = store.records;
+    final archived = store.archivedProjects;
     final projects = <String, FlowWorkspace>{};
     for (final r in records) {
-      if (r.project.trim().isEmpty) continue;
+      if (r.project.trim().isEmpty || archived.contains(r.project)) continue;
       projects.putIfAbsent(r.project, () => FlowWorkspace(store, r.project));
     }
     final search = RecordSearch(query.text);
@@ -386,7 +388,12 @@ class _NotebookHomeState extends State<NotebookHome> {
                 for (final w in matchingProjects)
                   ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-                    leading: Icon(Icons.folder_outlined, color: colors.primary),
+                    leading: Icon(
+                      Icons.folder_outlined,
+                      color: w.data.color == 0
+                          ? colors.primary
+                          : Color(w.data.color),
+                    ),
                     title: Text(w.project.isEmpty ? '未分组' : w.project),
                     subtitle: w.goal.isEmpty
                         ? null
@@ -399,12 +406,33 @@ class _NotebookHomeState extends State<NotebookHome> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(w.samples.length.toString() + ' 片'),
-                        const Icon(Icons.chevron_right),
+                        if (widget.mobile)
+                          ProjectMenu(w)
+                        else
+                          const Icon(Icons.chevron_right),
                       ],
                     ),
                     onTap: () => widget.openProject(w.project),
+                    onLongPress: () => ProjectMenu.longPress(context, w),
                   ),
               ],
+              if (archived.isNotEmpty && !searching)
+                ExpansionTile(
+                  leading: const Icon(Icons.inventory_2_outlined),
+                  title: const Text('已归档项目'),
+                  children: [
+                    for (final name in archived)
+                      ListTile(
+                        title: Text(name),
+                        onTap: () => widget.openProject(name),
+                        trailing: ProjectMenu(FlowWorkspace(store, name)),
+                        onLongPress: () => ProjectMenu.longPress(
+                          context,
+                          FlowWorkspace(store, name),
+                        ),
+                      ),
+                  ],
+                ),
               if (old.isNotEmpty) ...[
                 heading('旧版与待归属记录'),
                 for (final r in old)

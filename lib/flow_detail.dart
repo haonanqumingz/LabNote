@@ -3,6 +3,7 @@ import 'actions.dart' show editStep;
 import 'flow.dart';
 import 'flow_editor.dart';
 import 'flow_entry.dart';
+import 'management_menu.dart';
 import 'media.dart' show previewFile;
 import 'model.dart';
 import 'project_form.dart';
@@ -1051,14 +1052,31 @@ class _FlowDetailState extends State<FlowDetail> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          [
-                            sample.label,
-                            sample.material,
-                            sample.batch,
-                          ].where((s) => s.isNotEmpty).join(' · '),
-                          style: Theme.of(context).textTheme.titleLarge,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                [
+                                  sample.label,
+                                  sample.material,
+                                  sample.batch,
+                                ].where((s) => s.isNotEmpty).join(' · '),
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '编辑样品',
+                              onPressed: () => manageSample(
+                                context,
+                                w,
+                                sample,
+                                SampleAction.edit,
+                              ),
+                              icon: const Icon(Icons.edit_outlined, size: 19),
+                            ),
+                          ],
                         ),
+                        if (sample.notes.isNotEmpty) Text(sample.notes),
                         const SizedBox(height: 8),
                         if (plan != null) ...[
                           Text(

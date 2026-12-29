@@ -94,7 +94,11 @@ Future<void> _restore(
   String result;
   try {
     await store.setDeleted(record, false, step: step);
-    result = step == null ? '已恢复到实验列表' : '已恢复到原实验';
+    result = record.trashBatch != null
+        ? (record.sampleSource != null ? '样品已恢复到原项目' : '已恢复整个项目')
+        : step == null
+        ? '已恢复到实验列表'
+        : '已恢复到原实验';
   } catch (error) {
     result = '恢复未完成。$error';
   }
@@ -190,7 +194,8 @@ Future<void> openTrash(BuildContext context, LabStore store) async {
 
 Widget _contents(BuildContext context, LabStore store) {
   final entries = <({LabRecord record, LabStep? step, DateTime when})>[
-    for (final r in store.trash) (record: r, step: null, when: r.deletedAt!),
+    for (final r in store.trashEntries)
+      (record: r, step: null, when: r.deletedAt!),
     for (final r in store.records)
       for (final s in r.deletedSteps) (record: r, step: s, when: s.deletedAt!),
   ]..sort((a, b) => b.when.compareTo(a.when));
@@ -208,7 +213,7 @@ Widget _contents(BuildContext context, LabStore store) {
           const SizedBox(height: 12),
           Text('回收站为空', style: theme.textTheme.titleMedium),
           const SizedBox(height: 6),
-          const Text('删除的实验和单条记录会保留在这里。'),
+          const Text('删除的项目、样品、实验和单条记录会保留在这里。'),
         ],
       ),
     );
@@ -225,13 +230,20 @@ Widget _contents(BuildContext context, LabStore store) {
         );
       }
       final item = entries[i - 1], record = item.record, step = item.step;
-      final label = step == null
+      final batch = record.trashBatch != null;
+      final label = batch
+          ? '${record.project} · ${store.trashGroup(record).fold<int>(0, (n, r) => n + r.steps.length)} 条记录'
+          : step == null
           ? '实验 · ${record.sample} · ${record.steps.length} 条记录'
           : '记录 · ${record.title} · ${record.sample}';
       return ListTile(
         contentPadding: const EdgeInsets.symmetric(vertical: 6),
         title: Text(
-          step?.title ?? record.title,
+          batch
+              ? (record.sampleSource == null
+                    ? '项目 · ${record.project}'
+                    : '样品 · ${record.sample}')
+              : step?.title ?? record.title,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),

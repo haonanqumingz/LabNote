@@ -3,7 +3,7 @@ part of 'model.dart';
 /// Snapshot of one physical specimen at the time of participation.
 /// A label can be reused. Only an explicit choice carries the id across runs.
 class LabSample {
-  final String id, label, batch, material;
+  final String id, label, batch, material, notes;
   final List<String> aliases;
   final String? parentId;
 
@@ -12,6 +12,7 @@ class LabSample {
     required this.label,
     this.batch = '',
     this.material = '',
+    this.notes = '',
     List<String> aliases = const [],
     this.parentId,
   }) : id = _validId(id ?? _id()),
@@ -37,12 +38,20 @@ class LabSample {
         material: material,
       );
 
-  LabSample edit({String? label, String? batch, String? material}) => LabSample(
+  LabSample edit({
+    String? label,
+    String? batch,
+    String? material,
+    String? notes,
+    String? parentId,
+    bool clearParent = false,
+  }) => LabSample(
     id: id,
     label: label ?? this.label,
     batch: batch ?? this.batch,
     material: material ?? this.material,
-    parentId: parentId,
+    notes: notes ?? this.notes,
+    parentId: clearParent ? null : parentId ?? this.parentId,
     aliases: [...aliases, if (label != null && label != this.label) this.label]
       ..remove(label ?? this.label),
   );
@@ -52,6 +61,7 @@ class LabSample {
     'label': label,
     'batch': batch,
     'material': material,
+    if (notes.isNotEmpty) 'notes': notes,
     if (aliases.isNotEmpty) 'aliases': aliases,
     if (parentId != null) 'parentId': parentId,
   };
@@ -60,6 +70,7 @@ class LabSample {
     label: j['label'],
     batch: j['batch'],
     material: j['material'],
+    notes: j['notes'] ?? '',
     aliases: List<String>.from(j['aliases'] ?? const []),
     parentId: j['parentId'],
   );

@@ -177,7 +177,25 @@ class FlowState {
 class FlowBook {
   final List<FlowPlan> plans;
   final Map<String, FlowState> routes;
-  const FlowBook({this.plans = const [], this.routes = const {}});
+  final bool archived;
+  final int color;
+  const FlowBook({
+    this.plans = const [],
+    this.routes = const {},
+    this.archived = false,
+    this.color = 0,
+  });
+  FlowBook edit({
+    List<FlowPlan>? plans,
+    Map<String, FlowState>? routes,
+    bool? archived,
+    int? color,
+  }) => FlowBook(
+    plans: plans ?? this.plans,
+    routes: Map.unmodifiable(routes ?? this.routes),
+    archived: archived ?? this.archived,
+    color: color ?? this.color,
+  );
   void validate(List<LabSample> members, List<LabStep> steps) {
     final ids = members.map((s) => s.id).toSet();
     if (!ids.containsAll(routes.keys)) {
@@ -212,8 +230,12 @@ class FlowBook {
   Map<String, dynamic> toJson() => {
     'plans': plans.map((p) => p.toJson()).toList(),
     'routes': routes.map((k, v) => MapEntry(k, v.toJson())),
+    if (archived) 'archived': true,
+    if (color != 0) 'color': color,
   };
   factory FlowBook.fromJson(Map<String, dynamic> j) => FlowBook(
+    archived: j['archived'] ?? false,
+    color: j['color'] ?? 0,
     plans: List.unmodifiable([
       for (final p in j['plans'] as List) FlowPlan.fromJson(p),
     ]),
@@ -351,8 +373,10 @@ class FlowWorkspace {
   final LabStore store;
   final String project;
   final List<LabRecord> records;
+  final int version;
   FlowWorkspace(this.store, this.project)
-    : records = store.records.where((r) => r.project == project).toList();
+    : version = store.dataVersion,
+      records = store.records.where((r) => r.project == project).toList();
   late final LabRecord? book = records.where((r) => r.flow != null).firstOrNull;
   late final FlowBook data = book?.flow ?? const FlowBook();
   String get goal => book?.purpose ?? '';
@@ -385,6 +409,7 @@ class FlowWorkspace {
 
   Future<void> _write({
     String? goal,
+    int? color,
     List<FlowPlan>? plans,
     Map<String, FlowState> changed = const {},
     List<LabSample> added = const [],
@@ -396,7 +421,8 @@ class FlowWorkspace {
         latest.length != records.length ||
         !records.toSet().containsAll(latest))
       throw StateError('项目数据已变化，请返回项目后重试。');
-    final flow = FlowBook(
+    final flow = data.edit(
+      color: color,
       plans: List.unmodifiable(plans ?? data.plans),
       routes: Map.unmodifiable({...data.routes, ...changed}),
     );
@@ -433,10 +459,10 @@ class FlowWorkspace {
     await store.save(updated);
   }
 
-  Future<void> create(String goal) async {
+  Future<void> create(String goal, {int color = 0}) async {
     if (records.isNotEmpty || store.records.any((r) => r.project == project))
       throw StateError('项目名称已存在。');
-    await _write(goal: goal);
+    await _write(goal: goal, color: color);
   }
 
   List<FlowPlan> _include(FlowPlan plan) {

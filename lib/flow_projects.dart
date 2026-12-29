@@ -11,6 +11,7 @@ import 'flow_detail.dart';
 import 'flow_editor.dart';
 import 'harmony_media.dart';
 import 'lab_platform.dart';
+import 'management_menu.dart';
 import 'media.dart' show sampleCoverPng;
 import 'mobile_wafer.dart';
 import 'model.dart';
@@ -31,11 +32,12 @@ String _metadata(LabSample s) => [
 String _counts(FlowPlan p) => '${p.stages.length} 个阶段 · ${p.tasks.length} 步';
 Future<String?> createProject(BuildContext context, LabStore store) async {
   var name = '', goal = '';
+  var color = 0;
   final created = await showProjectForm(
     context,
     title: '新建项目',
     submit: '创建项目',
-    fields: (_) => [
+    fields: (change) => [
       TextField(
         autofocus: true,
         decoration: const InputDecoration(
@@ -50,6 +52,7 @@ Future<String?> createProject(BuildContext context, LabStore store) async {
         maxLines: 5,
         onChanged: (v) => goal = v.trim(),
       ),
+      projectColors(color, (v) => change(() => color = v)),
     ],
     save: () async {
       if (name.isEmpty) throw const FormatException('请填写项目名称。');
@@ -58,7 +61,7 @@ Future<String?> createProject(BuildContext context, LabStore store) async {
           .any((p) => p.trim().toLowerCase() == name.toLowerCase())) {
         throw const FormatException('已有同名项目，请在顶部切换项目或换个名称。');
       }
-      await FlowWorkspace(store, name).create(goal);
+      await FlowWorkspace(store, name).create(goal, color: color);
     },
   );
   return created ? name : null;
@@ -97,10 +100,11 @@ class _FlowProjectsState extends State<FlowProjects>
   final _search = TextEditingController();
 
   LabStore get store => widget.store;
-  Set<String> get _projects => store.records
-      .map((r) => r.project)
-      .where((p) => p.trim().isNotEmpty)
-      .toSet();
+  Set<String> get _projects => {
+    ...store.activeProjects,
+    if (_project != null && store.archivedProjects.contains(_project))
+      _project!,
+  };
 
   @override
   void initState() {
@@ -449,6 +453,7 @@ class _FlowProjectsState extends State<FlowProjects>
     listenable: store,
     builder: (context, _) {
       final projects = _projects;
+      final archived = store.archivedProjects;
       final current = projects.contains(_project)
           ? _project
           : projects.firstOrNull;
@@ -464,6 +469,7 @@ class _FlowProjectsState extends State<FlowProjects>
           : '项目';
       return Scaffold(
         appBar: AppBar(
+          titleSpacing: compact ? 4 : null,
           title: current == null
               ? Text(title)
               : DropdownButtonHideUnderline(
@@ -476,7 +482,8 @@ class _FlowProjectsState extends State<FlowProjects>
                         DropdownMenuItem(
                           value: name,
                           child: Text(
-                            _projectName(name),
+                            (archived.contains(name) ? '已归档 · ' : '') +
+                                _projectName(name),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -487,6 +494,22 @@ class _FlowProjectsState extends State<FlowProjects>
                   ),
                 ),
           actions: [
+            if (!comparison && !templates && workspace != null)
+              ProjectMenu(
+                workspace,
+                create: compact && !widget.embedded ? _create : null,
+                changed: (name) {
+                  if (!mounted) return;
+                  if (name != null) {
+                    _select(name);
+                  } else if (store.activeProjects.isNotEmpty) {
+                    _select(store.activeProjects.first);
+                  } else {
+                    setState(() => _project = null);
+                    if (!widget.embedded) Navigator.maybePop(context);
+                  }
+                },
+              ),
             if (!comparison &&
                 !templates &&
                 widget.onOpenBook != null &&
@@ -496,7 +519,10 @@ class _FlowProjectsState extends State<FlowProjects>
                 onPressed: () => widget.onOpenBook!(workspace!.book!),
                 icon: const Icon(Icons.folder_open_outlined),
               ),
-            if (current != null && !widget.embedded && !comparison)
+            if (current != null &&
+                !widget.embedded &&
+                !comparison &&
+                (!compact || templates))
               if (compact)
                 IconButton(
                   onPressed: _create,
@@ -708,6 +734,7 @@ class _FlowProjectsState extends State<FlowProjects>
             ...s.aliases,
             s.batch,
             s.material,
+            s.notes,
           ].any((v) => v.toLowerCase().contains(q)),
         )
         .toList();
@@ -783,8 +810,16 @@ class _FlowProjectsState extends State<FlowProjects>
                   final open = _expanded.contains(s.id);
                   return Expanded(
                     child: _SampleCard(
-                      key: ValueKey(s.id),
+                      key: ValueKey((project, s.id)),
                       store: store,
+                      workspace: w,
+                      onManaged: () {
+                        if (!mounted) return;
+                        setState(() {
+                          _expanded.remove(s.id);
+                          _search.clear();
+                        });
+                      },
                       sample: s,
                       title: _identity(w, s),
                       route: w.route(s.id),
@@ -1105,6 +1140,8 @@ class _SampleCard extends StatefulWidget {
   const _SampleCard({
     super.key,
     required this.store,
+    required this.workspace,
+    required this.onManaged,
     required this.sample,
     required this.title,
     required this.route,
@@ -1115,6 +1152,8 @@ class _SampleCard extends StatefulWidget {
     required this.preview,
   });
   final LabStore store;
+  final FlowWorkspace workspace;
+  final VoidCallback onManaged;
   final LabSample sample;
   final String title;
   final SampleRoute route;
@@ -1222,34 +1261,60 @@ class _SampleCardState extends State<_SampleCard> {
                         child: Material(
                           color: Theme.of(context).colorScheme.surface,
                           shape: const CircleBorder(),
-                          child: _cover == null
-                              ? IconButton(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _editCover(false),
-                                  tooltip: '设置封面',
-                                  icon: const Icon(
-                                    Icons.add_photo_alternate_outlined,
-                                  ),
-                                )
-                              : PopupMenuButton<bool>(
-                                  enabled: !_busy,
-                                  tooltip: '编辑封面',
-                                  icon: const Icon(
-                                    Icons.add_photo_alternate_outlined,
-                                  ),
-                                  onSelected: _editCover,
-                                  itemBuilder: (_) => const [
-                                    PopupMenuItem(
-                                      value: false,
-                                      child: Text('更换封面'),
-                                    ),
-                                    PopupMenuItem(
-                                      value: true,
-                                      child: Text('移除封面'),
-                                    ),
-                                  ],
+                          child: PopupMenuButton<SampleAction>(
+                            enabled: !_busy,
+                            tooltip: '管理样品 ${widget.sample.label}',
+                            icon: const Icon(Icons.more_vert),
+                            onSelected: (action) async {
+                              if (action == SampleAction.cover ||
+                                  action == SampleAction.removeCover) {
+                                await _editCover(
+                                  action == SampleAction.removeCover,
+                                );
+                                return;
+                              }
+                              final saved = await manageSample(
+                                context,
+                                widget.workspace,
+                                widget.sample,
+                                action,
+                              );
+                              if (saved && mounted) widget.onManaged();
+                            },
+                            itemBuilder: (_) => [
+                              const PopupMenuItem(
+                                value: SampleAction.edit,
+                                child: Text('编辑样品'),
+                              ),
+                              PopupMenuItem(
+                                value: SampleAction.cover,
+                                child: Text(_cover == null ? '设置封面' : '更换封面'),
+                              ),
+                              if (_cover != null)
+                                const PopupMenuItem(
+                                  value: SampleAction.removeCover,
+                                  child: Text('移除封面'),
                                 ),
+                              PopupMenuItem(
+                                value: SampleAction.copy,
+                                enabled: widget.route.plan != null,
+                                child: const Text('复制样品方案'),
+                              ),
+                              const PopupMenuItem(
+                                value: SampleAction.move,
+                                child: Text('移动到其他项目'),
+                              ),
+                              PopupMenuItem(
+                                value: SampleAction.delete,
+                                child: Text(
+                                  '删除样品',
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],

@@ -49,6 +49,7 @@ class RecordSearch {
         ...p.aliases,
         p.batch,
         p.material,
+          p.notes,
       ],
       r.batch,
       r.material,

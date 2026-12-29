@@ -12,10 +12,11 @@ import 'flow.dart';
 part 'template_data.dart';
 
 part 'sample_data.dart';
+part 'project_management.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '2.0.6';
+const labNoteVersion = '2.0.7';
 const notebookSchema = 7;
 
 String newLabId() => _id();
@@ -144,6 +145,9 @@ class LabStep {
 
 class LabRecord {
   final FlowBook? flow;
+  // A batch is restored as a unit. A sample fragment remembers which
+  // original record to rejoin, even after the project has been renamed.
+  final String? trashBatch, sampleSource;
   final String id, revision, title, project, material;
   final String batch, purpose, conclusion, origin;
   final List<LabSample> participants;
@@ -183,6 +187,8 @@ class LabRecord {
   final DateTime created, updated;
   LabRecord({
     this.flow,
+    this.trashBatch,
+    this.sampleSource,
     String? id,
     String? revision,
     required this.title,
@@ -219,6 +225,8 @@ class LabRecord {
   }
   LabRecord edit({
     FlowBook? flow,
+    String? trashBatch,
+    String? sampleSource,
     String? title,
     String? sample,
     List<String>? otherSamples,
@@ -235,6 +243,8 @@ class LabRecord {
   }) => LabRecord(
     id: id,
     flow: flow ?? this.flow,
+    trashBatch: deleted == false ? null : trashBatch ?? this.trashBatch,
+    sampleSource: deleted == false ? null : sampleSource ?? this.sampleSource,
     created: created ?? this.created,
     title: title ?? this.title,
     participants:
@@ -279,6 +289,8 @@ class LabRecord {
   );
   Map<String, dynamic> toJson({bool forArchive = false}) => {
     if (flow != null) 'flow': flow!.toJson(),
+    if (trashBatch != null) 'trashBatch': trashBatch,
+    if (sampleSource != null) 'sampleSource': sampleSource,
     'id': id,
     'revision': revision,
     'ancestors': ancestors,
@@ -300,6 +312,8 @@ class LabRecord {
     'steps': (forArchive ? steps : allSteps).map((s) => s.toJson()).toList(),
   };
   factory LabRecord.fromJson(Map<String, dynamic> j) => LabRecord(
+    trashBatch: j['trashBatch'] == null ? null : _validId(j['trashBatch']),
+    sampleSource: j['sampleSource'] == null ? null : _validId(j['sampleSource']),
     flow: j['flow'] == null ? null : FlowBook.fromJson(j['flow']),
     id: _validId(j['id']),
     revision: _validId(j['revision']),
@@ -806,6 +820,10 @@ class LabStore extends ChangeNotifier {
     final LabRecord next;
     if (step == null) {
       if ((current.deletedAt != null) == deleted) return;
+      if (!deleted && current.trashBatch != null) {
+        _restoreBatch(current);
+        return;
+      }
       next = current.edit(deleted: deleted);
     } else {
       if (current.deletedAt != null) throw StateError('请先恢复整项实验。');
@@ -973,7 +991,7 @@ class LabStore extends ChangeNotifier {
   }
 
   int get trashCount =>
-      trash.length + records.fold<int>(0, (n, r) => n + r.deletedSteps.length);
+      trashEntries.length + records.fold<int>(0, (n, r) => n + r.deletedSteps.length);
   Future<void> emptyTrash(int expectedVersion) async {
     if (expectedVersion != dataVersion) throw StateError('回收站已更新，请确认最新内容。');
     final keys = <String>{
@@ -1039,6 +1057,8 @@ class LabStore extends ChangeNotifier {
     }
     _db.execute('BEGIN IMMEDIATE');
     try {
+      _updateParents(updates.keys, next);
+      _relocateDrafts(updates.keys, next);
       for (final key in added) {
         _db.execute('INSERT OR IGNORE INTO purges VALUES(?)', [key]);
         // Local drafts and pending recordings survive a purge on either device.

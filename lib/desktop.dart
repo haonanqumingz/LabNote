@@ -7,6 +7,8 @@ import 'backup_page.dart';
 import 'desktop_sample_library.dart';
 import 'desktop_samples.dart';
 import 'notebook_home.dart';
+import 'flow.dart';
+import 'management_menu.dart';
 import 'flow_detail.dart';
 import 'flow_projects.dart';
 import 'help.dart';
@@ -532,11 +534,11 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Widget _navigation(bool compact) {
-    final projects = store.records
-        .map((r) => r.project)
-        .where((s) => s.trim().isNotEmpty)
-        .toSet()
-        .toList();
+    final projects = store.activeProjects.toList();
+    final projectColors = {
+      for (final r in store.records)
+        if (r.flow != null && r.flow!.color != 0) r.project: Color(r.flow!.color),
+    };
     Widget item(String text, IconData icon, VoidCallback tap, bool selected, {Color? dot}) {
       final fg = selected ? _accent : _ink;
       return Padding(
@@ -550,7 +552,7 @@ class _DesktopShellState extends State<DesktopShell> {
               onTap: tap,
               borderRadius: _corners,
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 10),
+                padding: EdgeInsets.symmetric(vertical: dot != null && !compact ? 1 : 11, horizontal: 10),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -568,6 +570,21 @@ class _DesktopShellState extends State<DesktopShell> {
                           ),
                         ),
                       ),
+                      if (dot != null)
+                        SizedBox.square(
+                          dimension: 36,
+                          child: ProjectMenu(
+                            FlowWorkspace(store, text),
+                            changed: (name) {
+                              if (!mounted || _project != text) return;
+                              if (name == null) {
+                                _go(_Page.home);
+                              } else {
+                                _projects(project: name);
+                              }
+                            },
+                          ),
+                        ),
                     ],
                   ],
                 ),
@@ -642,7 +659,7 @@ class _DesktopShellState extends State<DesktopShell> {
                       Icons.square_rounded,
                       () => _projects(project: projects[i]),
                       _project == projects[i] && _page == _Page.projects,
-                      dot: _projectColors[i % _projectColors.length],
+                      dot: projectColors[projects[i]] ?? _projectColors[i % _projectColors.length],
                     ),
                 ],
               ],
