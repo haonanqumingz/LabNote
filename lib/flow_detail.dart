@@ -548,6 +548,89 @@ class _FlowDetailState extends State<FlowDetail> {
     );
   }
 
+  Widget _recipeMenu(FlowWorkspace w, FlowTask task, int index) {
+    final recipe = task.recipes[index];
+    return PopupMenuButton<_PlanAction>(
+      key: ValueKey(('recipe-menu', task.id, index)),
+      tooltip: '编辑或删除配方 · ${recipe.label}',
+      icon: const Icon(Icons.more_horiz, size: 19),
+      padding: EdgeInsets.zero,
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: _PlanAction.edit, child: Text('编辑 Recipe')),
+        PopupMenuItem(value: _PlanAction.remove, child: Text('删除 Recipe')),
+      ],
+      onSelected: (action) => _guard(() async {
+        if (action == _PlanAction.edit) {
+          final edited = await editTaskRecipe(
+            context,
+            store,
+            task.selectRecipe(index),
+          );
+          if (!mounted || edited == null) return;
+          if (edited.recipeIndex != index)
+            throw const FormatException('本步已有相同配方，请修改名称或参数。');
+          await _setRecipe(w, edited.selectRecipe(task.recipeIndex));
+          return;
+        }
+        final updated = task.removeRecipeAt(index);
+        await showProjectForm(
+          context,
+          title: '删除 Recipe「${recipe.label}」？',
+          submit: '确认删除 Recipe',
+          fields: (_) => [
+            Text('仅从本片的「${task.name}」中删除这套配方。步骤、实测记录和 Flow 库都保留。'),
+            if (recipe.description.isNotEmpty) Text(recipe.description),
+            Text(
+              updated.hasRecipe
+                  ? '删除后选用 · ${updated.recipe!.label}'
+                  : '删除后本步将不预设配方。',
+            ),
+          ],
+          save: () => _setRecipe(w, updated),
+        );
+      }),
+    );
+  }
+
+  Future<void> _removePlanItem(
+    FlowWorkspace w,
+    FlowStage stage,
+    FlowTask? task,
+  ) async {
+    final route = w.route(id);
+    final kind = task == null ? 'Module' : 'Step';
+    final tasks = task == null ? stage.tasks : [task];
+    final hasHistory = tasks.any((t) => route.locked.contains(t.id));
+    final blocksUndo =
+        route.canUndo &&
+        route.rounds.last.keys.any(
+          (key) => tasks.any((t) => route.state.links[key]?.task == t.id),
+        );
+    final removed = await showProjectForm(
+      context,
+      title: '删除 $kind「${task?.name ?? stage.name}」？',
+      submit: '确认删除 $kind',
+      fields: (_) => [
+        if (task == null)
+          Text('将从本片计划移除 ${tasks.length} 步，包括已完成的 ${route.count(stage)} 步。'),
+        if (task != null && stage.tasks.length == 1)
+          Text('这是「${stage.name}」中最后一步，空模块会一并移除。'),
+        if (hasHistory) const Text('移除后不再计入进度。已有记录、附件和返工历史保留在时间线，导出时可选「完整履历」。'),
+        if (blocksUndo) const Text('涉及最近一次返工。删除后将无法撤销该轮返工。'),
+        const Text('只修改这片样品，其他样品、项目方案和 Flow 库保持原样。'),
+      ],
+      save: () => task != null && !hasHistory
+          ? w.removePending(id, task.id)
+          : w.removeFromPlan(id, stage.id, taskId: task?.id),
+    );
+    if (!mounted || !removed) return;
+    setState(() {
+      if (tasks.any((t) => t.id == _inline)) _inline = null;
+      if (tasks.any((t) => t.id == _insertedTaskId)) _insertedTaskId = null;
+      if (task == null || stage.tasks.length == 1) expanded.remove(stage.id);
+    });
+  }
+
   Widget _sampleMenu(
     FlowWorkspace w,
     FlowStage stage,
@@ -560,7 +643,9 @@ class _FlowDetailState extends State<FlowDetail> {
       tooltip: '调整本片${module ? "阶段" : "步骤"}：${task?.name ?? stage.name}',
       icon: const Icon(Icons.more_vert),
       onSelected: (value) => _guard(() async {
-        if (task == null) {
+        if (value == _PlanAction.remove) {
+          await _removePlanItem(w, stage, task);
+        } else if (task == null) {
           await _module(
             w,
             stage,
@@ -571,27 +656,6 @@ class _FlowDetailState extends State<FlowDetail> {
           );
         } else if (value == _PlanAction.addRecipe) {
           await _insertRecipe(w, task);
-        } else if (value == _PlanAction.remove) {
-          final ok = await showDialog<bool>(
-            context: context,
-            builder: (c) => AlertDialog(
-              title: Text('删除待做步骤「${task.name}」？'),
-              content: const Text('仅从这片样品的计划中移除。若阶段已空，会一并移除空阶段。'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(c),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(c, true),
-                  child: const Text('确认删除待做'),
-                ),
-              ],
-            ),
-          );
-          if (ok != true || !mounted) return;
-          await w.removePending(id, task.id);
-          if (mounted && _inline == task.id) setState(() => _inline = null);
         } else if (value == _PlanAction.edit) {
           await _addTask(
             w,
@@ -631,10 +695,16 @@ class _FlowDetailState extends State<FlowDetail> {
             child: Text('添加候选 Recipe'),
           ),
         ],
-        if (LabPlatform.current.desktop &&
-            task != null &&
-            !w.route(id).locked.contains(task.id))
-          const PopupMenuItem(value: _PlanAction.remove, child: Text('删除待做步骤')),
+        if (LabPlatform.current.desktop) ...[
+          const PopupMenuDivider(),
+          PopupMenuItem(
+            value: _PlanAction.remove,
+            child: Text(
+              module ? '删除 Module' : '删除 Step',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1012,7 +1082,9 @@ class _FlowDetailState extends State<FlowDetail> {
       });
 
   void _attempts(SampleRoute r, String task) {
-    final rows = r.events.where((e) => e.link.task == task && e.isProcess);
+    final rows = r.events.where(
+      (e) => e.link.attemptGroup == task && e.isProcess,
+    );
     showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
@@ -1029,7 +1101,11 @@ class _FlowDetailState extends State<FlowDetail> {
                     '第 ' +
                         (i + 1).toString() +
                         ' 次 · ' +
-                        (r.historical(e) ? '历史' : '当前') +
+                        (r.historical(e)
+                            ? '历史'
+                            : e.link.removed
+                            ? '已从计划移除'
+                            : '当前') +
                         '  ' +
                         _when(e.step.time),
                     style: Theme.of(c).textTheme.titleSmall,
@@ -1127,6 +1203,7 @@ class _FlowDetailState extends State<FlowDetail> {
                   ),
                 if (LabPlatform.current.desktop &&
                     e.isProcess &&
+                    !e.link.removed &&
                     !r.historical(e) &&
                     !r.issue(e))
                   TextButton(
@@ -1157,7 +1234,7 @@ class _FlowDetailState extends State<FlowDetail> {
                         onPressed: () => Navigator.pop(c, 'redo'),
                         child: const Text('从这步返工'),
                       ),
-                    if (e.link.task.isNotEmpty)
+                    if (e.link.attemptGroup.isNotEmpty)
                       TextButton(
                         onPressed: () => Navigator.pop(c, 'compare'),
                         child: const Text('历次对比'),
@@ -1226,7 +1303,7 @@ class _FlowDetailState extends State<FlowDetail> {
       case 'redo':
         await _redo(latest, current);
       case 'compare':
-        _attempts(latest.route(id), current.link.task);
+        _attempts(latest.route(id), current.link.attemptGroup);
       case 'edit':
         await _correct(current);
       case 'delete':
@@ -1310,6 +1387,7 @@ class _FlowDetailState extends State<FlowDetail> {
           s.title,
           if (issue) '异常',
           if (historical) '历史',
+          if (e.link.removed) '已从计划移除',
           if (e.link.repair) '补救',
         ].where((s) => s.isNotEmpty).join(' · '),
         style: TextStyle(
@@ -1359,8 +1437,9 @@ class _FlowDetailState extends State<FlowDetail> {
 
   Widget _past(FlowWorkspace w, FlowRound round, String number) {
     final r = w.route(id);
-    final start = r.byKey[round.start];
-    final children = round.keys
+    final keys = r.state.plannedKeys(round);
+    final start = r.byKey[keys.first];
+    final children = keys
         .skip(1)
         .map((k) => r.byKey[k])
         .whereType<FlowEvent>()
@@ -1478,7 +1557,9 @@ class _FlowDetailState extends State<FlowDetail> {
               if (i > 0) const Divider(height: 1, indent: 18, endIndent: 18),
               if (tab == 0)
                 for (final round in r.rounds.where(
-                  (v) => r.state.links[v.start]?.task == t.id,
+                  (v) =>
+                      r.state.links[r.state.plannedKeys(v).firstOrNull]?.task ==
+                      t.id,
                 ))
                   _past(w, round, '$index.' + (i + 1).toString()),
               if (tab == 0 && r.current[t.id] != null)
@@ -1503,11 +1584,11 @@ class _FlowDetailState extends State<FlowDetail> {
                   subtitle: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (t.recipes.length > 1 &&
-                          LabPlatform.current.desktop) ...[
+                      if (t.hasRecipe && LabPlatform.current.desktop) ...[
                         RecipeChoices(
                           t,
                           (task) => _guard(() => _setRecipe(w, task)),
+                          menu: (i) => _recipeMenu(w, t, i),
                         ),
                         if (t.details.isNotEmpty)
                           Text(
@@ -1654,6 +1735,7 @@ class _FlowDetailState extends State<FlowDetail> {
     final free = r.events.where(
       (e) =>
           e.link.task.isEmpty &&
+          !e.link.removed &&
           e.link.parent.isEmpty &&
           !r.historical(e) &&
           !r.attachedFiles.contains(e.key),
@@ -1778,7 +1860,9 @@ class _FlowDetailState extends State<FlowDetail> {
                   icon: const Icon(Icons.library_add_outlined),
                   label: const Text('回存到 Flow 库'),
                 ),
-            if (profile.process.isNotEmpty || r.rounds.isNotEmpty)
+            if (profile.process.isNotEmpty ||
+                r.rounds.isNotEmpty ||
+                r.events.any((e) => e.link.removed))
               SampleExportButton(store: store, profile: profile),
           ],
         ),
@@ -1877,7 +1961,11 @@ class _FlowDetailState extends State<FlowDetail> {
                               icon: const Icon(Icons.edit_note),
                               label: const Text('随记'),
                             ),
-                            if (r.rounds.isNotEmpty && r.status == '进行中')
+                            if (r.rounds.any(
+                                  (round) =>
+                                      r.state.plannedKeys(round).isNotEmpty,
+                                ) &&
+                                r.status == '进行中')
                               TextButton(
                                 onPressed: () => _compose(w, repair: true),
                                 child: const Text('添加补救工艺'),

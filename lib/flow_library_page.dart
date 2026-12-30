@@ -629,6 +629,8 @@ class _EditorState extends State<_Editor> {
                         icon: const Icon(Icons.add),
                         label: const Text('添加参数'),
                       ),
+                      if (widget.localOnly)
+                        field('工艺类别', category, (v) => category = v),
                     ] else ...[
                       Text(
                         kind == FlowKind.step

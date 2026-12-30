@@ -6,6 +6,8 @@ import 'package:labnote/flow_detail.dart';
 import 'package:labnote/lab_platform.dart';
 import 'package:labnote/model.dart';
 import 'package:labnote/backup.dart';
+import 'package:labnote/sample_lineage.dart';
+import 'package:labnote/report.dart';
 import 'navigation.dart';
 
 void main() {
@@ -161,6 +163,180 @@ void main() {
     ]);
   });
 
+  test('整段删除遇到草稿不会部分写入，移除返工步骤后旧记录不会重新计入进度', () async {
+    final stage = FlowStage(
+      name: '光刻',
+      tasks: [
+        FlowTask(
+          name: '匀胶',
+          recipeName: '配方 A',
+          params: const [FlowParam('时间', '40', 's')],
+        ),
+        FlowTask(name: '前烘'),
+        FlowTask(name: '检查'),
+      ],
+    );
+    final plan = FlowPlan(name: '原始方案', stages: [stage]);
+    await w().apply(plan, {a.id, b.id});
+    for (final t in stage.tasks.take(2)) {
+      await w().append(a.id, [
+        LabStep(
+          kind: 'process',
+          title: t.name,
+          sampleIds: [a.id, b.id],
+          fields: t.preset,
+        ),
+      ], task: t);
+    }
+    await w().rework(a.id, route().events.first, '膜厚不均');
+    final draft = flowDraftKey('器件', a.id, stage.tasks.last.id);
+    store.writeDraft(draft, '草稿内容');
+    final before = route().state.toJson();
+    await expectLater(
+      w().removeFromPlan(a.id, stage.id),
+      throwsFormatException,
+    );
+    expect(route().state.toJson(), before);
+    expect(store.readDraft(draft), '草稿内容');
+    store.writeDraft(draft, null);
+    await w().removeFromPlan(a.id, stage.id, taskId: stage.tasks.first.id);
+    expect(route().next!.id, stage.tasks[1].id);
+    expect(route().pendingRework, {stage.tasks[1].id});
+    expect(route().rounds.single.reason, '膜厚不均');
+    final legacy = route().state.toJson()..remove('roundHistory');
+    expect(FlowState.fromJson(legacy).rounds.single.keys, [
+      route().events[1].key,
+    ]);
+    expect(
+      FlowState.fromJson(route().state.toJson()).rounds.single.keys,
+      hasLength(2),
+    );
+    expect(route().events.first.link.recipe!.name, '配方 A');
+    expect(route().events.first.link.removed, isTrue);
+    expect(route().canUndo, isFalse);
+    expect(w().route(b.id).doneCount, 2);
+    expect(w().route(b.id).plan!.toJson(), plan.toJson());
+    expect(w().plans.single.toJson(), plan.toJson());
+    final t = route().next!;
+    await w().append(a.id, [
+      LabStep(
+        kind: 'process',
+        title: t.name,
+        sampleIds: [a.id],
+        fields: {'温度': '105'},
+      ),
+    ], task: t);
+    await w().removeFromPlan(a.id, stage.id);
+    expect(route().plan, isNull);
+    expect(route().active, isEmpty);
+    expect(route().locked, isEmpty);
+    expect(route().pendingRework, isEmpty);
+    expect(route().state.toJson()['rounds'], isEmpty);
+    expect(route().state.rounds.single.keys, hasLength(2));
+    expect(
+      route().events[1].link.attemptGroup,
+      route().events[2].link.attemptGroup,
+    );
+    expect(preview().rows, isEmpty);
+    expect(SampleProfile(a, w().records, '').process, isEmpty);
+    final profile = SampleProfile(a, w().records, '', full: true);
+    expect(profile.process, hasLength(3));
+    final file = File('${dir.path}/full.csv');
+    await writeSampleReport(store, profile, file);
+    final csv = await file.readAsString();
+    for (final name in ['配方 A', '膜厚不均', '105', '已从计划移除']) {
+      expect(csv, contains(name));
+    }
+    await w().apply(plan, {a.id});
+    expect(route().doneCount, 0);
+    expect(route().next!.id, stage.tasks.first.id);
+    expect(route().pendingRework, isEmpty);
+    final backup = await createBackup(store, dir);
+    final copy = await LabStore.open(Directory('${dir.path}/restored'));
+    try {
+      await restoreBackup(copy, backup);
+      final restored = FlowWorkspace(copy, '器件').route(a.id);
+      expect(restored.state.toJson(), route().state.toJson());
+      expect(restored.events, hasLength(3));
+      expect(restored.doneCount, 0);
+    } finally {
+      copy.dispose();
+    }
+  });
+
+  testWidgets('Windows 直接编辑、删除未选中的配方，删除最后一个配方保留 Step', (t) async {
+    final step = FlowTask(
+      name: '匀胶',
+      recipeIndex: 1,
+      recipes: [
+        TaskRecipe(name: '配方甲', equipment: '设备甲'),
+        TaskRecipe(name: '配方乙', equipment: '设备乙'),
+      ],
+    );
+    await w().explore(step, {a.id, b.id}, []);
+    await mount(t);
+    FlowTask current() => route().plan!.tasks.single;
+    Future<void> menu(int i) =>
+        pressNav(t, find.byKey(ValueKey(('recipe-menu', step.id, i))));
+    Future<void> tap(String label) => pressNav(t, find.text(label).last);
+    await menu(0);
+    await tap('编辑 Recipe');
+    await t.enterText(find.byType(TextFormField).first, '配方甲修改');
+    await t.enterText(find.byType(TextFormField).at(1), '新的机台');
+    await tap('应用到步骤');
+    expect(current().recipes.first.name, '配方甲修改');
+    expect(current().recipes.first.equipment, '新的机台');
+    expect(current().recipeName, '配方乙');
+    await menu(0);
+    await tap('删除 Recipe');
+    await tap('取消');
+    expect(current().recipes, hasLength(2));
+    for (var remaining = 1; remaining >= 0; remaining--) {
+      await menu(0);
+      await tap('删除 Recipe');
+      await tap('确认删除 Recipe');
+      expect(current().recipes, hasLength(remaining));
+      if (remaining == 1) expect(current().equipment, '设备乙');
+    }
+    expect(current().preset, isEmpty);
+    expect(current().id, step.id);
+    expect(route().doneCount, 0);
+    expect(w().route(b.id).plan!.tasks.single.toJson(), step.toJson());
+    await pressNav(t, find.byKey(ValueKey(('finish-task', step.id))));
+    await pressNav(t, find.byKey(ValueKey(('sample-menu', step.id))));
+    await tap('删除 Step');
+    await tap('确认删除 Step');
+    expect(route().plan, isNull);
+    expect(route().events.single.step.title, '匀胶');
+    expect(route().events.single.link.removed, isTrue);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Windows 本片菜单可删除含已完成步骤的整个 Module，时间线保留实测', (t) async {
+    await add('匀胶', value: '35');
+    await add('前烘');
+    await mount(t);
+    final module = route().plan!.stages.single;
+    final original = route().events.single.step.toJson();
+    Future<void> menu() =>
+        pressNav(t, find.byKey(ValueKey(('sample-menu', module.id))));
+    await menu();
+    expect(find.text('删除 Module'), findsOneWidget);
+    await pressNav(t, find.text('删除 Module'));
+    await pressNav(t, find.text('取消'));
+    expect(route().plan!.tasks, hasLength(2));
+    await menu();
+    await pressNav(t, find.text('删除 Module'));
+    await pressNav(t, find.text('确认删除 Module'));
+    expect(route().plan, isNull);
+    expect(route().doneCount, 0);
+    expect(route().events.single.step.toJson(), original);
+    await pressNav(t, find.text('时间线'));
+    expect(find.textContaining('已从计划移除'), findsWidgets);
+    expect(find.textContaining('35'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('Windows 调整待做顺序并移除最后一步，草稿和实测受保护', (t) async {
     await add('观察');
     await add('复查');
@@ -177,8 +353,8 @@ void main() {
     await tap('保存到本片');
     expect(route().plan!.tasks.map((t) => t.id), [second, first]);
     await menu(first);
-    await tap('删除待做步骤');
-    await tap('确认删除待做');
+    await tap('删除 Step');
+    await tap('确认删除 Step');
     expect(route().next?.id, second);
     final key = flowDraftKey('器件', a.id, second);
     store.writeDraft(key, '{}');
@@ -186,8 +362,8 @@ void main() {
     expect(route().next?.id, second);
     store.writeDraft(key, null);
     await menu(second);
-    await tap('删除待做步骤');
-    await tap('确认删除待做');
+    await tap('删除 Step');
+    await tap('确认删除 Step');
     expect(route().plan, isNull);
     expect(route().events, isEmpty);
     await t.pumpWidget(const SizedBox.shrink());

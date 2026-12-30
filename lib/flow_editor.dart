@@ -6,9 +6,10 @@ import 'flow_library_page.dart';
 import 'model.dart';
 
 class RecipeChoices extends StatelessWidget {
-  const RecipeChoices(this.task, this.onSelect, {super.key});
+  const RecipeChoices(this.task, this.onSelect, {this.menu, super.key});
   final FlowTask task;
   final ValueChanged<FlowTask> onSelect;
+  final Widget Function(int)? menu;
 
   @override
   Widget build(BuildContext context) => Wrap(
@@ -16,23 +17,34 @@ class RecipeChoices extends StatelessWidget {
     runSpacing: 4,
     crossAxisAlignment: WrapCrossAlignment.center,
     children: [
-      Text('本步配方 · 单选', style: Theme.of(context).textTheme.labelMedium),
+      Text(
+        task.recipes.length > 1 ? '本步配方 · 单选' : '本步配方',
+        style: Theme.of(context).textTheme.labelMedium,
+      ),
       for (final (i, choice) in task.recipes.indexed)
-        ChoiceChip(
-          key: ValueKey(('recipe-choice', task.id, i)),
-          label: Text(
-            task.recipes.where((r) => r.label == choice.label).length > 1
-                ? '${i + 1} · ${choice.label}'
-                : choice.label,
-            overflow: TextOverflow.ellipsis,
-          ),
-          tooltip: choice.description.isEmpty
-              ? choice.label
-              : choice.description,
-          selected: i == task.recipeIndex,
-          onSelected: (selected) {
-            if (selected) onSelect(task.selectRecipe(i));
-          },
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: ChoiceChip(
+                key: ValueKey(('recipe-choice', task.id, i)),
+                label: Text(
+                  task.recipes.where((r) => r.label == choice.label).length > 1
+                      ? '${i + 1} · ${choice.label}'
+                      : choice.label,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                tooltip: choice.description.isEmpty
+                    ? choice.label
+                    : choice.description,
+                selected: i == task.recipeIndex,
+                onSelected: (selected) {
+                  if (selected) onSelect(task.selectRecipe(i));
+                },
+              ),
+            ),
+            if (menu != null) menu!(i),
+          ],
         ),
     ],
   );
@@ -466,7 +478,7 @@ class _FlowEditorState extends State<_FlowEditor> {
                       ),
                     ],
                     if (widget.locked.isNotEmpty)
-                      const Text('可以修改步骤名称和计划参数。原始记录保留，已执行的步骤不能删除或移动。'),
+                      const Text('可改名称和计划参数，原始记录保留。移除已执行的计划项请用样品工艺履历的三点菜单。'),
                     if (!local)
                       Wrap(
                         spacing: 8,
@@ -585,7 +597,6 @@ class _FlowEditorState extends State<_FlowEditor> {
                   _fields(
                     TextFormField(
                       initialValue: stage.name,
-                      readOnly: widget.moduleContext == null && _fixed(stage),
                       decoration: const InputDecoration(
                         labelText: '阶段名称',
                         hintText: '如栅极光刻',

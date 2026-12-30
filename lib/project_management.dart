@@ -423,6 +423,7 @@ extension ProjectManagement on LabStore {
         for (final e in route.links.entries)
           key(e.key): FlowLink(
             task: e.value.task,
+            archivedTask: e.value.archivedTask,
             recipe: e.value.recipe,
             stage: e.value.stage,
             parent: key(e.value.parent),

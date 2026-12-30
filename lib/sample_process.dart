@@ -76,7 +76,8 @@ List<ProcessEntry> processHistory(
       final link = route?.links[key];
       final orphan =
           link != null && link.parent.isNotEmpty && !keys.contains(link.parent);
-      if (!full && (round != null || orphan)) continue;
+      final removed = link?.removed == true;
+      if (!full && (round != null || orphan || removed)) continue;
       final flag =
           route?.issues[key] ??
           (step.fields['异常'] == '待处理' || round?.start == key);
@@ -88,11 +89,13 @@ List<ProcessEntry> processHistory(
           index,
           stage: link?.stage ?? '',
           recipeName: link?.recipe?.name ?? '',
-          history: orphan
-              ? '关联工艺已移除'
-              : round == null
-              ? ''
-              : '第 ' + (route!.rounds.indexOf(round) + 1).toString() + ' 次返工前',
+          history: [
+            if (removed) '已从计划移除',
+            if (orphan)
+              '关联工艺已移除'
+            else if (round != null)
+              '第 ${route!.rounds.indexOf(round) + 1} 次返工前',
+          ].join(' · '),
           reason: round?.reason ?? '',
           issue: flag
               ? '异常待处理'

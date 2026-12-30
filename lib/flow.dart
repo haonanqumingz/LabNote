@@ -171,6 +171,15 @@ class FlowTask {
 
   FlowTask selectRecipe(int index) => _withChoices(recipes, index);
 
+  FlowTask removeRecipeAt(int index) {
+    final choices = [...recipes]..removeAt(index);
+    final selected = index < recipeIndex ? recipeIndex - 1 : recipeIndex;
+    return _withChoices(
+      choices,
+      choices.isEmpty ? 0 : selected.clamp(0, choices.length - 1),
+    );
+  }
+
   FlowTask insertRecipe(TaskRecipe added, {bool before = false}) {
     if (recipes.any(added.sameSettings)) {
       throw const FormatException('本步已有相同配方，可直接选用。');
@@ -185,19 +194,17 @@ class FlowTask {
 
   // Editing/removing a recipe affects only the active choice.
   FlowTask withRecipe(FlowItem? item, {String? source}) {
+    if (item == null) return hasRecipe ? removeRecipeAt(recipeIndex) : this;
+    final updated = TaskRecipe.fromItem(item, source: source);
+    final existing = recipes.indexWhere(updated.sameSettings);
+    if (existing >= 0 && existing != recipeIndex) return selectRecipe(existing);
     final choices = [...recipes];
-    if (hasRecipe) choices.removeAt(recipeIndex);
-    if (item != null) {
-      final updated = TaskRecipe.fromItem(item, source: source);
-      final existing = recipes.indexWhere(updated.sameSettings);
-      if (existing >= 0 && existing != recipeIndex)
-        return selectRecipe(existing);
-      choices.insert(recipeIndex, updated);
+    if (hasRecipe) {
+      choices[recipeIndex] = updated;
+    } else {
+      choices.add(updated);
     }
-    return _withChoices(
-      choices,
-      choices.isEmpty ? 0 : recipeIndex.clamp(0, choices.length - 1),
-    );
+    return _withChoices(choices, recipeIndex);
   }
 
   String get summary =>
@@ -340,17 +347,24 @@ class FlowRound {
 
 class FlowLink {
   final String task, stage, parent;
+  // A removed step keeps its own attempt group, outside the live plan.
+  // Reapplying the same template must never claim those old executions.
+  final String archivedTask;
+  bool get removed => archivedTask.isNotEmpty;
+  String get attemptGroup => removed ? archivedTask : task;
   final bool repair;
   final TaskRecipe? recipe;
   const FlowLink({
     this.recipe,
     this.task = '',
+    this.archivedTask = '',
     this.stage = '',
     this.parent = '',
     this.repair = false,
   });
   Map<String, dynamic> toJson() => {
     'task': task,
+    if (removed) 'archivedTask': archivedTask,
     'stage': stage,
     'parent': parent,
     'repair': repair,
@@ -358,6 +372,7 @@ class FlowLink {
   };
   factory FlowLink.fromJson(Map<String, dynamic> j) => FlowLink(
     task: j['task'],
+    archivedTask: j['archivedTask'] == null ? '' : _key(j['archivedTask']),
     stage: j['stage'],
     parent: j['parent'],
     repair: j['repair'],
@@ -398,18 +413,35 @@ class FlowState {
   };
   FlowRound? roundOf(String key) =>
       history[links[key]?.parent.isNotEmpty == true ? links[key]!.parent : key];
-  Map<String, dynamic> toJson() => {
-    'plan': plan?.toJson(),
-    'status': status,
-    'rounds': rounds.map((r) => r.toJson()).toList(),
-    'links': links.map((k, v) => MapEntry(k, v.toJson())),
-    'issues': issues,
-  };
+  Iterable<String> plannedKeys(FlowRound round) =>
+      round.keys.where((key) => links[key]?.task.isNotEmpty == true);
+  Map<String, dynamic> toJson() {
+    // Older readers require every key in 'rounds' to have a live task.
+    // Keep the complete order and membership for history across deletions.
+    final all = [for (final round in rounds) round.toJson()];
+    final detached = history.keys.any((key) => links[key]?.removed == true);
+    return {
+      'plan': plan?.toJson(),
+      'status': status,
+      'rounds': !detached
+          ? all
+          : [
+              for (final (i, round) in rounds.indexed)
+                if (plannedKeys(round).isNotEmpty)
+                  {...all[i], 'keys': plannedKeys(round).toList()},
+            ],
+      if (detached) 'roundHistory': all,
+      'links': links.map((k, v) => MapEntry(k, v.toJson())),
+      'issues': issues,
+    };
+  }
+
   factory FlowState.fromJson(Map<String, dynamic> j) => FlowState(
     plan: j['plan'] == null ? null : FlowPlan.fromJson(j['plan']),
     status: j['status'],
     rounds: List.unmodifiable([
-      for (final item in j['rounds'] as List) FlowRound.fromJson(item),
+      for (final item in (j['roundHistory'] ?? j['rounds']) as List)
+        FlowRound.fromJson(item),
     ]),
     links: Map.unmodifiable({
       for (final e in (j['links'] as Map).entries)
@@ -453,7 +485,8 @@ class FlowBook {
       final seen = <String>{};
       for (final round in state.rounds) {
         for (final key in round.keys) {
-          if (!seen.add(key) || state.links[key]?.task.isNotEmpty != true) {
+          if (!seen.add(key) ||
+              state.links[key]?.attemptGroup.isNotEmpty != true) {
             throw const FormatException('返工历史与工艺步骤不一致。');
           }
         }
@@ -462,7 +495,8 @@ class FlowBook {
         final value = link.value;
         // A referenced step may have been purged or belong to a legacy record.
         final step = byId[link.key];
-        if ((value.task.isNotEmpty && !tasks.contains(value.task)) ||
+        if (value.removed && value.task.isNotEmpty ||
+            (value.task.isNotEmpty && !tasks.contains(value.task)) ||
             (value.parent.isNotEmpty &&
                 !state.links.containsKey(value.parent)) ||
             (step != null && !step.sampleIds.contains(entry.key))) {
@@ -543,7 +577,7 @@ class SampleRoute {
     return counts;
   }();
   late final active = events
-      .where((e) => !historical(e) && e.isProcess)
+      .where((e) => !historical(e) && e.isProcess && !e.link.removed)
       .toList();
   late final current = {
     for (final e in active)
@@ -552,7 +586,7 @@ class SampleRoute {
   late final Set<String> pendingRework = {
     for (final key in state.history.keys)
       if (state.links[key]?.task case final task?)
-        if (!current.containsKey(task)) task,
+        if (task.isNotEmpty && !current.containsKey(task)) task,
   };
   late final locked = {
     for (final l in state.links.values)
@@ -588,7 +622,13 @@ class SampleRoute {
       throw StateError('该步骤已不是当前工艺。');
     final later = events
         .skip(index)
-        .where((e) => !historical(e) && e.link.parent.isEmpty && e.isProcess);
+        .where(
+          (e) =>
+              !e.link.removed &&
+              !historical(e) &&
+              e.link.parent.isEmpty &&
+              e.isProcess,
+        );
     if (start.link.task.isEmpty) return later.toList();
     // A late entry for an earlier task must not invalidate an unrelated
     // earlier step. Free-form operations have only their actual time.
@@ -602,6 +642,7 @@ class SampleRoute {
 
   bool get canUndo =>
       rounds.isNotEmpty &&
+      !rounds.last.keys.any((key) => state.links[key]?.removed == true) &&
       !current.keys.any(
         (t) => rounds.last.keys.any((key) => state.links[key]?.task == t),
       ) &&
@@ -787,7 +828,7 @@ class FlowWorkspace {
         if (frozen.contains(t.id)) [p.stageOf(t.id).id, t.id],
     ]);
     if (r.plan != null && signature(r.plan!) != signature(plan))
-      throw StateError('已记录的步骤可以修改名称和计划参数，不能删除或移动到其他阶段。');
+      throw StateError('已记录的步骤不能直接移动。要移除计划项，请使用样品工艺履历的三点菜单。');
     await _write(changed: {id: r.state.edit(plan: plan)});
   }
 
@@ -798,24 +839,61 @@ class FlowWorkspace {
   }
 
   Future<void> removePending(String id, String taskId) async {
-    final r = route(id), plan = r.plan;
-    if (plan == null ||
-        r.locked.contains(taskId) ||
-        !plan.tasks.any((t) => t.id == taskId)) {
+    final r = route(id);
+    if (r.plan == null || r.locked.contains(taskId)) {
       throw StateError('这一步已有履历或已变化，不能删除。');
     }
-    final stages = <FlowStage>[];
-    for (final stage in plan.stages) {
-      final tasks = stage.tasks.where((t) => t.id != taskId).toList();
-      if (tasks.isNotEmpty)
-        stages.add(FlowStage(id: stage.id, name: stage.name, tasks: tasks));
+    await removeFromPlan(id, r.plan!.stageOf(taskId).id, taskId: taskId);
+  }
+
+  // Removing a plan item is distinct from sending an actual record to trash.
+  // Check all drafts before committing the new plan and links in one revision.
+  Future<void> removeFromPlan(
+    String id,
+    String stageId, {
+    String? taskId,
+  }) async {
+    final r = route(id), plan = r.plan;
+    final stage = plan?.stages.where((s) => s.id == stageId).firstOrNull;
+    if (plan == null || stage == null) throw StateError('模块已变化，请重新选择。');
+    final removed = {
+      for (final t in stage.tasks)
+        if (taskId == null || t.id == taskId) t.id,
+    };
+    if (removed.isEmpty) throw StateError('步骤已变化，请重新选择。');
+    for (final key in removed) {
+      _checkDraft(id, key);
     }
-    if (stages.isEmpty) {
-      _checkDraft(id, taskId);
-      await _write(changed: {id: r.state.edit(clearPlan: true)});
-    } else {
-      await customize(id, plan.withStages(stages));
+    final kept = stage.tasks.where((t) => !removed.contains(t.id)).toList();
+    final stages = [
+      for (final s in plan.stages)
+        if (s.id != stageId)
+          s
+        else if (kept.isNotEmpty)
+          FlowStage(id: s.id, name: s.name, tasks: kept),
+    ];
+    final groups = <String, String>{};
+    final links = {...r.state.links};
+    for (final entry in r.state.links.entries) {
+      final link = entry.value;
+      if (!removed.contains(link.task)) continue;
+      links[entry.key] = FlowLink(
+        archivedTask: groups.putIfAbsent(link.task, newLabId),
+        stage: link.stage,
+        parent: link.parent,
+        recipe: link.recipe,
+        repair: link.repair,
+      );
     }
+    await _write(
+      changed: {
+        id: r.state.edit(
+          clearPlan: stages.isEmpty,
+          plan: stages.isEmpty ? null : plan.withStages(stages),
+          links: links,
+        ),
+      },
+    );
   }
 
   Future<void> setStatus(String id, String status) =>

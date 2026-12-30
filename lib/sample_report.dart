@@ -187,9 +187,7 @@ class SampleExportButton extends StatelessWidget {
               ),
             SimpleDialogOption(
               onPressed: () => Navigator.pop(c, true),
-              child: Text(
-                '完整履历（含返工前记录） · ' + full.process.length.toString() + ' 条',
-              ),
+              child: Text('完整履历（含返工前和已移出计划的记录） · ${full.process.length} 条'),
             ),
           ],
         ),

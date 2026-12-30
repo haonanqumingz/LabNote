@@ -110,10 +110,10 @@ void main() {
       locked: {stage.tasks.first.id},
     );
     final fields = find.byType(TextField);
-    expect(tester.widget<TextField>(fields.at(1)).readOnly, isTrue);
-    for (final i in [2, 3]) {
+    for (final i in [1, 2, 3]) {
       expect(tester.widget<TextField>(fields.at(i)).readOnly, isFalse);
     }
+    await tester.enterText(fields.at(1), '修订模块');
     await tester.enterText(fields.at(2), '修订第一步');
     await tester.enterText(fields.at(3), '新计划参数');
     expect(find.byTooltip('删除阶段'), findsNothing);
@@ -134,6 +134,8 @@ void main() {
     await click(tester, find.byTooltip('步骤下移').first);
     await click(tester, find.text('保存方案'));
     expect(result!.stages.single.id, stage.id);
+    expect(result!.stages.single.name, '修订模块');
+    expect(stage.name, isNot('修订模块'));
     final saved = result!.stages.single.tasks;
     expect(saved.map((t) => t.id), [
       stage.tasks.first.id,

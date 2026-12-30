@@ -388,6 +388,22 @@ void main() {
       expect(route.events.single.step.fields, {'设备': 'B'});
       expect(route.plan!.tasks.single.toJson(), task.toJson());
       expect(await exchange(), [0, 0]);
+      await FlowWorkspace(
+        desktop,
+        '新项目',
+      ).rework(sample.id, route.events.single, '调整转速');
+      await FlowWorkspace(
+        desktop,
+        '新项目',
+      ).removeFromPlan(sample.id, route.plan!.stages.single.id);
+      await exchange();
+      final updated = FlowWorkspace(phone, '新项目').route(sample.id);
+      expect(updated.plan, isNull);
+      expect(updated.pendingRework, isEmpty);
+      expect(updated.events.single.link.removed, isTrue);
+      expect(updated.events.single.step.fields, {'设备': 'B'});
+      expect(updated.rounds.single.reason, '调整转速');
+      expect(await exchange(), [0, 0]);
     });
 
     test('两端同步独立配方，删除和重连不影响已分配的工艺参数', () async {
