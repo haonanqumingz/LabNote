@@ -8,9 +8,6 @@ import 'media.dart'
 import 'model.dart';
 import 'flow.dart';
 
-String flowDraftKey(String project, String sampleId, String taskId) =>
-    'flow.' + jsonEncode([project, sampleId, taskId, false, false]);
-
 Widget inlineFlowEntry(
   FlowWorkspace w,
   String id,
@@ -50,6 +47,13 @@ Widget inlineFlowEntry(
 
 /// Compose a process (or note) and its per-sample readings. The caller binds the
 /// returned steps to the plan and saves them together in a single revision.
+typedef ExploreStep =
+    Future<void> Function(
+      FlowTask task,
+      Set<String> samples,
+      List<LabStep> entries,
+    );
+
 Future<List<LabStep>?> composeFlowEntry(
   BuildContext context,
   LabStore store, {
@@ -64,6 +68,7 @@ Future<List<LabStep>?> composeFlowEntry(
   bool noteOnly = false,
   bool repair = false,
   LabStep? previous,
+  ExploreStep? explore,
 }) {
   if (!samples.any((s) => s.id == sampleId)) {
     throw const FormatException('当前样品已不在可记录的范围内，请重新选择。');
@@ -80,6 +85,7 @@ Future<List<LabStep>?> composeFlowEntry(
     noteOnly: noteOnly,
     repair: repair,
     previous: previous,
+    explore: explore,
     draftKey:
         'flow.' +
         jsonEncode([
@@ -128,6 +134,7 @@ void clearFlowEntryDraft(LabStore store, String stepId) {
 }
 
 class _Entry extends StatefulWidget {
+  final ExploreStep? explore;
   final Future<void> Function(List<LabStep>?)? inlineDone;
   final Map<String, String> preset;
   final LabStore store;
@@ -138,6 +145,7 @@ class _Entry extends StatefulWidget {
   const _Entry({
     super.key,
     this.inlineDone,
+    this.explore,
     required this.store,
     required this.samples,
     required this.sampleId,
@@ -157,6 +165,8 @@ class _Entry extends StatefulWidget {
 }
 
 class _EntryState extends State<_Entry> {
+  final _paramRows = <int>[0];
+  int _nextRow = 1;
   final _fields = <String, TextEditingController>{};
   final _chosen = <String>{};
   final _files = <String>{};
@@ -215,6 +225,14 @@ class _EntryState extends State<_Entry> {
         return;
       }
       final data = Map<String, String>.from(draft['text']);
+      if (widget.explore != null && draft['paramRows'] is List) {
+        _paramRows
+          ..clear()
+          ..addAll(List<int>.from(draft['paramRows']));
+        for (final row in _paramRows) {
+          if (row >= _nextRow) _nextRow = row + 1;
+        }
+      }
       final files = Set<String>.from(draft['files']);
       for (final file in files) {
         widget.store.mediaPath(file);
@@ -254,6 +272,7 @@ class _EntryState extends State<_Entry> {
         widget.draftKey,
         jsonEncode({
           'origin': _origin,
+          if (widget.explore != null) 'paramRows': _paramRows,
           'labels': {for (final s in _samples) s.id: s.label},
           'text': {
             for (final e in _fields.entries)
@@ -478,7 +497,17 @@ class _EntryState extends State<_Entry> {
     }
   }
 
-  Future<void> _save({bool asNote = false}) async {
+  List<FlowParam> _exploreParams() => [
+    for (final i in _paramRows)
+      if (['name', 'value', 'unit'].any((k) => _value('temp-$i-$k').isNotEmpty))
+        FlowParam(
+          _value('temp-$i-name'),
+          _value('temp-$i-value'),
+          _value('temp-$i-unit'),
+        ),
+  ];
+
+  Future<void> _save({bool asNote = false, bool pending = false}) async {
     if (_recording != null) {
       setState(() => _error = '有一段未完成的录音，请先点「恢复录音」核对。');
       return;
@@ -491,13 +520,35 @@ class _EntryState extends State<_Entry> {
           ? _value('title')
           : widget.task;
       final actual = _value('actual'), text = _value('note');
+      final temporary = widget.explore == null
+          ? null
+          : FlowTask(
+              name: title,
+              equipment: _value('equipment'),
+              params: _exploreParams(),
+              hint: pending ? actual : '',
+              note: pending ? text : '',
+            );
       final values = {
+        ...?temporary?.preset,
         for (final e in _fields.entries)
           if (e.key.startsWith('preset:') &&
               (!note ||
                   widget.preset[e.key.substring(7)] != e.value.text.trim()))
             e.key.substring(7): e.value.text.trim(),
       };
+      if (temporary != null && !note && title.isEmpty) {
+        throw const FormatException('请填写工艺名称。');
+      }
+      if (pending) {
+        if (_hasReading || _warning || _time != null || _files.isNotEmpty) {
+          throw const FormatException('已有附件、读数、异常或实际时间，请完成并记录，或保留草稿后继续。');
+        }
+        await widget.explore!(temporary!, _chosen, const []);
+        widget.store.writeDraft(widget.draftKey, null);
+        if (mounted) await _finish(null);
+        return;
+      }
       final time = _time ?? DateTime.now();
       if (time.isAfter(DateTime.now())) {
         throw const FormatException('实际时间不能晚于现在。');
@@ -507,7 +558,8 @@ class _EntryState extends State<_Entry> {
         throw const FormatException('附加读数需随工艺保存，请先清空读数再改存为随记。');
       }
       final readings = note ? <LabStep>[] : _readings(time);
-      if (!values.values.any((v) => v.isNotEmpty) &&
+      if ((temporary == null || note) &&
+          !values.values.any((v) => v.isNotEmpty) &&
           actual.isEmpty &&
           text.isEmpty &&
           readings.isEmpty &&
@@ -534,6 +586,12 @@ class _EntryState extends State<_Entry> {
         },
       );
       _draft(first.id);
+      if (temporary != null && !note) {
+        await widget.explore!(temporary, _chosen, [first, ...readings]);
+        clearFlowEntryDraft(widget.store, first.id);
+        if (mounted) await _finish(null);
+        return;
+      }
       await _finish([first, ...readings]);
     } on FormatException catch (e) {
       if (mounted)
@@ -777,6 +835,51 @@ class _EntryState extends State<_Entry> {
                         else ...[
                           if (widget.task.isEmpty || widget.repair)
                             _input('title', '工艺名称', hint: '如匀胶、去胶清洗'),
+                          if (widget.explore != null) ...[
+                            _input('equipment', '设备（选填）', hint: '如匀胶机 #1'),
+                            for (final i in _paramRows)
+                              Row(
+                                key: ValueKey(('temp', i)),
+                                spacing: 6,
+                                children: [
+                                  Expanded(
+                                    flex: 4,
+                                    child: _input('temp-$i-name', '参数名'),
+                                  ),
+                                  Expanded(
+                                    flex: 3,
+                                    child: _input('temp-$i-value', '数值'),
+                                  ),
+                                  Expanded(
+                                    flex: 3,
+                                    child: _input('temp-$i-unit', '单位'),
+                                  ),
+                                  IconButton(
+                                    tooltip: '移除参数',
+                                    icon: const Icon(Icons.close),
+                                    onPressed: () => _change(() {
+                                      _paramRows.remove(i);
+                                      for (final k in [
+                                        'name',
+                                        'value',
+                                        'unit',
+                                      ]) {
+                                        _fields.remove('temp-$i-$k')?.dispose();
+                                      }
+                                    }),
+                                  ),
+                                ],
+                              ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                icon: const Icon(Icons.add),
+                                label: const Text('添加参数'),
+                                onPressed: () =>
+                                    _change(() => _paramRows.add(_nextRow++)),
+                              ),
+                            ),
+                          ],
                           if (widget.repair) ...[
                             Wrap(
                               spacing: 6,
@@ -816,7 +919,9 @@ class _EntryState extends State<_Entry> {
                             _input('preset:' + key, key),
                           _input(
                             'actual',
-                            '实际参数或完成情况',
+                            widget.explore == null
+                                ? '实际参数或完成情况'
+                                : '补充参数或操作说明（选填）',
                             hint: '填写实际值或操作结果',
                             lines: 2,
                           ),
@@ -868,6 +973,8 @@ class _EntryState extends State<_Entry> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               if (_busy) const LinearProgressIndicator(),
+              if (widget.explore != null)
+                const Text('追加到样品末尾的「探索工艺」。存为待做只加计划，完成时才记时间。'),
               Wrap(
                 alignment: WrapAlignment.end,
                 spacing: 4,
@@ -891,9 +998,14 @@ class _EntryState extends State<_Entry> {
                       onPressed: _busy ? null : () => _save(asNote: true),
                       child: const Text('改存为随记'),
                     ),
+                  if (widget.explore != null)
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _save(pending: true),
+                      child: const Text('存为待做'),
+                    ),
                   FilledButton(
                     onPressed: _busy ? null : _save,
-                    child: const Text('保存记录'),
+                    child: Text(widget.explore == null ? '保存记录' : '完成并记录'),
                   ),
                 ],
               ),

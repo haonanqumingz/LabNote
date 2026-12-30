@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'model.dart';
 
+String flowDraftKey(String project, String sampleId, String taskId) =>
+    'flow.' + jsonEncode([project, sampleId, taskId, false, false]);
+
 String _key(String? value) {
   if (value == null) return newLabId();
   if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(value))
@@ -121,8 +124,14 @@ class FlowStage {
 class FlowPlan {
   final String name;
   final List<FlowStage> stages;
-  FlowPlan({required this.name, required List<FlowStage> stages})
-    : stages = List.unmodifiable(stages);
+  final String? sourceFlowId;
+  FlowPlan({
+    required this.name,
+    required List<FlowStage> stages,
+    this.sourceFlowId,
+  }) : stages = List.unmodifiable(stages);
+  FlowPlan withStages(List<FlowStage> stages) =>
+      FlowPlan(name: name, stages: stages, sourceFlowId: sourceFlowId);
   late final List<FlowTask> tasks = List.unmodifiable(
     stages.expand((s) => s.tasks),
   );
@@ -140,10 +149,12 @@ class FlowPlan {
 
   Map<String, dynamic> toJson() => {
     'name': name,
+    if (sourceFlowId != null) 'sourceFlowId': sourceFlowId,
     'stages': stages.map((s) => s.toJson()).toList(),
   };
   factory FlowPlan.fromJson(Map<String, dynamic> j) => FlowPlan(
     name: j['name'],
+    sourceFlowId: j['sourceFlowId'] == null ? null : _key(j['sourceFlowId']),
     stages: [for (final s in j['stages'] as List) FlowStage.fromJson(s)],
   )..validate();
 }
@@ -603,7 +614,18 @@ class FlowWorkspace {
   Future<void> customize(String id, FlowPlan plan) async {
     plan.validate();
     final r = route(id);
+    if (r.plan?.sourceFlowId != null && plan.sourceFlowId == null) {
+      plan = FlowPlan(
+        name: plan.name,
+        stages: plan.stages,
+        sourceFlowId: r.plan!.sourceFlowId,
+      );
+    }
     final frozen = r.locked;
+    final kept = plan.tasks.map((t) => t.id).toSet();
+    for (final old in r.plan?.tasks ?? const <FlowTask>[]) {
+      if (!kept.contains(old.id)) _checkDraft(id, old.id);
+    }
     String signature(FlowPlan p) => jsonEncode([
       for (final t in p.tasks)
         if (frozen.contains(t.id)) [p.stageOf(t.id).id, t.id],
@@ -611,6 +633,33 @@ class FlowWorkspace {
     if (r.plan != null && signature(r.plan!) != signature(plan))
       throw StateError('已记录的步骤可以修改名称和计划参数，不能删除或移动到其他阶段。');
     await _write(changed: {id: r.state.edit(plan: plan)});
+  }
+
+  void _checkDraft(String id, String taskId) {
+    if (store.readDraft(flowDraftKey(project, id, taskId)) != null) {
+      throw const FormatException('这一步有未保存的草稿，请先保存记录或放弃草稿。');
+    }
+  }
+
+  Future<void> removePending(String id, String taskId) async {
+    final r = route(id), plan = r.plan;
+    if (plan == null ||
+        r.locked.contains(taskId) ||
+        !plan.tasks.any((t) => t.id == taskId)) {
+      throw StateError('这一步已有履历或已变化，不能删除。');
+    }
+    final stages = <FlowStage>[];
+    for (final stage in plan.stages) {
+      final tasks = stage.tasks.where((t) => t.id != taskId).toList();
+      if (tasks.isNotEmpty)
+        stages.add(FlowStage(id: stage.id, name: stage.name, tasks: tasks));
+    }
+    if (stages.isEmpty) {
+      _checkDraft(id, taskId);
+      await _write(changed: {id: r.state.edit(clearPlan: true)});
+    } else {
+      await customize(id, plan.withStages(stages));
+    }
   }
 
   Future<void> setStatus(String id, String status) =>
@@ -647,6 +696,62 @@ class FlowWorkspace {
       return null;
     }
     return target.pendingTask(candidates.single.id);
+  }
+
+  // Commit the new task together with its first execution. A pending task
+  // needs only the plan update and never generates an experiment record.
+  Future<void> explore(
+    FlowTask task,
+    Set<String> targets,
+    List<LabStep> entries,
+  ) async {
+    if (targets.isEmpty ||
+        !samples.map((s) => s.id).toSet().containsAll(targets) ||
+        entries.isNotEmpty &&
+            (entries.first.kind != 'process' ||
+                entries.first.title != task.name ||
+                entries.first.sampleIds.length != targets.length ||
+                !targets.containsAll(entries.first.sampleIds) ||
+                entries
+                    .skip(1)
+                    .any(
+                      (s) =>
+                          s.reading == null ||
+                          !targets.contains(s.sampleIds.single),
+                    ))) {
+      throw StateError('请核对本次工艺和样品。');
+    }
+    final changed = <String, FlowState>{};
+    for (final target in targets) {
+      final current = route(target);
+      if (current.status != '进行中') throw StateError('请先切换到进行中。');
+      final base = current.plan;
+      final stages = [...?base?.stages];
+      const label = '探索工艺';
+      final previous = stages.lastOrNull?.name == label
+          ? stages.removeLast()
+          : null;
+      stages.add(
+        FlowStage(
+          id: previous?.id,
+          name: label,
+          tasks: [...?previous?.tasks, task],
+        ),
+      );
+      final plan =
+          base?.withStages(stages) ?? FlowPlan(name: '本片工艺', stages: stages);
+      plan.validate();
+      final links = {...current.state.links};
+      for (final s in entries.where((e) => e.sampleIds.contains(target))) {
+        links[s.id] = FlowLink(
+          task: task.id,
+          stage: label,
+          parent: s == entries.first ? '' : entries.first.id,
+        );
+      }
+      changed[target] = current.state.edit(plan: plan, links: links);
+    }
+    await _write(changed: changed, append: entries);
   }
 
   Future<void> append(
@@ -721,6 +826,7 @@ class FlowWorkspace {
       }
       plan = FlowPlan(
         name: plan?.name ?? '返工方案',
+        sourceFlowId: plan?.sourceFlowId,
         stages: [...?plan?.stages, stage],
       );
     }
@@ -761,7 +867,7 @@ class FlowWorkspace {
             links[entry.key] = const FlowLink();
         }
         final kept = plan.stages.where((s) => s != generated).toList();
-        plan = kept.isEmpty ? null : FlowPlan(name: plan.name, stages: kept);
+        plan = kept.isEmpty ? null : plan.withStages(kept);
       }
     }
     await _write(

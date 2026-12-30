@@ -1,5 +1,6 @@
 # Rebuild the Windows x64 portable bundle with the project-local Flutter and
 # MSVC tools. Run in a fresh PowerShell process to keep PATH changes private.
+param([switch]$IncludeBuildNumber)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
@@ -13,7 +14,8 @@ $sdkLib = Join-Path $kits "Lib\$version"
 $sdkBin = Join-Path $kits "bin\$version\x64"
 $deps = Join-Path $root 'work\win-deps'
 $build = Join-Path $root 'work\win-build'
-$release = ((Get-Content pubspec.yaml | Where-Object { $_ -match '^version:' }) -replace '^version:\s*','').Split('+')[0]
+$release = (Get-Content pubspec.yaml | Where-Object { $_ -match '^version:' }) -replace '^version:\s*',''
+if (-not $IncludeBuildNumber) { $release = $release.Split('+')[0] }
 $bundle = Join-Path $root "outputs\Windows-$release"
 $env:Path = "$vc\bin\Hostx64\x64;$sdkBin;$deps;$env:Path"
 $env:INCLUDE = "$vc\include;$sdkInc\ucrt;$sdkInc\shared;$sdkInc\um;$sdkInc\winrt;$sdkInc\cppwinrt"

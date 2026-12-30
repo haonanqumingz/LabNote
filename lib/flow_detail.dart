@@ -4,6 +4,7 @@ import 'flow.dart';
 import 'flow_editor.dart';
 import 'flow_entry.dart';
 import 'flow_library_page.dart';
+import 'lab_platform.dart';
 import 'management_menu.dart';
 import 'media.dart' show previewFile;
 import 'model.dart';
@@ -12,10 +13,11 @@ import 'record_search.dart';
 import 'report.dart' show SampleExportButton;
 import 'sample_lineage.dart';
 import 'sample_process_view.dart';
+import 'sample_template_dialog.dart';
 import 'step_files.dart';
 import 'trash.dart' show deleteStep;
 
-enum _PlanAction { edit, before, after, recipeBefore, recipeAfter }
+enum _PlanAction { edit, before, after, recipeBefore, recipeAfter, remove }
 
 class FlowDetail extends StatefulWidget {
   const FlowDetail({
@@ -287,6 +289,19 @@ class _FlowDetailState extends State<FlowDetail> {
     final result = await composeFlowEntry(
       context,
       store,
+      explore:
+          LabPlatform.current == LabPlatform.windows &&
+              task == null &&
+              !note &&
+              !repair
+          ? (temporary, samples, entries) async {
+              await w.explore(temporary, samples, entries);
+              if (!mounted) return;
+              final updated = FlowWorkspace(store, w.project).route(id);
+              tab = 0;
+              _revealStep(updated.plan!.stageOf(temporary.id), temporary);
+            }
+          : null,
       project: w.project,
       samples: [
         for (final s in w.samples)
@@ -498,6 +513,27 @@ class _FlowDetailState extends State<FlowDetail> {
                 ? null
                 : value == _PlanAction.after,
           );
+        } else if (value == _PlanAction.remove) {
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: Text('删除待做步骤「${task.name}」？'),
+              content: const Text('仅从这片样品的计划中移除。若阶段已空，会一并移除空阶段。'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(c),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(c, true),
+                  child: const Text('确认删除待做'),
+                ),
+              ],
+            ),
+          );
+          if (ok != true || !mounted) return;
+          await w.removePending(id, task.id);
+          if (mounted && _inline == task.id) setState(() => _inline = null);
         } else if (value == _PlanAction.edit) {
           await _addTask(
             w,
@@ -546,6 +582,10 @@ class _FlowDetailState extends State<FlowDetail> {
             child: Text('在后面插入 Recipe'),
           ),
         ],
+        if (LabPlatform.current.desktop &&
+            task != null &&
+            !w.route(id).locked.contains(task.id))
+          const PopupMenuItem(value: _PlanAction.remove, child: Text('删除待做步骤')),
       ],
     );
   }
@@ -569,6 +609,12 @@ class _FlowDetailState extends State<FlowDetail> {
       ),
     );
     if (choice == null || !mounted) return;
+    if (choice == 'temp' &&
+        LabPlatform.current.desktop &&
+        w.route(id).status == '进行中') {
+      await _compose(w);
+      return;
+    }
     final p = w.route(id).plan, stages = p?.stages ?? <FlowStage>[];
     FlowPlan? added;
     if (choice != 'temp') {
@@ -675,6 +721,7 @@ class _FlowDetailState extends State<FlowDetail> {
           id,
           FlowPlan(
             name: p?.name ?? added?.name ?? '本片工艺',
+            sourceFlowId: p == null ? added?.sourceFlowId : p.sourceFlowId,
             stages: [...stages]..insertAll(pos, extra),
           ),
         );
@@ -724,9 +771,28 @@ class _FlowDetailState extends State<FlowDetail> {
       submit: editing ? '保存到本片' : '确认添加',
       fields: (change) => [
         Text('$label · ${stage.name}'),
-        if (editing)
-          Text('仅修改本片 $index.${position + 1} 的计划。原始记录、其他样品和 Flow 库保持不变。')
-        else ...[
+        if (editing) ...[
+          Text('仅修改本片 $index.${position + 1} 的计划。原始记录、其他样品和 Flow 库保持不变。'),
+          if (LabPlatform.current.desktop &&
+              tasks.length > 1 &&
+              !route.locked.contains(draft.id))
+            DropdownButtonFormField<int>(
+              decoration: const InputDecoration(labelText: '在本阶段的位置'),
+              initialValue: position,
+              isExpanded: true,
+              menuMaxHeight: 360,
+              items: [
+                for (final i in Iterable<int>.generate(tasks.length))
+                  DropdownMenuItem(
+                    value: i,
+                    child: Text('移至 $index.${i + 1}${i == at ? "（原位置）" : ""}'),
+                  ),
+              ],
+              onChanged: (i) {
+                if (i != null) change(() => position = i);
+              },
+            ),
+        ] else ...[
           DropdownButtonFormField<int>(
             decoration: const InputDecoration(labelText: '插入位置'),
             isExpanded: true,
@@ -818,7 +884,7 @@ class _FlowDetailState extends State<FlowDetail> {
         if (name.isEmpty) throw const FormatException('请填写步骤名称。');
         inserted = FlowTask.fromJson({
           ...draft.toJson(),
-          'id': editing ? tasks[position].id : newLabId(),
+          'id': editing ? tasks[at!].id : newLabId(),
           'name': name,
           'hint': hint,
           'note': note,
@@ -826,8 +892,10 @@ class _FlowDetailState extends State<FlowDetail> {
         final updated = FlowStage(
           id: stage.id,
           name: stage.name,
-          tasks: [...tasks]
-            ..replaceRange(position, position + (editing ? 1 : 0), [inserted]),
+          tasks: [
+            for (final (i, t) in tasks.indexed)
+              if (!editing || i != at) t,
+          ]..insert(position, inserted),
         );
         await w.customize(
           id,
@@ -940,6 +1008,29 @@ class _FlowDetailState extends State<FlowDetail> {
     );
   }
 
+  Future<void> _capture(FlowWorkspace w, {String? eventKey}) =>
+      _guard(() async {
+        final data = SampleTemplates(store, w.route(id));
+        if (data.rows.isEmpty ||
+            eventKey != null &&
+                !data.rows.any((r) => r.actual?.key == eventKey)) {
+          throw const FormatException('没有可回存的工艺。请先记录一步，或处理异常和待返工项。');
+        }
+        final label = w.samples.firstWhere((s) => s.id == id).label;
+        final item = await saveSampleTemplate(
+          context,
+          data,
+          label,
+          eventKey: eventKey,
+        );
+        if (item != null && mounted)
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('已保存到 Flow 库 · ${item.kind.label}「${item.name}」'),
+            ),
+          );
+      });
+
   Future<void> _open(FlowWorkspace w, FlowEvent e) async {
     final r = w.route(id), s = e.step;
     final action = await showDialog<String>(
@@ -982,6 +1073,14 @@ class _FlowDetailState extends State<FlowDetail> {
                   TextButton(
                     onPressed: () => Navigator.pop(c, 'recipe'),
                     child: const Text('另存为新 Recipe'),
+                  ),
+                if (LabPlatform.current.desktop &&
+                    e.isProcess &&
+                    !r.historical(e) &&
+                    !r.issue(e))
+                  TextButton(
+                    onPressed: () => Navigator.pop(c, 'step'),
+                    child: const Text('另存为新 Step'),
                   ),
                 if (e.isProcess || e.link.repair)
                   StepFiles(
@@ -1041,6 +1140,8 @@ class _FlowDetailState extends State<FlowDetail> {
     final current = latest.route(id).byKey[e.key];
     if (current == null) return;
     switch (action) {
+      case 'step':
+        await _capture(latest, eventKey: current.key);
       case 'recipe':
         final task = latest
             .route(id)
@@ -1049,9 +1150,6 @@ class _FlowDetailState extends State<FlowDetail> {
             .where((t) => t.id == current.link.task)
             .firstOrNull;
         final values = current.step.fields;
-        final known = {
-          for (final p in task?.params ?? const <FlowParam>[]) p.label: p,
-        };
         final saved = await editLibraryItem(
           context,
           store,
@@ -1062,15 +1160,7 @@ class _FlowDetailState extends State<FlowDetail> {
             equipment: values['设备'] ?? '',
             category: store.libraryItem(task?.sourceRecipeId)?.category ?? '',
             note: current.step.note,
-            params: [
-              for (final e in values.entries)
-                if (e.key != '设备' && e.key != '异常')
-                  FlowParam(
-                    known[e.key]?.name ?? (e.key == '实际参数' ? '工艺参数' : e.key),
-                    e.value,
-                    known[e.key]?.unit ?? '',
-                  ),
-            ],
+            params: executionParams(current.step, task),
           ),
         );
         if (saved != null && mounted)
@@ -1503,13 +1593,21 @@ class _FlowDetailState extends State<FlowDetail> {
           !r.attachedFiles.contains(e.key),
     );
     return [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: () => _import(w),
-          icon: const Icon(Icons.playlist_add),
-          label: const Text('添加工艺步骤'),
-        ),
+      Wrap(
+        spacing: 8,
+        children: [
+          if (LabPlatform.current.desktop && r.status == '进行中')
+            TextButton.icon(
+              onPressed: () => _compose(w),
+              icon: const Icon(Icons.add),
+              label: const Text('临时 Step'),
+            ),
+          TextButton.icon(
+            onPressed: () => _import(w),
+            icon: const Icon(Icons.playlist_add),
+            label: const Text('添加工艺步骤'),
+          ),
+        ],
       ),
       if (tab == 1 || plan == null)
         Padding(
@@ -1600,6 +1698,20 @@ class _FlowDetailState extends State<FlowDetail> {
                 ).compare(context);
               },
             ),
+            if (LabPlatform.current.desktop &&
+                (plan != null || r.active.isNotEmpty))
+              if (mobile)
+                IconButton(
+                  tooltip: '回存到 Flow 库',
+                  onPressed: () => _capture(w),
+                  icon: const Icon(Icons.library_add_outlined),
+                )
+              else
+                TextButton.icon(
+                  onPressed: () => _capture(w),
+                  icon: const Icon(Icons.library_add_outlined),
+                  label: const Text('回存到 Flow 库'),
+                ),
             if (profile.process.isNotEmpty || r.rounds.isNotEmpty)
               SampleExportButton(store: store, profile: profile),
           ],

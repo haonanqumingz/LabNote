@@ -11,6 +11,7 @@ import 'flow.dart';
 
 part 'template_data.dart';
 part 'flow_library.dart';
+part 'sample_templates.dart';
 
 part 'sample_data.dart';
 part 'project_management.dart';

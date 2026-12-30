@@ -91,7 +91,7 @@ void main() {
       await press('有 1 条记录未保存');
       await press('样品记录草稿');
       expect(find.text('复查区域 36'), findsOneWidget);
-      await press('保存记录');
+      await press(phone ? '保存记录' : '完成并记录');
       expect(store.drafts, isEmpty);
       expect(store.records.single.steps.single.fields['实际参数'], '复查区域 36');
       expect(store.records.single.steps.single.sampleIds.length, 1);

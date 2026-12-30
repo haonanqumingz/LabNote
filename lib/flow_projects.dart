@@ -383,7 +383,11 @@ class _FlowProjectsState extends State<FlowProjects>
           ),
         ],
         save: () => w.savePlan(
-          FlowPlan(name: name, stages: plan.stages),
+          FlowPlan(
+            name: name,
+            stages: plan.stages,
+            sourceFlowId: plan.sourceFlowId,
+          ),
           previous: previous,
         ),
       );

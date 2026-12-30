@@ -248,6 +248,7 @@ class _FlowEditorState extends State<_FlowEditor> {
         context,
         FlowPlan(
           name: _name.text.trim(),
+          sourceFlowId: widget.initial?.sourceFlowId,
           stages: [for (final s in _stages) s.build()],
         )..validate(),
       );

@@ -348,6 +348,7 @@ extension FlowLibrary on LabStore {
     );
     return FlowPlan(
       name: entry.name,
+      sourceFlowId: entry.kind == FlowKind.flow ? entry.id : null,
       stages: switch (entry.kind) {
         FlowKind.flow => [for (final id in entry.children) stage(read(id))],
         FlowKind.module => [stage(entry)],
