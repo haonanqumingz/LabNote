@@ -387,7 +387,7 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    await tap('临时 Step');
+    await tap('临时 Step（追加到末尾）');
     await fill('title', '匀胶');
     await fill('equipment', '匀胶机 #1');
     await fill('temp-0-name', '主转速');
@@ -398,14 +398,14 @@ void main() {
     await fill('temp-1-value', '40');
     await fill('temp-1-unit', 's');
     await tap('保留草稿');
-    await tap('临时 Step');
+    await tap('临时 Step（追加到末尾）');
     expect(find.text('4000'), findsOneWidget);
     expect(find.text('40'), findsOneWidget);
     await tap('完成并记录');
     expect(store.drafts, isEmpty);
     expect(route().doneCount, 1);
     expect(route().current.values.single.step.fields['主转速 (rpm)'], '4000');
-    await tap('临时 Step');
+    await tap('临时 Step（追加到末尾）');
     await fill('title', '形貌复核');
     await tap('存为待做');
     expect(route().next!.name, '形貌复核');

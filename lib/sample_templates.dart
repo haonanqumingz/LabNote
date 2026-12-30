@@ -113,10 +113,7 @@ class SampleTemplates {
             replace.revision != original?.revision)) {
       throw StateError('原模板已变化，请重新确认。');
     }
-    if (replace == null &&
-        store.library(kind).any((i) => i.name == name.trim())) {
-      throw const FormatException('已有同名条目，请换一个名字。');
-    }
+    if (replace == null) store._checkLibraryName(kind, name);
     final changes = <String, FlowItem>{};
     final existing = <String, String>{
       for (final item in store._library.values)

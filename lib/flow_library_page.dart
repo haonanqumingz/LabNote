@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'actions.dart' show openTemplates;
 import 'flow.dart';
 import 'flow_catalog.dart';
+import 'lab_platform.dart';
 import 'model.dart';
 import 'project_form.dart';
 
@@ -423,7 +424,7 @@ class _ItemsState extends State<_Items> {
                           store,
                           kind,
                           previous: v == 'edit' ? i : null,
-                          seed: v == 'copy' ? i : null,
+                          seed: v == 'copy' ? store.libraryCopySeed(i) : null,
                         );
                       }
                     },
@@ -544,11 +545,19 @@ class _EditorState extends State<_Editor> {
     onChanged: (v) {
       changed = true;
       update(v);
+      if (LabPlatform.current.desktop && error != null)
+        setState(() => error = null);
     },
   );
   @override
   Widget build(BuildContext context) {
     final child = kind.child;
+    final message = error == null
+        ? null
+        : Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          );
     return PopScope<FlowItem>(
       canPop: !changed,
       onPopInvokedWithResult: (didPop, _) async {
@@ -572,6 +581,12 @@ class _EditorState extends State<_Editor> {
         if (discard == true && context.mounted) Navigator.pop(context);
       },
       child: Scaffold(
+        bottomNavigationBar: LabPlatform.current.desktop && message != null
+            ? Padding(
+                padding: const EdgeInsets.all(12),
+                child: Semantics(liveRegion: true, child: message),
+              )
+            : null,
         appBar: AppBar(
           title: Text(
             widget.localOnly
@@ -692,13 +707,8 @@ class _EditorState extends State<_Editor> {
                       ),
                     ],
                     field('备注', note, (v) => note = v, lines: 3),
-                    if (error != null)
-                      Text(
-                        error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                      ),
+                    if (!LabPlatform.current.desktop && message != null)
+                      message,
                     FilledButton(
                       onPressed: _save,
                       child: Text(

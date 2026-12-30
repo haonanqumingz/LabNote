@@ -189,6 +189,54 @@ void main() {
     },
   );
 
+  testWidgets('Windows 自由滑动区分空列和待做列，添加和移除样品后分栏对应', (t) async {
+    final a = LabSample(label: 'A01'),
+        b = LabSample(label: 'B01'),
+        c = LabSample(label: 'C01');
+    await FlowWorkspace(
+      store,
+      '甲',
+    ).addSamples([a], plan: deviceTemplates().first);
+    await FlowWorkspace(store, '乙').addSamples([b, c]);
+    await showProjects(t, selected: '甲');
+    await tap(t, find.text('样品对比').first);
+    await tap(t, find.text('开始对比'));
+    await tap(t, find.text('自由滑动'));
+    final empty = find.text('暂无工艺计划或记录');
+    final dividers = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byType(VerticalDivider),
+    );
+    expect(empty, findsOneWidget);
+    expect(dividers, findsOneWidget);
+    expect(t.getCenter(empty).dx, greaterThan(t.getCenter(dividers).dx));
+    final first = find.byKey(ValueKey(('free', a.id)));
+    await t.drag(first, const Offset(0, -240));
+    await t.pumpAndSettle();
+    final scroller = find.descendant(
+      of: first,
+      matching: find.byType(Scrollable),
+    );
+    final offset = t.state<ScrollableState>(scroller).position.pixels;
+    expect(offset, greaterThan(0));
+    await tap(
+      t,
+      find.descendant(of: find.byType(Dialog), matching: find.text('添加样品')),
+    );
+    await tap(t, find.byType(CheckboxListTile));
+    await tap(t, find.text('添加（1）'));
+    expect(empty, findsNWidgets(2));
+    expect(dividers, findsNWidgets(2));
+    expect(t.state<ScrollableState>(scroller).position.pixels, offset);
+    await tap(t, find.byTooltip('从对比中移除 A01'));
+    expect(empty, findsNWidgets(2));
+    expect(dividers, findsOneWidget);
+    await tap(t, find.text('自动对齐'));
+    expect(empty, findsNothing);
+    expect(find.text('所选样品暂无工艺计划或记录。'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets(
     'mobile card progress reflects completed tasks only and direct comparison works across projects',
     (tester) async {

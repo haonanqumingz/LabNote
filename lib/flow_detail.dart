@@ -717,6 +717,8 @@ class _FlowDetailState extends State<FlowDetail> {
   }
 
   Future<void> _import(FlowWorkspace w) => _guard(() async {
+    final appendTemporary =
+        LabPlatform.current.desktop && w.route(id).status == '进行中';
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -729,15 +731,13 @@ class _FlowDetailState extends State<FlowDetail> {
             ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'temp'),
-            child: const Text('新建临时步骤'),
+            child: Text(appendTemporary ? '新建临时步骤（追加到末尾）' : '新建临时步骤'),
           ),
         ],
       ),
     );
     if (choice == null || !mounted) return;
-    if (choice == 'temp' &&
-        LabPlatform.current.desktop &&
-        w.route(id).status == '进行中') {
+    if (choice == 'temp' && appendTemporary) {
       await _compose(w);
       return;
     }
@@ -1862,7 +1862,7 @@ class _FlowDetailState extends State<FlowDetail> {
             TextButton.icon(
               onPressed: () => _compose(w),
               icon: const Icon(Icons.add),
-              label: const Text('临时 Step'),
+              label: const Text('临时 Step（追加到末尾）'),
             ),
           TextButton.icon(
             onPressed: () => _import(w),
@@ -1905,7 +1905,7 @@ class _FlowDetailState extends State<FlowDetail> {
           padding: const EdgeInsets.only(bottom: 12),
           child: Text(
             LabPlatform.current.desktop && plan.tasks.any((t) => t.hasRecipe)
-                ? '点步骤展开配方，选好后点「记录」或「完成」。点右侧三点菜单可调整本片计划。'
+                ? '点步骤展开配方，选好后点「记录」或「完成」。要在中间插入步骤，点相邻步骤右侧的三点菜单。'
                 : '点步骤记录，点铅笔修改实测。点右侧三点菜单可调整本片计划、前后插入工艺。',
           ),
         ),

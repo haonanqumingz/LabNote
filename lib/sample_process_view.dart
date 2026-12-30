@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'model.dart';
 import 'flow.dart';
+import 'lab_platform.dart';
 import 'project_form.dart';
 import 'report.dart' show SampleExportButton;
 import 'sample_lineage.dart';
@@ -629,19 +630,11 @@ class _ComparisonState extends State<_Comparison> {
     );
   }
 
-  Widget _row(int index) {
-    final row = _rows[index];
-    final differences = differingFields(_entries(row).nonNulls);
-    return Stack(
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final (col, p) in _columns.indexed)
-              _cell(p, row[col], differences),
-          ],
-        ),
-        Positioned.fill(
+  Widget _divided(Widget row) => Stack(
+    children: [
+      row,
+      Positioned.fill(
+        child: IgnorePointer(
           child: Row(
             children: [
               for (var col = 0; col < _columns.length; col++) ...[
@@ -651,8 +644,51 @@ class _ComparisonState extends State<_Comparison> {
             ],
           ),
         ),
+      ),
+    ],
+  );
+
+  Widget _row(int index) {
+    final row = _rows[index];
+    final differences = differingFields(_entries(row).nonNulls);
+    return _divided(
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (col, p) in _columns.indexed)
+            _cell(p, row[col], differences),
+        ],
+      ),
+    );
+  }
+
+  Widget _freeColumns(ThemeData theme) {
+    final desktop = LabPlatform.current.desktop;
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final p in _columns)
+          Expanded(
+            key: ValueKey(('free', p.sample.id)),
+            child: desktop && p.comparison.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Text(
+                      '暂无工艺计划或记录',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                : _ProcessList(
+                    itemCount: p.comparison.length,
+                    itemBuilder: (_, i) => Row(children: [_cell(p, i, {})]),
+                  ),
+          ),
       ],
     );
+    return desktop ? _divided(row) : row;
   }
 
   Widget _table(BuildContext context, BoxConstraints space) {
@@ -682,22 +718,7 @@ class _ComparisonState extends State<_Comparison> {
                   child: Row(children: [for (final p in _columns) _header(p)]),
                 ),
                 if (_free)
-                  Flexible(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final p in _columns)
-                          Expanded(
-                            child: _ProcessList(
-                              key: ValueKey(('free', p.sample.id)),
-                              itemCount: p.comparison.length,
-                              itemBuilder: (_, i) =>
-                                  Row(children: [_cell(p, i, {})]),
-                            ),
-                          ),
-                      ],
-                    ),
-                  )
+                  Flexible(child: _freeColumns(theme))
                 else if (_rows.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),

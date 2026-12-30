@@ -360,6 +360,35 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+  testWidgets('Windows 复制时依次建议副本名称，手动改回重名时保留表单', (t) async {
+    LabPlatform.debugOverride = LabPlatform.windows;
+    final recipe = store.saveLibraryItem(
+      FlowItem(kind: FlowKind.recipe, name: '匀胶', equipment: '匀胶机 A'),
+    );
+    await t.pumpWidget(MaterialApp(home: FlowLibraryPage(store)));
+    await t.pumpAndSettle();
+    Future<void> tap(String s) => pressNav(t, find.text(s));
+    await tap('Recipe');
+    for (final title in ['匀胶（副本）', '匀胶（副本 2）']) {
+      await pressNav(t, find.byTooltip('管理 匀胶'));
+      await tap('复制为新条目');
+      expect(find.text(title), findsOneWidget);
+      final name = find.byType(TextFormField).first;
+      await t.enterText(name, ' 匀胶 ');
+      await tap('保存');
+      expect(find.textContaining('同名'), findsOneWidget);
+      expect(find.text('匀胶机 A'), findsOneWidget);
+      await t.enterText(name, title);
+      await tap('保存 Recipe');
+      final saved = store
+          .library(FlowKind.recipe)
+          .singleWhere((r) => r.name == title);
+      expect(saved.id, isNot(recipe.id));
+      expect(saved.equipment, recipe.equipment);
+    }
+    expect(store.library(FlowKind.recipe), hasLength(3));
+  });
+
   testWidgets('Windows 点 Step 原位展开所有配方，查看和收起不改动样品', (t) async {
     LabPlatform.debugOverride = LabPlatform.windows;
     t.view.devicePixelRatio = 1;

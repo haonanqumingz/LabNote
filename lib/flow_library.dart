@@ -253,6 +253,26 @@ extension FlowLibrary on LabStore {
     }
   }
 
+  void _checkLibraryName(FlowKind kind, String name) {
+    final trimmed = name.trim();
+    if (_library.values.any(
+      (i) => !i.deleted && i.kind == kind && i.name == trimmed,
+    )) {
+      throw const FormatException('已有同名条目，请换一个名字。');
+    }
+  }
+
+  FlowItem libraryCopySeed(FlowItem source) {
+    if (!LabPlatform.current.desktop) return source;
+    final names = library(source.kind).map((i) => i.name).toSet();
+    final base = source.name.replaceFirst(RegExp(r'（副本(?: \d+)?）$'), '');
+    var name = '$base（副本）';
+    for (var n = 2; names.contains(name); n++) {
+      name = '$base（副本 $n）';
+    }
+    return source._revise(id: _id(), name: name);
+  }
+
   FlowItem saveLibraryItem(FlowItem item, {FlowItem? previous}) {
     final old = _library[item.id];
     if (old?.revision != previous?.revision ||
@@ -260,6 +280,10 @@ extension FlowLibrary on LabStore {
         old?.deleted == true ||
         old != null && old.kind != item.kind)
       throw StateError('库条目已变化，请重新打开。');
+    // Legacy and synced entries can share a name. Allow editing them in place.
+    if (LabPlatform.current.desktop && item.name != old?.name) {
+      _checkLibraryName(item.kind, item.name);
+    }
     _checkLibraryItem(item);
     final saved = item._revise(
       parents: old == null ? [] : [...old.ancestors, old.revision],

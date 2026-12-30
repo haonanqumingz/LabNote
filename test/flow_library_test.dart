@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/flow.dart';
+import 'package:labnote/lab_platform.dart';
 import 'package:labnote/model.dart';
 import 'package:labnote/backup.dart';
 import 'package:labnote/migration.dart';
@@ -36,6 +37,37 @@ void main() {
         ),
         previous: old,
       );
+  test('Windows 同类型新建和改名时检查重名，保留旧重名、跨类型名称和重复引用', () {
+    LabPlatform.debugOverride = LabPlatform.android;
+    addTearDown(() => LabPlatform.debugOverride = null);
+    final old = recipe(a, '10');
+    final other = recipe(a, '20');
+    LabPlatform.debugOverride = LabPlatform.windows;
+    final updated = recipe(a, '15', old);
+    expect(a.libraryItem(other.id)!.params.single.value, '20');
+    for (final kind in FlowKind.values.reversed) {
+      final children = kind.child == null
+          ? <String>[]
+          : List.filled(2, a.library(kind.child!).first.id);
+      if (kind != FlowKind.recipe) item(kind, '薄膜', children);
+      final original = item(kind, '单独名称', children);
+      final before = a.dataVersion;
+      expect(() => item(kind, ' 薄膜 ', children), throwsFormatException);
+      expect(
+        () => a.saveLibraryItem(
+          FlowItem(id: original.id, kind: kind, name: '薄膜', children: children),
+          previous: original,
+        ),
+        throwsFormatException,
+      );
+      expect(a.dataVersion, before);
+      expect(a.libraryItem(original.id)!.name, '单独名称');
+      a.removeLibraryItem(original);
+      expect(item(kind, '单独名称', children).id, isNot(original.id));
+    }
+    expect(a.libraryItem(updated.id)!.params.single.value, '15');
+  });
+
   test('重复引用按次复制，修改配方不会改变样品，备份还原保留不同参数和上层引用', () async {
     final r = recipe(a, '1.00');
     final s = item(FlowKind.step, '沉积', [r.id]);
