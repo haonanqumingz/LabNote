@@ -3,6 +3,7 @@ import 'flow.dart';
 import 'lab_platform.dart';
 import 'model.dart';
 import 'project_form.dart';
+import 'sample_split_dialog.dart';
 
 const _colors = {
   0: '自动',
@@ -188,7 +189,7 @@ String _counts(FlowWorkspace w, [LabSample? sample]) {
       (originals == 0 ? '' : '、$originals 个关联原件');
 }
 
-enum SampleAction { edit, cover, removeCover, copy, move, delete }
+enum SampleAction { edit, cover, removeCover, copy, split, move, delete }
 
 Future<bool> manageSample(
   BuildContext context,
@@ -196,6 +197,8 @@ Future<bool> manageSample(
   LabSample sample,
   SampleAction action,
 ) async {
+  if (action == SampleAction.split) return showSplitSample(context, w, sample);
+  final split = w.route(sample.id).state.split;
   var label = sample.label,
       material = sample.material,
       batch = sample.batch,
@@ -283,23 +286,26 @@ Future<bool> manageSample(
             decoration: const InputDecoration(labelText: '批次'),
             onChanged: (v) => batch = v.trim(),
           ),
-          DropdownButtonFormField<String>(
-            initialValue: parent ?? '',
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '来源母片',
-              helperText: '同一片样品在各项目共用母片信息',
+          if (split != null)
+            Text('分片来源 · ${split.project} / ${split.label}（分片时编号）')
+          else
+            DropdownButtonFormField<String>(
+              initialValue: parent ?? '',
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: '来源母片',
+                helperText: '同一片样品在各项目共用母片信息',
+              ),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('独立样品')),
+                for (final p in parents.entries)
+                  DropdownMenuItem(
+                    value: p.key,
+                    child: Text(p.value, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => parent = v == '' ? null : v,
             ),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('独立样品')),
-              for (final p in parents.entries)
-                DropdownMenuItem(
-                  value: p.key,
-                  child: Text(p.value, overflow: TextOverflow.ellipsis),
-                ),
-            ],
-            onChanged: (v) => parent = v == '' ? null : v,
-          ),
           TextFormField(
             initialValue: notes,
             decoration: const InputDecoration(labelText: '备注'),

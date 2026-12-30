@@ -186,6 +186,13 @@ List<LabStep> _bindSteps(List<LabStep> steps, List<LabSample> members) {
         !ids.containsAll(step.sampleIds)) {
       throw const FormatException('有步骤仍关联要移除的样品，请先更正这些步骤的归属。');
     }
+    if (step.inherited &&
+        (step.sampleIds.length != 1 ||
+            !RegExp(
+              r'^[0-9a-f]{32}/[0-9a-f]{32}$',
+            ).hasMatch(step.splitSource!))) {
+      throw const FormatException('请核对分片记录的来源与样品归属。');
+    }
     if ((step.kind == 'measurement') != (step.reading != null) ||
         (step.reading != null && step.sampleIds.length != 1)) {
       throw const FormatException('一条实测只能对应一片样品。');
@@ -216,8 +223,14 @@ List<LabStep> _bindSteps(List<LabStep> steps, List<LabSample> members) {
       throw const FormatException('仪器登记的样品范围超出了关联步骤。请核对两处的归属。');
     }
     if (step.sourceFile == null || step.deletedAt != null) continue;
+    // File content is shared, but the parent's annotation and each frozen
+    // copy belong to separate histories, even after one original is purged.
     final sources = result.where(
-      (s) => s.id != step.id && s.files.contains(step.sourceFile),
+      (s) =>
+          s.id != step.id &&
+          s.files.contains(step.sourceFile) &&
+          s.inherited == step.inherited &&
+          (!step.inherited || s.sampleIds.single == step.sampleIds.single),
     );
     if (sources.isNotEmpty &&
         !sources.any((s) => s.sampleIds.toSet().containsAll(step.sampleIds))) {

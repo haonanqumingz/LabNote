@@ -85,7 +85,7 @@ extension ProjectManagement on LabStore {
     ], local: true);
   }
 
-  void _checkLabel(FlowWorkspace w, String label, [String? except]) {
+  void checkSampleLabel(FlowWorkspace w, String label, [String? except]) {
     if (label.isEmpty ||
         label != label.trim() ||
         label.contains(RegExp(r'[,，、;；\r\n]'))) {
@@ -102,8 +102,12 @@ extension ProjectManagement on LabStore {
     _checkWorkspace(w);
     final before = w.samples.where((s) => s.id == edited.id).firstOrNull;
     if (before == null) throw StateError('样品已不在此项目中。');
-    _checkLabel(w, edited.label, edited.id);
+    checkSampleLabel(w, edited.label, edited.id);
     final reparent = before.parentId != edited.parentId;
+    if (reparent &&
+        records.any((r) => r.flow?.routes[edited.id]?.split != null)) {
+      throw StateError('分片的来源母片随履历保留，不能更改。');
+    }
     if (reparent &&
         edited.parentId != null &&
         !sampleCatalog.any((s) => s.id == edited.parentId)) {
@@ -236,7 +240,7 @@ extension ProjectManagement on LabStore {
     String label,
   ) async {
     _checkWorkspace(w);
-    _checkLabel(w, label);
+    checkSampleLabel(w, label);
     final plan = w.route(s.id).plan;
     if (plan == null) throw StateError('该样品暂无工艺方案。');
     await w.addSamples([
@@ -263,7 +267,7 @@ extension ProjectManagement on LabStore {
       if (target.data.archived || target.samples.any((s) => s.id == id)) {
         throw StateError('目标项目已归档或已有这片样品。');
       }
-      _checkLabel(target, sample.label);
+      checkSampleLabel(target, sample.label);
     }
     final batch = _id();
     final changes = <LabRecord>[];
@@ -419,32 +423,7 @@ extension ProjectManagement on LabStore {
       return steps[value] ?? value;
     }
 
-    return route.edit(
-      links: {
-        for (final e in route.links.entries)
-          key(e.key): FlowLink(
-            extra: e.value.extra,
-            task: e.value.task,
-            archivedTask: e.value.archivedTask,
-            recipe: e.value.recipe,
-            stage: e.value.stage,
-            parent: key(e.value.parent),
-            repair: e.value.repair,
-          ),
-      },
-      issues: {for (final e in route.issues.entries) key(e.key): e.value},
-      rounds: [
-        for (final r in route.rounds)
-          FlowRound(
-            r.keys.map(key),
-            r.reason,
-            r.time,
-            previousStatus: r.previousStatus,
-            previousStatusNote: r.previousStatusNote,
-            generatedStage: r.generatedStage,
-          ),
-      ],
-    );
+    return route.remapKeys(key);
   }
 
   List<LabRecord> get trashEntries =>

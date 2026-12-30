@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'model.dart';
 
+part 'sample_split.dart';
+
 String flowDraftKey(String project, String sampleId, String taskId) =>
     'flow.' + jsonEncode([project, sampleId, taskId, false, false]);
 
@@ -395,6 +397,7 @@ class FlowLink {
 }
 
 class FlowState {
+  final SplitSnapshot? split;
   final Map<String, dynamic> extra;
   final Map<String, String> skipped;
   final String statusNote;
@@ -404,6 +407,7 @@ class FlowState {
   final Map<String, FlowLink> links;
   final Map<String, bool> issues;
   FlowState({
+    this.split,
     this.extra = const {},
     this.statusNote = '',
     Map<String, String> skipped = const {},
@@ -423,6 +427,7 @@ class FlowState {
     Map<String, FlowLink>? links,
     Map<String, bool>? issues,
   }) => FlowState(
+    split: split,
     extra: extra,
     skipped: skipped ?? this.skipped,
     statusNote: statusNote ?? this.statusNote,
@@ -438,6 +443,34 @@ class FlowState {
   };
   FlowRound? roundOf(String key) =>
       history[links[key]?.parent.isNotEmpty == true ? links[key]!.parent : key];
+  // Moving a sample and snapshotting a split both change record/step keys.
+  // Keep linked readings, annotations and each rework round together.
+  FlowState remapKeys(String Function(String) key) => edit(
+    links: {
+      for (final e in links.entries)
+        key(e.key): FlowLink(
+          extra: e.value.extra,
+          task: e.value.task,
+          archivedTask: e.value.archivedTask,
+          recipe: e.value.recipe,
+          stage: e.value.stage,
+          parent: e.value.parent.isEmpty ? '' : key(e.value.parent),
+          repair: e.value.repair,
+        ),
+    },
+    issues: {for (final e in issues.entries) key(e.key): e.value},
+    rounds: [
+      for (final r in rounds)
+        FlowRound(
+          r.keys.map(key),
+          r.reason,
+          r.time,
+          previousStatus: r.previousStatus,
+          previousStatusNote: r.previousStatusNote,
+          generatedStage: r.generatedStage,
+        ),
+    ],
+  );
   Iterable<String> plannedKeys(FlowRound round) =>
       round.keys.where((key) => links[key]?.task.isNotEmpty == true);
   Map<String, dynamic> toJson() {
@@ -447,6 +480,7 @@ class FlowState {
     final detached = history.keys.any((key) => links[key]?.removed == true);
     return {
       ...extra,
+      if (split != null) 'splitSnapshot': split!.toJson(),
       'plan': plan?.toJson(),
       'status': status,
       if (statusNote.isNotEmpty) 'statusNote': statusNote,
@@ -465,7 +499,11 @@ class FlowState {
   }
 
   factory FlowState.fromJson(Map<String, dynamic> j) => FlowState(
+    split: j['splitSnapshot'] == null
+        ? null
+        : SplitSnapshot.fromJson(j['splitSnapshot']),
     extra: extraFields(j, const {
+      'splitSnapshot',
       'plan',
       'status',
       'statusNote',
@@ -710,7 +748,7 @@ class SampleRoute {
   }
 
   bool get canUndo =>
-      rounds.isNotEmpty &&
+      rounds.length > (state.split?.rounds ?? 0) &&
       !rounds.last.keys.any((key) => state.links[key]?.removed == true) &&
       !rounds.last.keys.any((key) => handled(state.links[key]?.task ?? '')) &&
       !events.any((e) => e.step.enteredAt.isAfter(rounds.last.time));

@@ -75,6 +75,10 @@ String _time(DateTime d) =>
 bool isAudioFile(String path) => path.endsWith('.m4a') || path.endsWith('.wav');
 
 class LabStep {
+  // Original record/step reference for a frozen pre-split observation.
+  // The child owns an independent step ID and keeps its own media references.
+  final String? splitSource;
+  bool get inherited => splitSource != null;
   final Map<String, dynamic> extra;
   final String id, title, note, kind;
   final DateTime time;
@@ -88,6 +92,7 @@ class LabStep {
   final DateTime enteredAt;
   final String? sourceFile;
   LabStep({
+    this.splitSource,
     this.extra = const {},
     String? id,
     required this.title,
@@ -113,6 +118,7 @@ class LabStep {
        ),
        files = List.unmodifiable(files.map(_validFile));
   LabStep withSamples(List<String> ids) => LabStep(
+    splitSource: splitSource,
     extra: extra,
     id: id,
     title: title,
@@ -130,6 +136,7 @@ class LabStep {
   );
   Map<String, dynamic> toJson() => {
     ...extra,
+    if (splitSource != null) 'splitSource': splitSource,
     'id': id,
     'enteredAt': _stamp(enteredAt),
     if (!_implicitScope) 'sampleIds': sampleIds,
@@ -145,7 +152,9 @@ class LabStep {
     'files': files,
   };
   factory LabStep.fromJson(Map<String, dynamic> j) => LabStep(
+    splitSource: j['splitSource'],
     extra: extraFields(j, const {
+      'splitSource',
       'id',
       'enteredAt',
       'sampleIds',
@@ -198,7 +207,17 @@ class LabRecord {
     final scope = participants
         .where((s) => step.sampleIds.contains(s.id))
         .map((s) => s.label);
-    return (scope.length > 1 ? '共同 · ' : '') + scope.join('、');
+    return (step.inherited
+            ? '${splitLabel(step)} · '
+            : scope.length > 1
+            ? '共同 · '
+            : '') +
+        scope.join('、');
+  }
+
+  String splitLabel(LabStep step) {
+    final source = flow?.routes[step.sampleIds.firstOrNull]?.split;
+    return source == null ? '分片继承' : '继承自 ${source.label}';
   }
 
   String get sampleLabel => samples.join('、');
@@ -832,6 +851,20 @@ class LabStore extends ChangeNotifier {
     if (old != null && !r.ancestors.contains(old.revision)) {
       throw StateError('这条实验已更新，请重新打开再编辑。');
     }
+    if (old != null && old.steps.any((s) => s.inherited)) {
+      final retained = {
+        for (final s in r.steps)
+          if (s.inherited) s.id: s,
+      };
+      for (final s in old.steps.where((s) => s.inherited)) {
+        final replacement = retained[s.id];
+        if (s != replacement &&
+            (replacement == null ||
+                jsonEncode(s.toJson()) != jsonEncode(replacement.toJson()))) {
+          throw StateError('分片前的记录只读。请在子片上添加随记或返工。');
+        }
+      }
+    }
     final templates = <String, _Template>{};
     for (final step in r.steps) {
       if (!_templates.containsKey(step.kind) &&
@@ -873,6 +906,7 @@ class LabStore extends ChangeNotifier {
       if (current.deletedAt != null) throw StateError('请先恢复整项实验。');
       final target = current.allSteps.where((s) => s.id == step.id).firstOrNull;
       if (target == null) throw StateError('找不到这条记录。');
+      if (target.inherited && deleted) throw StateError('分片前的记录只读，不能单独删除。');
       if ((target.deletedAt != null) == deleted) return;
       final replacement = LabStep.fromJson({
         ...target.toJson(),

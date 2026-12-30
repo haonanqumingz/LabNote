@@ -23,7 +23,9 @@ class FlowSuggestions {
     final recent = [
       for (final record in store.records)
         for (final step in record.steps)
-          if (step.kind == 'process' || step.reading != null) step,
+          if (!step.inherited &&
+              (step.kind == 'process' || step.reading != null))
+            step,
     ]..sort((a, b) => b.enteredAt.compareTo(a.enteredAt));
     final suffix = RegExp(r'^(.+) \(([^()]+)\)$');
     for (final step in recent.take(200)) {

@@ -26,7 +26,11 @@ class ProcessEntry {
   final int position;
   (String, String) get key => (record.id, step.id);
 
-  String get scope => step.sampleIds.length > 1 ? '共同' : '单片';
+  String get scope => step.inherited
+      ? record.splitLabel(step)
+      : step.sampleIds.length > 1
+      ? '共同'
+      : '单片';
 
   String get summary {
     if (step.reading case final m?) {

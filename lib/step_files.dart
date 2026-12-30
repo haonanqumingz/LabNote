@@ -87,6 +87,7 @@ class _StepFilesState extends State<StepFiles> with WindowsFileDrop {
       final record = _record;
       final parent = record == null ? null : _parent(record);
       if (record == null || parent == null) throw StateError('原工艺已移除，请返回样品核对。');
+      if (parent.inherited) throw StateError('分片前的记录只读。');
       final sample = record.participants.firstWhere(
         (s) => s.id == widget.sampleId,
       );
@@ -248,7 +249,11 @@ class _StepFilesState extends State<StepFiles> with WindowsFileDrop {
                       value: 'manage',
                       child: Text('核对或重新定位'),
                     ),
-                    const PopupMenuItem(value: 'unlink', child: Text('移除关联记录')),
+                    if (!entry.inherited)
+                      const PopupMenuItem(
+                        value: 'unlink',
+                        child: Text('移除关联记录'),
+                      ),
                   ],
                 ),
         ),
@@ -288,7 +293,8 @@ class _StepFilesState extends State<StepFiles> with WindowsFileDrop {
                 s.sampleIds.contains(widget.sampleId),
           )
           .toList();
-      if (!_desktop && groups.isEmpty) return const SizedBox.shrink();
+      final canAdd = _desktop && !_parent(record)!.inherited;
+      if (!canAdd && groups.isEmpty) return const SizedBox.shrink();
       return PopScope(
         canPop: _progress == null,
         child: Column(
@@ -298,7 +304,7 @@ class _StepFilesState extends State<StepFiles> with WindowsFileDrop {
             const Divider(height: 24),
             Text('关联文件', style: Theme.of(context).textTheme.titleSmall),
             for (final group in groups) _group(record, group),
-            if (_desktop) ...[
+            if (canAdd) ...[
               Wrap(
                 spacing: 10,
                 children: [

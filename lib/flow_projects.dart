@@ -835,6 +835,7 @@ class _FlowProjectsState extends State<FlowProjects>
             s.notes,
             s.location,
             w.data.routes[s.id]?.statusNote ?? '',
+            w.data.routes[s.id]?.split?.label ?? '',
           ].any((v) => v.toLowerCase().contains(q)),
         )
         .toList();
@@ -958,10 +959,11 @@ class _FlowProjectsState extends State<FlowProjects>
                       key: ValueKey((project, s.id)),
                       store: store,
                       workspace: w,
-                      onManaged: () {
+                      onManaged: (action) {
                         if (!mounted) return;
                         setState(() {
                           _expanded.remove(s.id);
+                          if (action == SampleAction.split) _cardStatus = '活跃';
                           _search.clear();
                         });
                       },
@@ -1346,7 +1348,7 @@ class _SampleCard extends StatefulWidget {
   });
   final LabStore store;
   final FlowWorkspace workspace;
-  final VoidCallback onManaged;
+  final ValueChanged<SampleAction> onManaged;
   final LabSample sample;
   final String title;
   final SampleRoute route;
@@ -1414,7 +1416,10 @@ class _SampleCardState extends State<_SampleCard> {
       [Color(0xff10415c), Color(0xff3b97a3)],
       [Color(0xff483368), Color(0xff936cb5)],
     ];
-    final metadata = _metadata(widget.sample);
+    final metadata = [
+      if (widget.route.state.split case final split?) '母片 ${split.label}',
+      _metadata(widget.sample),
+    ].where((v) => v.isNotEmpty).join(' · ');
     final placeholder = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -1472,7 +1477,7 @@ class _SampleCardState extends State<_SampleCard> {
                                 widget.sample,
                                 action,
                               );
-                              if (saved && mounted) widget.onManaged();
+                              if (saved && mounted) widget.onManaged(action);
                             },
                             itemBuilder: (_) => [
                               const PopupMenuItem(
@@ -1487,6 +1492,12 @@ class _SampleCardState extends State<_SampleCard> {
                                 const PopupMenuItem(
                                   value: SampleAction.removeCover,
                                   child: Text('移除封面'),
+                                ),
+                              if (LabPlatform.current.desktop &&
+                                  !widget.workspace.data.archived)
+                                const PopupMenuItem(
+                                  value: SampleAction.split,
+                                  child: Text('从当前进度分片'),
                                 ),
                               PopupMenuItem(
                                 value: SampleAction.copy,

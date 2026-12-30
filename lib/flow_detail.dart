@@ -1247,6 +1247,7 @@ class _FlowDetailState extends State<FlowDetail> {
                   ].where((v) => v.isNotEmpty).join(' · '),
                 ),
                 if (_interval(r, e) case final gap?) Text(gap.detail),
+                if (s.inherited) const Text('分片前的记录只读。可在本片添加随记或单独返工。'),
                 if (s.sampleIds.length > 1)
                   const Text('更正或删除共同记录会同时影响这些样品。返工和异常标记只作用于当前样品。'),
                 const Divider(height: 22),
@@ -1257,7 +1258,12 @@ class _FlowDetailState extends State<FlowDetail> {
                   SelectableText(child.step.title + ' · ' + _info(child.step)),
                 for (final (i, f) in s.files.indexed)
                   TextButton.icon(
-                    onPressed: () => previewFile(c, store, f, record: e.record),
+                    onPressed: () => previewFile(
+                      c,
+                      store,
+                      f,
+                      record: s.inherited ? null : e.record,
+                    ),
                     icon: Icon(
                       isAudioFile(f) ? Icons.play_arrow : Icons.attach_file,
                     ),
@@ -1308,15 +1314,16 @@ class _FlowDetailState extends State<FlowDetail> {
                         onPressed: () => Navigator.pop(c, 'compare'),
                         child: const Text('历次对比'),
                       ),
-                    if (s.instrument == null)
+                    if (!s.inherited && s.instrument == null)
                       TextButton(
                         onPressed: () => Navigator.pop(c, 'edit'),
                         child: const Text('更正记录'),
                       ),
-                    TextButton(
-                      onPressed: () => Navigator.pop(c, 'delete'),
-                      child: const Text('移到回收站'),
-                    ),
+                    if (!s.inherited)
+                      TextButton(
+                        onPressed: () => Navigator.pop(c, 'delete'),
+                        child: const Text('移到回收站'),
+                      ),
                   ],
                 ),
               ],
@@ -1499,6 +1506,7 @@ class _FlowDetailState extends State<FlowDetail> {
       [
         if (task != null && task.name != s.title) '方案 · ${task.name}',
         if (task != null && !historical) '已完成',
+        if (s.inherited) e.record.splitLabel(s),
         _when(s.time),
         if (s.sampleIds.length > 1) '共同',
         if (r.fileCounts[(e.record.id, s.id)] case final count?)
@@ -1577,7 +1585,9 @@ class _FlowDetailState extends State<FlowDetail> {
         ),
       ),
       subtitle: InkWell(
-        onTap: e.isProcess && !expandable ? () => _correct(e) : null,
+        onTap: !s.inherited && e.isProcess && !expandable
+            ? () => _correct(e)
+            : null,
         child: description,
       ),
       trailing: r.active.contains(e)
@@ -1590,7 +1600,7 @@ class _FlowDetailState extends State<FlowDetail> {
                     onPressed: () => _open(w, e),
                     child: const Text('查看记录'),
                   ),
-                if (!timeline)
+                if (!timeline && !s.inherited)
                   IconButton(
                     tooltip: '修改记录：${s.title}',
                     onPressed: () => _correct(e),
@@ -2129,6 +2139,17 @@ class _FlowDetailState extends State<FlowDetail> {
                                 style: Theme.of(context).textTheme.titleLarge,
                               ),
                             ),
+                            if (LabPlatform.current.desktop && !w.data.archived)
+                              IconButton(
+                                tooltip: '从当前进度分片',
+                                onPressed: () => manageSample(
+                                  context,
+                                  w,
+                                  sample,
+                                  SampleAction.split,
+                                ),
+                                icon: const Icon(Icons.call_split, size: 20),
+                              ),
                             IconButton(
                               tooltip: '编辑样品',
                               onPressed: () => manageSample(
@@ -2141,15 +2162,20 @@ class _FlowDetailState extends State<FlowDetail> {
                             ),
                           ],
                         ),
+                        if (r.state.split case final split?)
+                          Text(
+                            '分片来源 · ${split.project} / ${split.label} · ${_when(split.time)} · 继承 ${r.events.where((e) => e.step.inherited).length} 条记录',
+                          ),
                         if (sample.location.isNotEmpty)
                           Text('位置 · ${sample.location}'),
                         if (r.state.statusNote.isNotEmpty)
                           Text(r.state.statusNote),
                         if (sample.notes.isNotEmpty) Text(sample.notes),
-                        Text(
-                          '添加于 ${_when(w.addedAt(sample))}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                        if (r.state.split == null)
+                          Text(
+                            '添加于 ${_when(w.addedAt(sample))}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         const SizedBox(height: 8),
                         if (plan != null) ...[
                           Text(

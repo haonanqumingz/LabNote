@@ -20,6 +20,10 @@ class SampleProfile {
   final LabSample sample;
   final List<LabRecord> records;
   final String details;
+  late final split = records
+      .map((r) => r.flow?.routes[sample.id]?.split)
+      .whereType<SplitSnapshot>()
+      .firstOrNull;
   late final process = processHistory(sample.id, records, full: full);
   late final comparison = comparisonHistory(sample.id, records, process);
   late final skipped = comparison
@@ -342,6 +346,7 @@ class StepScopeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (step.inherited) return Text(record.scopeLabel(step));
     final pending = step.sampleIds.isEmpty;
     final color = pending ? theme.colorScheme.error : theme.colorScheme.primary;
     return Align(

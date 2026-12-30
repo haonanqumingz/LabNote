@@ -1425,7 +1425,7 @@ class _DesktopShellState extends State<DesktopShell> {
                       ],
                     ),
                   ),
-                  if (step.instrument?.registered != true)
+                  if (!step.inherited && step.instrument?.registered != true)
                     IconButton(
                       tooltip: '编辑${step.title}',
                       visualDensity: VisualDensity.compact,
@@ -1438,7 +1438,7 @@ class _DesktopShellState extends State<DesktopShell> {
                         }
                       },
                     ),
-                  _deleteButton(record, step),
+                  if (!step.inherited) _deleteButton(record, step),
                 ],
               ),
               if (step.instrument case final info?)

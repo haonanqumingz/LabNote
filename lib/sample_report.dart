@@ -153,6 +153,8 @@ Future<int> _sampleHtml(
   final details = [
     if (sample.material.isNotEmpty) sample.material,
     if (sample.batch.isNotEmpty) '批次 ${sample.batch}',
+    if (profile.split case final source?)
+      '分片来源 · ${source.project} / ${source.label} · ${_when(source.time)}',
     if (profile.full) '含返工历史',
   ].join(' · ');
   await out.writeString('''<!doctype html>

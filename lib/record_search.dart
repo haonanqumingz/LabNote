@@ -50,6 +50,7 @@ class RecordSearch {
         p.batch,
         p.material,
         p.location,
+        r.flow?.routes[p.id]?.split?.label ?? '',
         p.notes,
       ],
       r.batch,

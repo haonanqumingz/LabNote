@@ -29,7 +29,7 @@ bool _activeRecord(LabStore store, LabRecord record) => store.records.any(
 
 bool _canAnnotate(LabStore store, LabRecord record, String name) =>
     _activeRecord(store, record) &&
-    record.steps.any((step) => step.files.contains(name));
+    record.steps.any((step) => !step.inherited && step.files.contains(name));
 
 class _PhotoReview extends StatefulWidget {
   const _PhotoReview(this.store, this.record, this.files, this.initialScope);
@@ -515,7 +515,9 @@ class _AnnotateState extends State<_Annotate> {
           debugPrint('Cannot remove empty staging directory: ' + e.toString());
         }
       }
-      final sources = record.steps.where((s) => s.files.contains(widget.name));
+      final sources = record.steps.where(
+        (s) => !s.inherited && s.files.contains(widget.name),
+      );
       final step = LabStep(
         title: '照片标注',
         sourceFile: widget.name,
