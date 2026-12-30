@@ -258,16 +258,23 @@ Future<void> compareSelected(
   LabStore store,
   List<SampleProfile> selected,
   List<SampleProfile> profiles,
-) => showDialog<void>(
-  context: context,
-  builder: (_) => _Comparison(
+) async {
+  final page = _Comparison(
     store: store,
+    mobile: LabPlatform.current.mobile,
     left: selected.first,
     initial: selected[1],
     others: profiles.where((p) => p != selected.first).toList(),
     additional: selected.skip(2).toList(),
-  ),
-);
+  );
+  if (LabPlatform.current.mobile) {
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => page));
+  } else {
+    await showDialog<void>(context: context, builder: (_) => page);
+  }
+}
 
 class _Comparison extends StatefulWidget {
   final LabStore store;
@@ -484,7 +491,7 @@ class _ComparisonState extends State<_Comparison> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-              if (!widget.mobile && p.keyResults.isNotEmpty)
+              if (p.keyResults.isNotEmpty)
                 Tooltip(
                   message: p.keyResults.entries
                       .map((e) => '${e.key}  ${e.value}')

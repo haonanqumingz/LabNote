@@ -482,7 +482,8 @@ class _ItemsState extends State<_Items> {
                       }
                     },
                     itemBuilder: (_) => [
-                      if (LabPlatform.current.desktop)
+                      if (LabPlatform.current.desktop ||
+                          LabPlatform.current == LabPlatform.android)
                         const PopupMenuItem(
                           value: 'usage',
                           child: Text('使用过的样品'),

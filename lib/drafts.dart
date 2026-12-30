@@ -42,7 +42,8 @@ FlowDetail? _continuation(LabStore store, String key, String raw) {
     final addition = task?.startsWith(additionDraftPrefix) == true;
     if (addition) {
       final root = r.byKey[task!.substring(additionDraftPrefix.length)];
-      if (!LabPlatform.current.desktop ||
+      if ((!LabPlatform.current.desktop &&
+              LabPlatform.current != LabPlatform.android) ||
           w.data.archived ||
           root == null ||
           !r.canSupplement(root))

@@ -218,10 +218,10 @@ Widget _step(
       if (step.deletedAt != null) const Text('此记录在该版本的回收站中。'),
       for (final field in step.fields.entries)
         Text('${field.key}　${field.value}'),
-      if (step.note.isNotEmpty)
+      if (previous.allNotes(step).isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: SelectableText(step.note),
+          child: SelectableText(previous.allNotes(step)),
         ),
       if (step.files.isNotEmpty)
         Wrap(

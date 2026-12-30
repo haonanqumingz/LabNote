@@ -65,6 +65,31 @@ extension ResultWorkspace on FlowWorkspace {
     await _write(changed: {sample: r.state.edit(pinnedKeys: pins)});
   }
 
+  Future<void> setSampleNote(
+    String sample,
+    FlowEvent event,
+    String text,
+  ) async {
+    final step = event.step, record = event.record;
+    if (data.archived ||
+        !records.contains(record) ||
+        !store.records.contains(record) ||
+        step.inherited ||
+        !step.sampleIds.contains(sample) ||
+        !record.steps.contains(step)) {
+      throw StateError('记录已变化或只读，请重新打开记录。');
+    }
+    final updated = step.withSamples(
+      step.sampleIds,
+      sampleNotes: {...step.sampleNotes, sample: text},
+    );
+    await store.save(
+      record.edit(
+        steps: [for (final s in record.allSteps) s.id == step.id ? updated : s],
+      ),
+    );
+  }
+
   Future<void> captionPhoto(
     FlowEvent event,
     String file,

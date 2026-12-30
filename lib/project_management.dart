@@ -390,7 +390,10 @@ extension ProjectManagement on LabStore {
       final key = renamed[step.id] ?? step.id;
       final old = byId[key];
       byId[key] = old != null
-          ? old.withSamples([...old.sampleIds, member.id])
+          ? old.withSamples(
+              [...old.sampleIds, member.id],
+              sampleNotes: {...old.sampleNotes, ...step.sampleNotes},
+            )
           : LabStep.fromJson({
               ...step.toJson(),
               'id': key,

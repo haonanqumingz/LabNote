@@ -261,7 +261,13 @@ Future<List<LabStep>?> _confirmSampleChanges(
   return [
     for (final s in original.allSteps)
       if (impacted.contains(s))
-        s.withSamples([for (final id in s.sampleIds) changes[id]?.id ?? id])
+        s.withSamples(
+          [for (final id in s.sampleIds) changes[id]?.id ?? id],
+          sampleNotes: {
+            for (final e in s.sampleNotes.entries)
+              changes[e.key]?.id ?? e.key: e.value,
+          },
+        )
       else
         s,
   ];

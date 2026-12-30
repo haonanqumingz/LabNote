@@ -195,7 +195,16 @@ String _counts(FlowWorkspace w, [LabSample? sample]) {
       (originals == 0 ? '' : '、$originals 个关联原件');
 }
 
-enum SampleAction { edit, cover, removeCover, copy, split, move, delete }
+enum SampleAction {
+  edit,
+  location,
+  cover,
+  removeCover,
+  copy,
+  split,
+  move,
+  delete,
+}
 
 Future<bool> manageSample(
   BuildContext context,
@@ -212,6 +221,25 @@ Future<bool> manageSample(
       notes = sample.notes;
   var parent = sample.parentId;
   final store = w.store;
+  if (action == SampleAction.location) {
+    return showProjectForm(
+      context,
+      title: '${sample.label} · 存放位置',
+      submit: '保存位置',
+      fields: (_) => [
+        TextFormField(
+          initialValue: location,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '存放位置（选填）',
+            hintText: '例如 2 号氮气柜 A3',
+          ),
+          onChanged: (v) => location = v.trim(),
+        ),
+      ],
+      save: () async => store.editSample(w, sample.edit(location: location)),
+    );
+  }
   final candidates = store.activeProjects.where((p) => p != w.project).toList();
   String? target;
   final parents = {
@@ -319,7 +347,8 @@ Future<bool> manageSample(
             maxLines: 5,
             onChanged: (v) => notes = v.trim(),
           ),
-          if (LabPlatform.current.desktop)
+          if (LabPlatform.current.desktop ||
+              LabPlatform.current == LabPlatform.android)
             TextFormField(
               initialValue: location,
               decoration: const InputDecoration(labelText: '存放位置（选填）'),

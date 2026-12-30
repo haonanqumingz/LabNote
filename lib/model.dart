@@ -85,6 +85,11 @@ class LabStep {
   final DateTime? deletedAt;
   final Map<String, String> fields;
   final Map<String, String> fileNotes;
+  final Map<String, String> sampleNotes;
+  String noteFor(String sampleId) => [
+    if (note.isNotEmpty) note,
+    if (sampleNotes[sampleId] case final text?) '单片备注 · $text',
+  ].join('\n');
   final List<String> files;
   final List<String> sampleIds;
   final bool _implicitScope;
@@ -103,6 +108,7 @@ class LabStep {
     DateTime? time,
     Map<String, String> fields = const {},
     Map<String, String> fileNotes = const {},
+    Map<String, String> sampleNotes = const {},
     List<String> files = const [],
     List<String>? sampleIds,
     this.reading,
@@ -114,6 +120,11 @@ class LabStep {
        enteredAt = enteredAt ?? DateTime.now(),
        _implicitScope = sampleIds == null,
        sampleIds = List.unmodifiable((sampleIds ?? <String>[]).map(_validId)),
+       sampleNotes = Map.unmodifiable({
+         for (final id in sampleIds ?? const <String>[])
+           if (sampleNotes[id]?.trim().isNotEmpty == true)
+             id: sampleNotes[id]!.trim(),
+       }),
        sourceFile = sourceFile == null ? null : _validFile(sourceFile),
        fileNotes = Map.unmodifiable({
          for (final f in files)
@@ -123,28 +134,31 @@ class LabStep {
          instrument?.fields ?? reading?.fields ?? fields,
        ),
        files = List.unmodifiable(files.map(_validFile));
-  LabStep withSamples(List<String> ids) => LabStep(
-    splitSource: splitSource,
-    fileNotes: fileNotes,
-    extra: extra,
-    id: id,
-    title: title,
-    kind: kind,
-    note: note,
-    time: time,
-    deletedAt: deletedAt,
-    fields: fields,
-    files: files,
-    sampleIds: ids,
-    reading: reading,
-    instrument: instrument,
-    enteredAt: enteredAt,
-    sourceFile: sourceFile,
-  );
+  LabStep withSamples(List<String> ids, {Map<String, String>? sampleNotes}) =>
+      LabStep(
+        sampleNotes: sampleNotes ?? this.sampleNotes,
+        splitSource: splitSource,
+        fileNotes: fileNotes,
+        extra: extra,
+        id: id,
+        title: title,
+        kind: kind,
+        note: note,
+        time: time,
+        deletedAt: deletedAt,
+        fields: fields,
+        files: files,
+        sampleIds: ids,
+        reading: reading,
+        instrument: instrument,
+        enteredAt: enteredAt,
+        sourceFile: sourceFile,
+      );
   Map<String, dynamic> toJson() => {
     ...extra,
     if (splitSource != null) 'splitSource': splitSource,
     if (fileNotes.isNotEmpty) 'fileNotes': fileNotes,
+    if (sampleNotes.isNotEmpty) 'sampleNotes': sampleNotes,
     'id': id,
     'enteredAt': _stamp(enteredAt),
     if (!_implicitScope) 'sampleIds': sampleIds,
@@ -160,10 +174,12 @@ class LabStep {
     'files': files,
   };
   factory LabStep.fromJson(Map<String, dynamic> j) => LabStep(
+    sampleNotes: Map<String, String>.from(j['sampleNotes'] ?? const {}),
     fileNotes: Map<String, String>.from(j['fileNotes'] ?? const {}),
     splitSource: j['splitSource'],
     extra: extraFields(j, const {
       'fileNotes',
+      'sampleNotes',
       'splitSource',
       'id',
       'enteredAt',
@@ -211,6 +227,12 @@ class LabRecord {
     participants.map((v) => v.label),
   );
   String get sample => samples.firstOrNull ?? '';
+  String allNotes(LabStep step) => [
+    if (step.note.isNotEmpty) step.note,
+    if (step.sampleNotes.isNotEmpty)
+      for (final s in participants)
+        if (step.sampleNotes[s.id] case final text?) '${s.label} · $text',
+  ].join('\n');
   late final List<String> otherSamples = List.unmodifiable(samples.skip(1));
   String scopeLabel(LabStep step) {
     if (step.sampleIds.isEmpty) return '待确认';
@@ -1696,10 +1718,10 @@ class LabStore extends ChangeNotifier {
       for (final f in r.parameterEntries(s)) {
         md.writeln('- ' + f.key + '　' + f.value);
       }
-      if (s.note.isNotEmpty)
+      if (r.allNotes(s).isNotEmpty)
         md
           ..writeln()
-          ..writeln(s.note);
+          ..writeln(r.allNotes(s));
       for (final f in s.files) {
         final audio = isAudioFile(f), folder = audio ? '录音' : '原始照片';
         Directory(p.join(dir.path, folder)).createSync(recursive: true);

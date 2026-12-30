@@ -18,7 +18,10 @@ class ProcessEntry {
     this.issue = '',
     this.additions,
     this.additive = false,
+    this.sampleId,
   });
+  final String? sampleId;
+  String get note => sampleId == null ? step.note : step.noteFor(sampleId!);
   final AdditionSummary? additions;
   final bool additive;
   String get name => additive ? '补做 · ${step.title}' : step.title;
@@ -59,6 +62,7 @@ class ProcessEntry {
     }
     final values = [
       if (additions != null) additions!.label,
+      if (step.sampleNotes[sampleId] case final text?) '单片备注 · $text',
       if (recipeName.isNotEmpty) '使用配方 · $recipeName',
       for (final f in step.fields.entries)
         if (f.value.trim().isNotEmpty) '${f.key} ${f.value}',
@@ -126,6 +130,7 @@ List<ProcessEntry> processHistory(
           index,
           stage: link?.stage ?? '',
           additive: link?.additive == true,
+          sampleId: sampleId,
           additions: additions == null
               ? null
               : AdditionSummary(step, additions, route!),
@@ -188,7 +193,7 @@ class ComparisonEntry {
       : actual!.additions != null
       ? '已完成 · ${actual!.additions!.countLabel}'
       : '已完成';
-  String get note => skipReason != null ? '' : actual?.step.note ?? task!.notes;
+  String get note => skipReason != null ? '' : actual?.note ?? task!.notes;
   String get recipeName =>
       skipReason != null ? '' : actual?.recipeName ?? task!.recipeName;
   Map<String, String> get fields =>

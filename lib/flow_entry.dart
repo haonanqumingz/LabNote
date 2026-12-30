@@ -274,7 +274,8 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         _error = '部分样品已不适用，请核对本次记录的样品。';
       }
       _files.addAll(files);
-      if (LabPlatform.current.desktop) {
+      if (LabPlatform.current.desktop ||
+          LabPlatform.current == LabPlatform.android) {
         for (final name in files) {
           _suggestPhotoTime(name);
         }
@@ -388,7 +389,9 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
       ),
     );
     if (!mounted || time == null) return;
-    if (LabPlatform.current.desktop) _manualDay[widget.store] = day;
+    if (LabPlatform.current.desktop ||
+        LabPlatform.current == LabPlatform.android)
+      _manualDay[widget.store] = day;
     _change(
       () => _time = DateTime(
         day.year,
@@ -413,7 +416,9 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
   void _onPhoto(String name) {
     if (!mounted) return;
     _change(() => _files.add(name));
-    if (LabPlatform.current.desktop) _suggestPhotoTime(name);
+    if (LabPlatform.current.desktop ||
+        LabPlatform.current == LabPlatform.android)
+      _suggestPhotoTime(name);
   }
 
   @override
@@ -595,6 +600,11 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
           ? _value('title')
           : widget.task;
       final actual = _value('actual'), text = _value('note');
+      final sampleNotes = {
+        for (final s in _samples)
+          if (_value('sample-note:${s.id}').isNotEmpty)
+            s.id: _value('sample-note:${s.id}'),
+      };
       final temporary = widget.explore == null
           ? null
           : FlowTask(
@@ -614,6 +624,9 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
             e.key.substring(7): e.value.text.trim(),
       };
       if (pending) {
+        if (sampleNotes.isNotEmpty) {
+          throw const FormatException('单片备注会随本次记录保存。如需仅添加待做步骤，请先清空单片备注。');
+        }
         if (_hasReading || _warning || _time != null || _files.isNotEmpty) {
           throw const FormatException('已有附件、读数、异常或实际时间，请完成并记录，或保留草稿后继续。');
         }
@@ -635,6 +648,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
           !values.values.any((v) => v.isNotEmpty) &&
           actual.isEmpty &&
           text.isEmpty &&
+          sampleNotes.isEmpty &&
           readings.isEmpty &&
           _files.isEmpty) {
         throw FormatException(note ? '请填写随记或添加附件。' : '请填写实际参数或本次完成情况。');
@@ -649,6 +663,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         title: note ? (title.isEmpty ? '现场随记' : '$title · 随记') : title,
         kind: note ? 'note' : 'process',
         note: text,
+        sampleNotes: sampleNotes,
         time: time,
         sampleIds: _chosen.toList(),
         files: _files.toList(),
@@ -937,7 +952,9 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
   Widget build(BuildContext context) {
     final previous = widget.previous?.fields['实际参数'] ?? '';
     final time = _time;
-    final lastDay = LabPlatform.current.desktop
+    final lastDay =
+        LabPlatform.current.desktop ||
+            LabPlatform.current == LabPlatform.android
         ? _manualDay[widget.store]
         : null;
     final reuseDay = DateUtils.isSameDay(lastDay, time ?? DateTime.now())
@@ -1138,10 +1155,37 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                         ],
                         _input(
                           'note',
-                          widget.noteOnly ? '随记内容' : '备注（选填）',
+                          _chosen.length > 1
+                              ? '共同备注（选填）'
+                              : widget.noteOnly
+                              ? '随记内容'
+                              : '备注（选填）',
                           hint: '记录现象、备注或补充说明',
                           lines: widget.noteOnly ? 4 : 2,
                         ),
+                        if (_chosen.length > 1 ||
+                            _samples.any(
+                              (s) => _value('sample-note:${s.id}').isNotEmpty,
+                            ))
+                          ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            title: const Text('单片备注（选填）'),
+                            initiallyExpanded: _samples.any(
+                              (s) => _value('sample-note:${s.id}').isNotEmpty,
+                            ),
+                            children: [
+                              for (final s in _samples)
+                                KeyedSubtree(
+                                  key: ValueKey(('sample-note', s.id)),
+                                  child: _input(
+                                    'sample-note:${s.id}',
+                                    '${s.label} · 单片备注',
+                                    hint: '如炉管入口侧',
+                                    lines: 2,
+                                  ),
+                                ),
+                            ],
+                          ),
                         _attachments(photos),
                         if (LabPlatform.current.desktop)
                           for (final (i, f) in photos.indexed)
@@ -1171,10 +1215,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                                 ? '保存时自动记录'
                                 : time.toString().substring(
                                     0,
-                                    LabPlatform.current.desktop &&
-                                            time.second != 0
-                                        ? 19
-                                        : 16,
+                                    time.second != 0 ? 19 : 16,
                                   ),
                           ),
                           onTap: _pickTime,

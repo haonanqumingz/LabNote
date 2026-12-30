@@ -128,6 +128,8 @@ extension SampleSplitting on FlowWorkspace {
             'id': keys[event.key],
             'splitSource': '${event.record.id}/${step.id}',
             'sampleIds': [child.id],
+            if (step.sampleNotes[parent.id] case final text?)
+              'sampleNotes': {child.id: text},
             if (info != null && parentStep != null)
               'instrument': {...info.toJson(), 'stepId': reference},
           }),

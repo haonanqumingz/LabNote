@@ -60,7 +60,7 @@ class RecordSearch {
       for (final s in r.steps)
         if (!single || s.sampleIds.contains(participant!.id)) ...[
           s.title,
-          s.note,
+          single ? s.noteFor(participant!.id) : r.allNotes(s),
           if (s.reading != null) s.reading!.display,
           if (s.instrument != null) ...s.instrument!.files.map((f) => f.name),
           for (final f in s.fields.entries) ...[f.key, f.value],

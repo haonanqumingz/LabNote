@@ -25,6 +25,62 @@ enum ProjectView { project, comparison, templates }
 
 const _statuses = ['进行中', '外发中', '暂停', '完成', '报废'];
 
+// Group visible cards by identity, even if a parent is filtered out or moved.
+List<({String? heading, List<LabSample> samples})> _sampleRows(
+  FlowWorkspace w,
+  List<LabSample> visible,
+  int columns,
+  bool byMother,
+) {
+  final rows = <({String? heading, List<LabSample> samples})>[];
+  void cards(List<LabSample> samples) {
+    for (var i = 0; i < samples.length; i += columns) {
+      rows.add((
+        heading: null,
+        samples: samples.skip(i).take(columns).toList(),
+      ));
+    }
+  }
+
+  if (!byMother) {
+    cards(visible);
+    return rows;
+  }
+  final catalog = {for (final s in w.store.sampleCatalog) s.id: s};
+  final parents = {
+    for (final s in catalog.values)
+      if ((s.parentId ?? w.data.routes[s.id]?.split?.parentId)
+          case final parent?)
+        s.id: parent,
+  };
+  final mothers = parents.values.toSet();
+  final labels = {
+    for (final r in w.data.routes.values)
+      if (r.split case final split?) split.parentId: split.label,
+  };
+  final groups = <String?, List<LabSample>>{};
+  for (final s in visible) {
+    var root = s.id;
+    final visited = <String>{};
+    while (parents.containsKey(root) && visited.add(root)) {
+      root = parents[root]!;
+    }
+    (groups[mothers.contains(root) ? root : null] ??= []).add(s);
+  }
+  for (final group in groups.entries) {
+    final root = group.key;
+    final label = root == null
+        ? '独立样品'
+        : '母片 · ${catalog[root]?.label ?? labels[root] ?? "来源未找到"}';
+    rows.add((
+      heading: '$label  ·  ${group.value.length} 片',
+      samples: const <LabSample>[],
+    ));
+    cards(group.value);
+  }
+  return rows;
+}
+
 String _projectName(String name) => name.isEmpty ? '未分组' : name;
 String _metadata(LabSample s) => [
   if (s.material.isNotEmpty) s.material,
@@ -99,7 +155,10 @@ class _FlowProjectsState extends State<FlowProjects>
   late String? _project = widget.initialProject;
   final _expanded = <String>{};
   String _status = '进行中';
-  String _cardStatus = '活跃';
+  static String get _defaultFilter => LabPlatform.current.desktop ? '活跃' : '全部';
+  String _cardStatus = _defaultFilter;
+  String? _location;
+  bool _byMother = false;
   final _search = TextEditingController();
 
   LabStore get store => widget.store;
@@ -134,7 +193,9 @@ class _FlowProjectsState extends State<FlowProjects>
     widget.onProjectChanged?.call(project);
     setState(() {
       _project = project;
-      _cardStatus = '活跃';
+      _cardStatus = _defaultFilter;
+      _location = null;
+      _byMother = false;
       _expanded.clear();
       _search.clear();
       if (created) {
@@ -216,7 +277,8 @@ class _FlowProjectsState extends State<FlowProjects>
             ),
           ],
         ),
-        if (LabPlatform.current.desktop)
+        if (LabPlatform.current.desktop ||
+            LabPlatform.current == LabPlatform.android)
           TextField(
             decoration: const InputDecoration(
               labelText: '存放位置（选填）',
@@ -292,7 +354,8 @@ class _FlowProjectsState extends State<FlowProjects>
     );
     if (mounted && added)
       setState(() {
-        _cardStatus = '活跃';
+        _cardStatus = _defaultFilter;
+        _location = null;
         _search.clear();
         _tabs.index = 0;
       });
@@ -820,11 +883,18 @@ class _FlowProjectsState extends State<FlowProjects>
       '活跃' => status == '进行中' || status == '外发中',
       _ => filter == status,
     };
+    final places = w.samples.map((s) => s.location).toSet().toList()..sort();
+    final location = places.contains(_location) ? _location : null;
+    String placeLabel(String? v) => v == null
+        ? '全部位置'
+        : v.isEmpty
+        ? '未填位置'
+        : v;
     final items = w.samples
         .where(
           (s) =>
-              !LabPlatform.current.desktop ||
-              matches(statuses[s.id]!, _cardStatus),
+              matches(statuses[s.id]!, _cardStatus) &&
+              (location == null || s.location == location),
         )
         .where(
           (s) => [
@@ -844,9 +914,10 @@ class _FlowProjectsState extends State<FlowProjects>
       builder: (context, box) {
         final pad = compact ? 12.0 : 22.0;
         final cols = ((box.maxWidth - pad * 2 + 14) / 315).floor().clamp(1, 4);
+        final rows = _sampleRows(w, items, cols, _byMother);
         return ListView.builder(
           padding: EdgeInsets.all(pad),
-          itemCount: 1 + (items.length / cols).ceil(),
+          itemCount: 1 + rows.length,
           itemBuilder: (_, row) {
             if (row == 0) {
               return Column(
@@ -890,58 +961,120 @@ class _FlowProjectsState extends State<FlowProjects>
                     ],
                   ),
                   if (compact) ...[const SizedBox(height: 10), _searchBox()],
-                  if (LabPlatform.current.desktop)
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        PopupMenuButton<String>(
-                          tooltip: '筛选样品状态',
-                          initialValue: _cardStatus,
-                          onSelected: (v) => setState(() => _cardStatus = v),
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      PopupMenuButton<String>(
+                        tooltip: '筛选样品状态',
+                        initialValue: _cardStatus,
+                        onSelected: (v) => setState(() => _cardStatus = v),
+                        itemBuilder: (_) => [
+                          for (final f in ['活跃', '全部', ..._statuses])
+                            PopupMenuItem(
+                              value: f,
+                              child: Text(
+                                '${f == "活跃" ? "进行中和外发中" : f} · ${statuses.values.where((v) => matches(v, f)).length}',
+                              ),
+                            ),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.filter_list, size: 18),
+                              Text(
+                                ' ${_cardStatus == "活跃" ? "进行中和外发中" : _cardStatus} · ${items.length}',
+                              ),
+                              const Icon(Icons.arrow_drop_down, size: 18),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (places.any((p) => p.isNotEmpty))
+                        PopupMenuButton<int>(
+                          tooltip: '筛选存放位置',
+                          initialValue: location == null
+                              ? -1
+                              : places.indexOf(location),
+                          onSelected: (i) => setState(
+                            () => _location = i < 0 ? null : places[i],
+                          ),
                           itemBuilder: (_) => [
-                            for (final f in ['活跃', '全部', ..._statuses])
+                            const PopupMenuItem(value: -1, child: Text('全部位置')),
+                            for (final (i, place) in places.indexed)
                               PopupMenuItem(
-                                value: f,
-                                child: Text(
-                                  '${f == "活跃" ? "进行中和外发中" : f} · ${statuses.values.where((v) => matches(v, f)).length}',
-                                ),
+                                value: i,
+                                child: Text(placeLabel(place)),
                               ),
                           ],
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(Icons.filter_list, size: 18),
-                                Text(
-                                  ' ${_cardStatus == "活跃" ? "进行中和外发中" : _cardStatus} · ${items.length}',
+                                const Icon(Icons.place_outlined, size: 18),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: compact ? 110 : 200,
+                                  ),
+                                  child: Text(
+                                    placeLabel(location),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                                 const Icon(Icons.arrow_drop_down, size: 18),
                               ],
                             ),
                           ),
                         ),
-                        if (!w.data.archived && statuses.containsValue('进行中'))
-                          TextButton.icon(
-                            onPressed: () => _batchAppend(w),
-                            icon: const Icon(Icons.playlist_add),
-                            label: const Text('批量追加工艺'),
-                          ),
-                      ],
-                    ),
+                      if (_byMother ||
+                          w.samples.any(
+                            (s) =>
+                                s.parentId != null ||
+                                w.data.routes[s.id]?.split != null,
+                          ))
+                        FilterChip(
+                          label: const Text('按母片归组'),
+                          selected: _byMother,
+                          onSelected: (v) => setState(() => _byMother = v),
+                        ),
+                      if (LabPlatform.current.desktop &&
+                          !w.data.archived &&
+                          statuses.containsValue('进行中'))
+                        TextButton.icon(
+                          onPressed: () => _batchAppend(w),
+                          icon: const Icon(Icons.playlist_add),
+                          label: const Text('批量追加工艺'),
+                        ),
+                    ],
+                  ),
                   if (items.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(18),
-                      child: LabPlatform.current.desktop && _cardStatus != '全部'
-                          ? TextButton(
-                              onPressed: () =>
-                                  setState(() => _cardStatus = '全部'),
-                              child: const Text('当前筛选下没有匹配的样品，查看全部状态'),
-                            )
-                          : const Text('未找到匹配的样品'),
+                      child: TextButton(
+                        onPressed: () => setState(() {
+                          _location = null;
+                          _cardStatus = '全部';
+                          _search.clear();
+                        }),
+                        child: const Text('未找到匹配的样品，清除筛选'),
+                      ),
                     ),
                   const SizedBox(height: 16),
                 ],
+              );
+            }
+            final line = rows[row - 1];
+            if (line.heading case final title?) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10, top: 6),
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               );
             }
             return Padding(
@@ -950,9 +1083,8 @@ class _FlowProjectsState extends State<FlowProjects>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 14,
                 children: List.generate(cols, (col) {
-                  final i = (row - 1) * cols + col;
-                  if (i >= items.length) return const Spacer();
-                  final s = items[i];
+                  if (col >= line.samples.length) return const Spacer();
+                  final s = line.samples[col];
                   final open = _expanded.contains(s.id);
                   return Expanded(
                     child: _SampleCard(
@@ -963,14 +1095,16 @@ class _FlowProjectsState extends State<FlowProjects>
                         if (!mounted) return;
                         setState(() {
                           _expanded.remove(s.id);
-                          if (action == SampleAction.split) _cardStatus = '活跃';
+                          if (action == SampleAction.split)
+                            _cardStatus = _defaultFilter;
+                          _location = null;
                           _search.clear();
                         });
                       },
                       sample: s,
                       title: _identity(w, s),
                       route: w.route(s.id),
-                      position: i,
+                      position: w.samples.indexOf(s),
                       onOpen: () => _open(project, s),
                       status: _statusMenu(w, s),
                       onToggle: () => setState(() {
@@ -1209,7 +1343,7 @@ class _FlowProjectsState extends State<FlowProjects>
       tooltip: '更改 ${s.label} 的状态',
       initialValue: value,
       onSelected: (v) async {
-        if (LabPlatform.current.desktop && (v == '外发中' || v == '报废')) {
+        if (v == '外发中' || v == '报废') {
           var note = v == value ? w.route(s.id).state.statusNote : '';
           await showProjectForm(
             context,
@@ -1480,6 +1614,11 @@ class _SampleCardState extends State<_SampleCard> {
                               if (saved && mounted) widget.onManaged(action);
                             },
                             itemBuilder: (_) => [
+                              if (!widget.workspace.data.archived)
+                                const PopupMenuItem(
+                                  value: SampleAction.location,
+                                  child: Text('更改存放位置'),
+                                ),
                               const PopupMenuItem(
                                 value: SampleAction.edit,
                                 child: Text('编辑样品'),
@@ -1493,7 +1632,9 @@ class _SampleCardState extends State<_SampleCard> {
                                   value: SampleAction.removeCover,
                                   child: Text('移除封面'),
                                 ),
-                              if (LabPlatform.current.desktop &&
+                              if ((LabPlatform.current.desktop ||
+                                      LabPlatform.current ==
+                                          LabPlatform.android) &&
                                   !widget.workspace.data.archived)
                                 const PopupMenuItem(
                                   value: SampleAction.split,
@@ -1548,8 +1689,7 @@ class _SampleCardState extends State<_SampleCard> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
-                      if (LabPlatform.current.desktop &&
-                          widget.route.keyResults.isNotEmpty)
+                      if (widget.route.keyResults.isNotEmpty)
                         Text(
                           '★ ' +
                               widget.route.keyResults.entries

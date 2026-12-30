@@ -357,6 +357,53 @@ void main() {
       pairing: false,
     );
 
+    test('v9 手机现场记录同炉备注、位置、跳过，电脑更正后双向一致', () async {
+      const project = '现场记录';
+      final a = LabSample(label: 'A', location: '柜 1'),
+          b = LabSample(label: 'B');
+      final task = FlowTask(name: '退火'), skip = FlowTask(name: '检查');
+      FlowWorkspace w(LabStore db) => FlowWorkspace(db, project);
+      await w(desktop).addSamples(
+        [a, b],
+        plan: FlowPlan(
+          name: '方案',
+          stages: [
+            FlowStage(name: '热处理', tasks: [task, skip]),
+          ],
+        ),
+      );
+      await exchange();
+      final incoming = w(phone);
+      phone.editSample(
+        incoming,
+        incoming.samples.firstWhere((s) => s.id == a.id).edit(location: '柜 2'),
+      );
+      await w(phone).append(a.id, [
+        LabStep(
+          title: task.name,
+          kind: 'process',
+          sampleIds: [a.id, b.id],
+          note: '同炉',
+          sampleNotes: {a.id: '左', b.id: '右'},
+        ),
+      ], task: w(phone).route(a.id).next!);
+      await w(phone).setSkipped(b.id, skip.id, '对照');
+      await w(phone).setStatus(b.id, '外发中', note: '电镜室');
+      await exchange();
+      final received = w(desktop);
+      expect(received.samples.firstWhere((s) => s.id == a.id).location, '柜 2');
+      expect(received.route(b.id).state.statusNote, '电镜室');
+      expect(received.route(b.id).state.skipped[skip.id], '对照');
+      final event = received.route(a.id).events.single;
+      expect(event.step.sampleNotes, {a.id: '左', b.id: '右'});
+      await received.setSampleNote(a.id, event, '左侧入口');
+      await exchange();
+      final saved = w(phone).route(b.id).events.single.step;
+      expect(saved.noteFor(b.id), '同炉\n单片备注 · 右');
+      expect(saved.sampleNotes[a.id], '左侧入口');
+      expect(await exchange(), [0, 0]);
+    });
+
     test('同步保留同一步的多个候选和本次执行的配方', () async {
       final sample = LabSample(label: 'S1');
       final task = FlowTask(

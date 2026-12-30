@@ -102,7 +102,7 @@ Future<void> _sampleCsv(RandomAccessFile out, SampleProfile profile) async {
         entry.name,
         f.key,
         f.value,
-        step.note,
+        entry.note,
         entry.scope,
         entry.record.title,
         entry.label,
@@ -191,7 +191,7 @@ Future<int> _sampleHtml(
       }
       article.write('</tbody></table>');
     }
-    if (step.note.isNotEmpty) article.write('<p>${h(step.note)}</p>');
+    if (entry.note.isNotEmpty) article.write('<p>${h(entry.note)}</p>');
     await out.writeString(article.toString());
     if (images != SampleImages.none) {
       missing += await _writePhotos(

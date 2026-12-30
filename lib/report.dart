@@ -145,7 +145,7 @@ Future<void> _csv(RandomAccessFile out, LabRecord record) async {
         step.title,
         field.key,
         field.value,
-        step.note,
+        record.allNotes(step),
         '$photos',
         '${step.files.length - photos}',
         record.scopeLabel(step),
@@ -307,7 +307,8 @@ ${_details(record).entries.map((e) => '<dt>${e.key}</dt><dd>${h(e.value)}</dd>')
       }
       await out.writeString('</tbody></table>');
     }
-    if (step.note.isNotEmpty) await out.writeString('<p>${h(step.note)}</p>');
+    if (record.allNotes(step).isNotEmpty)
+      await out.writeString('<p>${h(record.allNotes(step))}</p>');
     if (photos) {
       missing += await _writePhotos(
         out,
@@ -631,10 +632,10 @@ class _ReportState extends State<_Report> {
             padding: const EdgeInsets.only(top: 6),
             child: Text('${entry.key}　${entry.value}'),
           ),
-        if (step.note.isNotEmpty)
+        if (record.allNotes(step).isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text(step.note),
+            child: Text(record.allNotes(step)),
           ),
         if (photos.isNotEmpty && _include)
           Padding(

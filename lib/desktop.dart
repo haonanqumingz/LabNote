@@ -1463,11 +1463,11 @@ class _DesktopShellState extends State<DesktopShell> {
                 const SizedBox(height: 7),
                 _fields(step.fields),
               ],
-              if (step.note.isNotEmpty)
+              if (record.allNotes(step).isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 7),
                   child: SelectableText(
-                    step.note,
+                    record.allNotes(step),
                     style: TextStyle(color: _ink, height: 1.65, fontSize: 14),
                   ),
                 ),

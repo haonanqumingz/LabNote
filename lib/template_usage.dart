@@ -94,7 +94,13 @@ Future<void> showTemplateUsage(
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
-        title: Text('使用过的样品 · ${item.name}'),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
+        contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        title: Text(
+          '使用过的样品 · ${item.name}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
         content: SizedBox(
           width: 560,
           height: 400,
@@ -110,7 +116,10 @@ Future<void> showTemplateUsage(
                         itemCount: uses.length,
                         itemBuilder: (_, i) {
                           final use = uses[i], p = use.profile;
+                          final results = p.keyResults;
                           return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            horizontalTitleGap: 6,
                             leading: Checkbox(
                               value: selected.contains(p),
                               onChanged: (v) => update(() {
@@ -124,8 +133,23 @@ Future<void> showTemplateUsage(
                             title: Text(
                               '${use.project.isEmpty ? '未分组' : use.project} / ${p.sample.label}',
                             ),
-                            subtitle: Text(
-                              '${use.reason} · ${use.when.toLocal().toString().substring(0, 10)}',
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${use.reason} · ${use.when.toLocal().toString().substring(0, 10)}',
+                                ),
+                                if (results.isNotEmpty)
+                                  Text(
+                                    '当前关键结果 · ${results.entries.map((f) => "${f.key} ${f.value}").join("  ·  ")}',
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                              ],
                             ),
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => Navigator.pop(c, use),

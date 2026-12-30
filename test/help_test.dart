@@ -87,7 +87,10 @@ void main() {
         await tap(t, find.text('全部 2 片'));
         expect(find.text('两片的履历都会显示这条记录。'), findsOneWidget);
         await tap(t, find.text('下一步'));
-        expect(find.textContaining('点铅笔可修改'), findsOneWidget);
+        expect(
+          find.textContaining(phone ? '更正已做记录' : '点铅笔可修改'),
+          findsOneWidget,
+        );
         await tap(t, find.text('上一步'));
         expect(find.text('两片的履历都会显示这条记录。'), findsOneWidget);
         await tap(t, find.text('下一步'));

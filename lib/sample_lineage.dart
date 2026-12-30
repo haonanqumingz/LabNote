@@ -253,9 +253,9 @@ class _SampleExperimentState extends State<SampleExperiment> {
                                   .join(' · '),
                               style: subtle,
                             ),
-                          if (s.note.isNotEmpty)
+                          if (s.noteFor(widget.sampleId).isNotEmpty)
                             Text(
-                              s.note,
+                              s.noteFor(widget.sampleId),
                               style: TextStyle(color: muted),
                               maxLines: 4,
                               overflow: TextOverflow.ellipsis,

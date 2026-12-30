@@ -17,7 +17,17 @@ import 'sample_template_dialog.dart';
 import 'step_files.dart';
 import 'trash.dart' show deleteStep;
 
-enum _PlanAction { edit, before, after, addRecipe, skip, remove, supplement }
+enum _PlanAction {
+  edit,
+  before,
+  after,
+  addRecipe,
+  skip,
+  remove,
+  supplement,
+  correct,
+  redo,
+}
 
 class FlowDetail extends StatefulWidget {
   const FlowDetail({
@@ -68,7 +78,7 @@ String _when(DateTime time) => time.toLocal().toString().substring(0, 16);
   );
 }
 
-String _info(LabStep s, {TaskRecipe? recipe, String empty = ''}) {
+String _info(LabStep s, String id, {TaskRecipe? recipe, String empty = ''}) {
   final info = [
     if (recipe != null && recipe.name.isNotEmpty) '使用配方 · ${recipe.name}',
     if (s.reading != null) ...[
@@ -79,7 +89,7 @@ String _info(LabStep s, {TaskRecipe? recipe, String empty = ''}) {
       for (final f in s.fields.entries)
         if (f.value.isNotEmpty && f.key != '异常')
           f.key == '实际参数' ? f.value : f.key + ' ' + f.value,
-    if (s.note.isNotEmpty) s.note,
+    s.noteFor(id),
     if (s.files.isNotEmpty) s.files.length.toString() + ' 个附件',
   ].where((s) => s.isNotEmpty).join(' · ');
   return info.isEmpty ? empty : info;
@@ -311,7 +321,8 @@ class _FlowDetailState extends State<FlowDetail> {
   }
 
   bool _canAdd(FlowWorkspace w, FlowEvent e) =>
-      LabPlatform.current.desktop &&
+      (LabPlatform.current.desktop ||
+          LabPlatform.current == LabPlatform.android) &&
       !w.data.archived &&
       w.route(id).canSupplement(e);
 
@@ -705,13 +716,28 @@ class _FlowDetailState extends State<FlowDetail> {
     FlowTask? task,
   ]) {
     final module = task == null;
-    final execution = w.route(id).current[task?.id];
+    final route = w.route(id);
+    final execution = tab == 0 ? route.current[task?.id] : null;
+    PopupMenuItem<_PlanAction> heading(String label) => PopupMenuItem(
+      enabled: false,
+      height: 32,
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: Theme.of(context).colorScheme.primary,
+        ),
+      ),
+    );
     return PopupMenuButton<_PlanAction>(
       key: ValueKey(('sample-menu', task?.id ?? stage.id)),
       tooltip: '调整本片${module ? "阶段" : "步骤"}：${task?.name ?? stage.name}',
       icon: const Icon(Icons.more_vert),
       onSelected: (value) => _guard(() async {
-        if (value == _PlanAction.supplement && execution != null) {
+        if (value == _PlanAction.correct && execution != null) {
+          await _correct(execution);
+        } else if (value == _PlanAction.redo && execution != null) {
+          await _redo(w, execution);
+        } else if (value == _PlanAction.supplement && execution != null) {
           await _supplement(w, execution);
         } else if (value == _PlanAction.remove) {
           await _removePlanItem(w, stage, task);
@@ -770,20 +796,33 @@ class _FlowDetailState extends State<FlowDetail> {
         }
       }),
       itemBuilder: (_) => [
-        if (execution != null && _canAdd(w, execution))
-          const PopupMenuItem(
-            value: _PlanAction.supplement,
-            child: Text('补做一次（累加）'),
-          ),
+        if (execution != null && route.active.contains(execution)) ...[
+          heading('处理已做记录'),
+          if (!execution.step.inherited && execution.step.instrument == null)
+            const PopupMenuItem(
+              value: _PlanAction.correct,
+              child: Text('更正记录'),
+            ),
+          if (_canAdd(w, execution))
+            const PopupMenuItem(
+              value: _PlanAction.supplement,
+              child: Text('补做一次（累加）'),
+            ),
+          const PopupMenuItem(value: _PlanAction.redo, child: Text('从这步返工')),
+          const PopupMenuDivider(),
+        ] else if (tab == 0 &&
+            task != null &&
+            route.status == '进行中' &&
+            _inline != task.id &&
+            route.pendingTask(task.id) != null) ...[
+          const PopupMenuItem(value: _PlanAction.skip, child: Text('跳过此步')),
+          const PopupMenuDivider(),
+        ],
+        heading('调整计划'),
         PopupMenuItem(
           value: _PlanAction.edit,
           child: Text(module ? '编辑本片 Module' : '编辑 Step / Recipe'),
         ),
-        if (LabPlatform.current.desktop &&
-            task != null &&
-            _inline != task.id &&
-            w.route(id).pendingTask(task.id) != null)
-          const PopupMenuItem(value: _PlanAction.skip, child: Text('跳过此步')),
         PopupMenuItem(
           value: _PlanAction.before,
           child: Text(module ? '在前面插入 Module' : '在前面插入 Step'),
@@ -1220,7 +1259,7 @@ class _FlowDetailState extends State<FlowDetail> {
                     style: Theme.of(c).textTheme.titleSmall,
                   ),
                   SelectableText(
-                    _info(e.step, recipe: e.link.recipe, empty: '未填参数'),
+                    _info(e.step, id, recipe: e.link.recipe, empty: '未填参数'),
                   ),
                   if (r.additions.containsKey(e.key))
                     Text(r.summaryFor(e).label),
@@ -1230,7 +1269,7 @@ class _FlowDetailState extends State<FlowDetail> {
                               ? '补做 · ${_when(a.step.time)}'
                               : a.step.title) +
                           ' · ' +
-                          _info(a.step),
+                          _info(a.step, id),
                     ),
                   if (r.state.roundOf(e.key) case final round?)
                     Text(
@@ -1313,10 +1352,10 @@ class _FlowDetailState extends State<FlowDetail> {
                 if (s.sampleIds.length > 1)
                   const Text('更正或删除共同记录会同时影响这些样品。返工和异常标记只作用于当前样品。'),
                 const Divider(height: 22),
-                SelectableText(_info(s, recipe: e.link.recipe, empty: '未填参数')),
-                if (LabPlatform.current.desktop &&
-                    !w.data.archived &&
-                    results.isNotEmpty)
+                SelectableText(
+                  _info(s, id, recipe: e.link.recipe, empty: '未填参数'),
+                ),
+                if (!w.data.archived && results.isNotEmpty)
                   PopupMenuButton<(String, String)>(
                     onSelected: (value) {
                       pin = value;
@@ -1353,13 +1392,13 @@ class _FlowDetailState extends State<FlowDetail> {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text('补做 · ${_when(child.step.time)}'),
-                      subtitle: Text(_info(child.step)),
+                      subtitle: Text(_info(child.step, id)),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => _open(w, child),
                     )
                   else
                     SelectableText(
-                      child.step.title + ' · ' + _info(child.step),
+                      child.step.title + ' · ' + _info(child.step, id),
                     ),
                 for (final (i, f) in s.files.indexed) ...[
                   TextButton.icon(
@@ -1439,6 +1478,14 @@ class _FlowDetailState extends State<FlowDetail> {
                         onPressed: () => Navigator.pop(c, 'compare'),
                         child: const Text('历次对比'),
                       ),
+                    if (!s.inherited &&
+                        !w.data.archived &&
+                        (s.sampleIds.length > 1 ||
+                            s.sampleNotes.containsKey(id)))
+                      TextButton(
+                        onPressed: () => Navigator.pop(c, 'sample-note'),
+                        child: const Text('编辑本片备注'),
+                      ),
                     if (!s.inherited && s.instrument == null)
                       TextButton(
                         onPressed: () => Navigator.pop(c, 'edit'),
@@ -1473,6 +1520,23 @@ class _FlowDetailState extends State<FlowDetail> {
         final key = pin!;
         await _guard(
           () => w.pinResult(id, key.$1, key.$2, !pins.contains(key)),
+        );
+      case 'sample-note':
+        var text = current.step.sampleNotes[id] ?? '';
+        await showProjectForm(
+          context,
+          title: '${latest.samples.firstWhere((s) => s.id == id).label} · 单片备注',
+          submit: '保存备注',
+          fields: (_) => [
+            TextFormField(
+              autofocus: true,
+              initialValue: text,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: '只修改本片，清空即移除'),
+              onChanged: (value) => text = value,
+            ),
+          ],
+          save: () => latest.setSampleNote(id, current, text),
         );
       case 'caption':
         final file = image!;
@@ -1671,7 +1735,7 @@ class _FlowDetailState extends State<FlowDetail> {
     final colors = Theme.of(context).colorScheme;
     final issue = r.issue(e);
     final historical = r.historical(e);
-    final summary = _info(s, recipe: e.link.recipe);
+    final summary = _info(s, id, recipe: e.link.recipe);
     final task = number.isEmpty
         ? null
         : r.plan?.tasks.where((t) => t.id == e.link.task).firstOrNull;
@@ -1764,12 +1828,7 @@ class _FlowDetailState extends State<FlowDetail> {
           color: issue ? colors.error : null,
         ),
       ),
-      subtitle: InkWell(
-        onTap: !s.inherited && e.isProcess && !expandable
-            ? () => _correct(e)
-            : null,
-        child: description,
-      ),
+      subtitle: description,
       trailing: r.active.contains(e)
           ? Row(
               mainAxisSize: MainAxisSize.min,
@@ -1780,17 +1839,20 @@ class _FlowDetailState extends State<FlowDetail> {
                     onPressed: () => _open(w, e),
                     child: const Text('查看记录'),
                   ),
-                if (!timeline && !s.inherited)
+                if (!timeline &&
+                    !s.inherited &&
+                    (planMenu == null || LabPlatform.current.desktop))
                   IconButton(
                     tooltip: '修改记录：${s.title}',
                     onPressed: () => _correct(e),
                     icon: const Icon(Icons.edit_outlined),
                   ),
-                IconButton(
-                  tooltip: '从这步返工',
-                  onPressed: () => _redo(w, e),
-                  icon: const Icon(Icons.replay_rounded),
-                ),
+                if (planMenu == null)
+                  IconButton(
+                    tooltip: '从这步返工',
+                    onPressed: () => _redo(w, e),
+                    icon: const Icon(Icons.replay_rounded),
+                  ),
                 if (planMenu != null) planMenu,
               ],
             )
@@ -1962,7 +2024,7 @@ class _FlowDetailState extends State<FlowDetail> {
                   leading: const Icon(Icons.skip_next_outlined),
                   title: Text('$index.${i + 1}　${t.name}'),
                   subtitle: Text(reason.isEmpty ? '已跳过' : '已跳过 · $reason'),
-                  trailing: r.status == '进行中' && LabPlatform.current.desktop
+                  trailing: r.status == '进行中'
                       ? TextButton(
                           onPressed: () =>
                               _guard(() => w.setSkipped(id, t.id, null)),
@@ -2122,7 +2184,7 @@ class _FlowDetailState extends State<FlowDetail> {
             (tab == 2 || r.issue(e)) &&
             [
               e.step.title,
-              _info(e.step, recipe: e.link.recipe),
+              _info(e.step, id, recipe: e.link.recipe),
               e.link.stage,
               r.state.roundOf(e.key)?.reason ?? '',
             ].join(' ').toLowerCase().contains(query.toLowerCase()),
@@ -2211,7 +2273,7 @@ class _FlowDetailState extends State<FlowDetail> {
           child: Text(
             LabPlatform.current.desktop
                 ? '点「记录」或「完成」记下工艺。点步骤可查看候选配方，右侧三点菜单可跳过或插入步骤。'
-                : '点步骤记录，点铅笔修改实测。点右侧三点菜单可调整本片计划、前后插入工艺。',
+                : '点「记录」填实测，点「完成」按计划保存。点已做步骤查看详情，右侧 ⋮ 可跳过、补做或调整计划。',
           ),
         ),
       if (plan != null)
@@ -2247,7 +2309,16 @@ class _FlowDetailState extends State<FlowDetail> {
       final count = r.events.where(r.issue).length;
       return Scaffold(
         appBar: AppBar(
-          title: Text(widget.project + '  /  ' + sample.label),
+          title: mobile
+              ? Tooltip(
+                  message: '${widget.project}  /  ${sample.label}',
+                  child: Text(
+                    '${sample.label}  /  ${widget.project}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                )
+              : Text('${widget.project}  /  ${sample.label}'),
           actions: [
             IconButton(
               tooltip: '对比样品',
@@ -2348,8 +2419,7 @@ class _FlowDetailState extends State<FlowDetail> {
                           ),
                         if (sample.location.isNotEmpty)
                           Text('位置 · ${sample.location}'),
-                        if (LabPlatform.current.desktop &&
-                            r.keyResults.isNotEmpty)
+                        if (r.keyResults.isNotEmpty)
                           Wrap(
                             spacing: 12,
                             children: [

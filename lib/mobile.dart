@@ -1303,10 +1303,10 @@ class _TimelineEntryState extends State<_TimelineEntry> {
                         else if (step.fields.isNotEmpty &&
                             step.instrument == null)
                           _parameters(),
-                        if (step.note.isNotEmpty) ...[
+                        if (widget.record.allNotes(step).isNotEmpty) ...[
                           if (step.fields.isNotEmpty) const SizedBox(height: 8),
                           Text(
-                            step.note,
+                            widget.record.allNotes(step),
                             style: TextStyle(
                               fontSize: 14,
                               height: 1.55,
@@ -1315,7 +1315,7 @@ class _TimelineEntryState extends State<_TimelineEntry> {
                           ),
                         ],
                         if (step.files.isNotEmpty) ...[
-                          if (step.fields.isNotEmpty || step.note.isNotEmpty)
+                          if (step.fields.isNotEmpty || widget.record.allNotes(step).isNotEmpty)
                             const SizedBox(height: 10),
                           _attachments(),
                         ],

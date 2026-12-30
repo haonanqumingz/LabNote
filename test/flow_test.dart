@@ -865,8 +865,12 @@ void main() {
       );
       await t.pumpAndSettle();
       final original = route().active.map((e) => e.key).toList();
-      final redoSecond = find.byTooltip('从这步返工').at(1);
-      await pressNav(t, redoSecond);
+      Future<void> redoSecond() async {
+        await pressNav(t, find.byTooltip('调整本片步骤：匀胶'));
+        await pressNav(t, find.text('从这步返工'));
+      }
+
+      await redoSecond();
       await pressNav(t, find.text('确认返工'));
       expect(route().rounds.single.keys, [original[1]]);
       expect(route().doneCount, 4);
@@ -880,7 +884,7 @@ void main() {
       await pressNav(t, find.text('1.4　曝光'));
       await pressNav(t, find.text('取消'));
       expect(route().rounds, isEmpty);
-      await pressNav(t, redoSecond);
+      await redoSecond();
       await pressNav(t, find.text('自定义返工范围'));
       await pressNav(t, find.text('1.4　曝光'));
       await pressNav(t, find.text('确认返工'));
@@ -916,7 +920,8 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      await tap(find.byTooltip('从这步返工').at(1));
+      await tap(find.byTooltip('调整本片步骤：匀胶'));
+      await tap(find.text('从这步返工'));
       await tap(find.text('从当前步骤开始全部返工'));
       await tap(find.text('确认返工'));
       expect(route().doneCount, 1);
