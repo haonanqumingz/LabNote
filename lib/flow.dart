@@ -3,6 +3,7 @@ import 'model.dart';
 
 part 'sample_split.dart';
 part 'flow_addition.dart';
+part 'flow_results.dart';
 
 String flowDraftKey(String project, String sampleId, String taskId) =>
     'flow.' + jsonEncode([project, sampleId, taskId, false, false]);
@@ -413,6 +414,7 @@ class FlowState {
   final SplitSnapshot? split;
   final Map<String, dynamic> extra;
   final Map<String, String> skipped;
+  final Set<(String, String)> pinnedKeys;
   final String statusNote;
   final FlowPlan? plan;
   final String status;
@@ -424,18 +426,21 @@ class FlowState {
     this.extra = const {},
     this.statusNote = '',
     Map<String, String> skipped = const {},
+    Set<(String, String)> pinnedKeys = const {},
     this.plan,
     this.status = '进行中',
     this.links = const {},
     this.rounds = const [],
     this.issues = const {},
-  }) : skipped = Map.unmodifiable(skipped);
+  }) : skipped = Map.unmodifiable(skipped),
+       pinnedKeys = Set.unmodifiable(pinnedKeys);
   FlowState edit({
     FlowPlan? plan,
     bool clearPlan = false,
     String? status,
     String? statusNote,
     Map<String, String>? skipped,
+    Set<(String, String)>? pinnedKeys,
     List<FlowRound>? rounds,
     Map<String, FlowLink>? links,
     Map<String, bool>? issues,
@@ -443,6 +448,7 @@ class FlowState {
     split: split,
     extra: extra,
     skipped: skipped ?? this.skipped,
+    pinnedKeys: pinnedKeys ?? this.pinnedKeys,
     statusNote: statusNote ?? this.statusNote,
     plan: clearPlan ? null : plan ?? this.plan,
     status: status ?? this.status,
@@ -459,6 +465,7 @@ class FlowState {
   // Moving a sample and snapshotting a split both change record/step keys.
   // Keep linked readings, annotations and each rework round together.
   FlowState remapKeys(String Function(String) key) => edit(
+    pinnedKeys: {for (final pin in pinnedKeys) (key(pin.$1), pin.$2)},
     links: {
       for (final e in links.entries)
         key(e.key): FlowLink(
@@ -500,6 +507,10 @@ class FlowState {
       'status': status,
       if (statusNote.isNotEmpty) 'statusNote': statusNote,
       if (skipped.isNotEmpty) 'skipped': skipped,
+      if (pinnedKeys.isNotEmpty)
+        'pinnedKeys': [
+          for (final pin in pinnedKeys) [pin.$1, pin.$2],
+        ],
       'rounds': !detached
           ? all
           : [
@@ -523,6 +534,7 @@ class FlowState {
       'status',
       'statusNote',
       'skipped',
+      'pinnedKeys',
       'rounds',
       'roundHistory',
       'links',
@@ -530,6 +542,10 @@ class FlowState {
     }),
     statusNote: j['statusNote'] ?? '',
     skipped: Map<String, String>.from(j['skipped'] ?? const {}),
+    pinnedKeys: {
+      for (final p in j['pinnedKeys'] as List? ?? const [])
+        ((p as List)[0] as String, p[1] as String),
+    },
     plan: j['plan'] == null ? null : FlowPlan.fromJson(j['plan']),
     status: j['status'],
     rounds: List.unmodifiable([

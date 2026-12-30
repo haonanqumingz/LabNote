@@ -25,6 +25,34 @@ class SampleProfile {
       .whereType<SplitSnapshot>()
       .firstOrNull;
   late final process = processHistory(sample.id, records, full: full);
+  late final Map<String, String> keyResults = _results();
+  Map<String, String> _results() {
+    final result = <String, String>{};
+    for (final book in records) {
+      final state = book.flow?.routes[sample.id];
+      if (state == null || state.pinnedKeys.isEmpty || book.deletedAt != null)
+        continue;
+      for (final entry in process) {
+        if (entry.history.isNotEmpty || entry.record.project != book.project)
+          continue;
+        final key = entry.record.id == book.id
+            ? entry.step.id
+            : '${entry.record.id}/${entry.step.id}';
+        final event = FlowEvent(
+          key,
+          entry.record,
+          entry.step,
+          state.links[key] ?? const FlowLink(),
+        );
+        for (final field in event.metrics.entries) {
+          if (state.pinnedKeys.contains((key, field.key)))
+            result[field.key] = field.value;
+        }
+      }
+    }
+    return result;
+  }
+
   late final comparison = comparisonHistory(sample.id, records, process);
   late final skipped = comparison
       .where((row) => row.skipReason != null)
@@ -79,7 +107,28 @@ class SampleProfile {
 }
 
 /// The view and its export share the same frozen column order and row filter.
+List<SampleProfile> sortByResult(
+  List<SampleProfile> columns,
+  String metric, {
+  required bool descending,
+}) {
+  final positions = {for (final (i, p) in columns.indexed) p: i};
+  final values = {
+    for (final p in columns) p: double.tryParse(p.keyResults[metric] ?? ''),
+  };
+  return [...columns]..sort((a, b) {
+    final x = values[a], y = values[b];
+    if (x == null || y == null || x == y) {
+      if (x == null && y != null) return 1;
+      if (y == null && x != null) return -1;
+      return positions[a]!.compareTo(positions[b]!);
+    }
+    return (descending ? -1 : 1) * x.compareTo(y);
+  });
+}
+
 class SampleComparison {
+  late final metrics = {for (final p in columns) ...p.keyResults.keys};
   SampleComparison(List<SampleProfile> profiles, {this.onlyChanges = false})
     : columns = List.unmodifiable(profiles) {
     rows = alignComparison([for (final p in columns) p.comparison]);

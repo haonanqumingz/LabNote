@@ -204,10 +204,15 @@ Future<int> _writePhotos(
   Iterable<String> files,
   int number, {
   int? limit = 1440,
+  Map<String, String> captions = const {},
 }) async {
   var missing = 0;
   for (final (j, file) in files.indexed) {
-    final label = '图 $number-${j + 1}';
+    final label =
+        '图 $number-${j + 1}' +
+        (captions[file] == null
+            ? ''
+            : ' · ${const HtmlEscape().convert(captions[file]!)}');
     final png = await _photo(store.mediaFile(file), limit: limit);
     if (png == null) {
       missing++;
@@ -301,7 +306,13 @@ ${_details(record).entries.map((e) => '<dt>${e.key}</dt><dd>${h(e.value)}</dd>')
     }
     if (step.note.isNotEmpty) await out.writeString('<p>${h(step.note)}</p>');
     if (photos) {
-      missing += await _writePhotos(out, store, images, i + 1);
+      missing += await _writePhotos(
+        out,
+        store,
+        images,
+        i + 1,
+        captions: step.fileNotes,
+      );
     } else if (images.isNotEmpty) {
       await out.writeString('<p><small>${images.length} 张照片未导出</small></p>');
     }

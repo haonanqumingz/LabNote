@@ -84,6 +84,7 @@ class LabStep {
   final DateTime time;
   final DateTime? deletedAt;
   final Map<String, String> fields;
+  final Map<String, String> fileNotes;
   final List<String> files;
   final List<String> sampleIds;
   final bool _implicitScope;
@@ -101,6 +102,7 @@ class LabStep {
     this.deletedAt,
     DateTime? time,
     Map<String, String> fields = const {},
+    Map<String, String> fileNotes = const {},
     List<String> files = const [],
     List<String>? sampleIds,
     this.reading,
@@ -113,12 +115,17 @@ class LabStep {
        _implicitScope = sampleIds == null,
        sampleIds = List.unmodifiable((sampleIds ?? <String>[]).map(_validId)),
        sourceFile = sourceFile == null ? null : _validFile(sourceFile),
+       fileNotes = Map.unmodifiable({
+         for (final f in files)
+           if (fileNotes[f]?.trim().isNotEmpty == true) f: fileNotes[f]!.trim(),
+       }),
        fields = Map.unmodifiable(
          instrument?.fields ?? reading?.fields ?? fields,
        ),
        files = List.unmodifiable(files.map(_validFile));
   LabStep withSamples(List<String> ids) => LabStep(
     splitSource: splitSource,
+    fileNotes: fileNotes,
     extra: extra,
     id: id,
     title: title,
@@ -137,6 +144,7 @@ class LabStep {
   Map<String, dynamic> toJson() => {
     ...extra,
     if (splitSource != null) 'splitSource': splitSource,
+    if (fileNotes.isNotEmpty) 'fileNotes': fileNotes,
     'id': id,
     'enteredAt': _stamp(enteredAt),
     if (!_implicitScope) 'sampleIds': sampleIds,
@@ -152,8 +160,10 @@ class LabStep {
     'files': files,
   };
   factory LabStep.fromJson(Map<String, dynamic> j) => LabStep(
+    fileNotes: Map<String, String>.from(j['fileNotes'] ?? const {}),
     splitSource: j['splitSource'],
     extra: extraFields(j, const {
+      'fileNotes',
       'splitSource',
       'id',
       'enteredAt',

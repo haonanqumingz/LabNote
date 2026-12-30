@@ -199,6 +199,7 @@ Future<int> _sampleHtml(
         _photos(step),
         i + 1,
         limit: images == SampleImages.thumbnail ? 960 : null,
+        captions: step.fileNotes,
       );
     }
     await out.writeString('</article>');

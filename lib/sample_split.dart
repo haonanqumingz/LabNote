@@ -90,6 +90,10 @@ extension SampleSplitting on FlowWorkspace {
       split: split,
       plan: source.plan,
       skipped: source.state.skipped,
+      pinnedKeys: {
+        for (final pin in source.state.pinnedKeys)
+          if (keep.contains(pin.$1)) pin,
+      },
       rounds: source.rounds,
       links: {
         for (final e in source.state.links.entries)

@@ -152,6 +152,19 @@ th,td{padding:4px 6px}*{print-color-adjust:exact;-webkit-print-color-adjust:exac
 </header><section><table><thead><tr><th scope="col">对比项</th>${labels.map((s) => '<th scope="col">${h(s)}</th>').join()}</tr></thead>''',
     );
   }
+  for (final metric in comparison.metrics) {
+    final cells = [
+      for (final p in comparison.columns) p.keyResults[metric] ?? '',
+    ];
+    if (csv) {
+      await writeRow(['', '关键结果', metric, ...cells]);
+    } else {
+      final style = cells.toSet().length > 1 ? ' class="diff"' : '';
+      await out.writeString(
+        '<tbody><tr$style><th scope="row">★ 关键结果 · ${h(metric)}</th>${cells.map((s) => "<td>${h(s)}</td>").join()}</tr></tbody>',
+      );
+    }
+  }
   for (final (index, row) in comparison.rows.indexed) {
     final entries = comparison.entries(row);
     final title = entries.nonNulls.first.title;

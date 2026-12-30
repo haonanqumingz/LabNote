@@ -1277,6 +1277,19 @@ class _FlowDetailState extends State<FlowDetail> {
 
   Future<void> _open(FlowWorkspace w, FlowEvent e) async {
     final r = w.route(id), s = e.step;
+    final pins = r.state.pinnedKeys;
+    final results = [
+      for (final event in [
+        e,
+        ...r.events.where(
+          (a) => a.link.parent == e.key && a.step.reading != null,
+        ),
+      ])
+        if (r.eligibleResult(event))
+          for (final f in event.metrics.entries) (event.key, f.key, f.value),
+    ];
+    (String, String)? pin;
+    String? image;
     final action = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
@@ -1301,6 +1314,33 @@ class _FlowDetailState extends State<FlowDetail> {
                   const Text('更正或删除共同记录会同时影响这些样品。返工和异常标记只作用于当前样品。'),
                 const Divider(height: 22),
                 SelectableText(_info(s, recipe: e.link.recipe, empty: '未填参数')),
+                if (LabPlatform.current.desktop &&
+                    !w.data.archived &&
+                    results.isNotEmpty)
+                  PopupMenuButton<(String, String)>(
+                    onSelected: (value) {
+                      pin = value;
+                      Navigator.pop(c, 'pin');
+                    },
+                    itemBuilder: (_) => [
+                      for (final item in results)
+                        CheckedPopupMenuItem(
+                          value: (item.$1, item.$2),
+                          checked: pins.contains((item.$1, item.$2)),
+                          child: Text('${item.$2} · ${item.$3}'),
+                        ),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.star_outline, size: 18),
+                          Text('  设置关键结果 ▾'),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (r.additions.containsKey(e.key))
                   Text(
                     r.summaryFor(e).label,
@@ -1321,13 +1361,14 @@ class _FlowDetailState extends State<FlowDetail> {
                     SelectableText(
                       child.step.title + ' · ' + _info(child.step),
                     ),
-                for (final (i, f) in s.files.indexed)
+                for (final (i, f) in s.files.indexed) ...[
                   TextButton.icon(
                     onPressed: () => previewFile(
                       c,
                       store,
                       f,
                       record: s.inherited ? null : e.record,
+                      caption: s.fileNotes[f],
                     ),
                     icon: Icon(
                       isAudioFile(f) ? Icons.play_arrow : Icons.attach_file,
@@ -1336,6 +1377,19 @@ class _FlowDetailState extends State<FlowDetail> {
                       (isAudioFile(f) ? '播放录音 ' : '查看附件 ') + (i + 1).toString(),
                     ),
                   ),
+                  if (s.fileNotes[f] case final note?) Text(note),
+                  if (LabPlatform.current.desktop &&
+                      !s.inherited &&
+                      !w.data.archived &&
+                      !isAudioFile(f))
+                    TextButton(
+                      onPressed: () {
+                        image = f;
+                        Navigator.pop(c, 'caption');
+                      },
+                      child: Text(s.fileNotes.containsKey(f) ? '编辑图注' : '添加图注'),
+                    ),
+                ],
                 if (e.isProcess || e.link.repair)
                   TextButton(
                     onPressed: () => Navigator.pop(c, 'recipe'),
@@ -1415,6 +1469,57 @@ class _FlowDetailState extends State<FlowDetail> {
     final current = latest.route(id).byKey[e.key];
     if (current == null) return;
     switch (action) {
+      case 'pin':
+        final key = pin!;
+        await _guard(
+          () => w.pinResult(id, key.$1, key.$2, !pins.contains(key)),
+        );
+      case 'caption':
+        final file = image!;
+        var caption = s.fileNotes[file] ?? '';
+        final updated = await showDialog<String>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('图片图注'),
+            content: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.file(
+                    store.mediaFile(file),
+                    height: 190,
+                    errorBuilder: (_, _, _) => const Text('原图不在本机'),
+                  ),
+                  TextFormField(
+                    autofocus: true,
+                    initialValue: caption,
+                    maxLength: 200,
+                    onChanged: (v) => caption = v,
+                    decoration: const InputDecoration(
+                      labelText: '图注',
+                      hintText: '如边缘区域 · 50×',
+                    ),
+                  ),
+                  if (s.sampleIds.length > 1) const Text('此图注会显示在所有共用本记录的样品中。'),
+                ],
+              ),
+            ),
+            scrollable: true,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, caption),
+                child: const Text('保存图注'),
+              ),
+            ],
+          ),
+        );
+        if (updated != null)
+          await _guard(() => w.captionPhoto(e, file, updated));
       case 'supplement':
         await _supplement(latest, current);
       case 'step':
@@ -2243,6 +2348,20 @@ class _FlowDetailState extends State<FlowDetail> {
                           ),
                         if (sample.location.isNotEmpty)
                           Text('位置 · ${sample.location}'),
+                        if (LabPlatform.current.desktop &&
+                            r.keyResults.isNotEmpty)
+                          Wrap(
+                            spacing: 12,
+                            children: [
+                              for (final f in r.keyResults.entries)
+                                Text(
+                                  '★ ${f.key}  ${f.value}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                            ],
+                          ),
                         if (r.state.statusNote.isNotEmpty)
                           Text(r.state.statusNote),
                         if (sample.notes.isNotEmpty) Text(sample.notes),

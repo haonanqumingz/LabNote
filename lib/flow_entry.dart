@@ -636,6 +636,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         time: time,
         sampleIds: _chosen.toList(),
         files: _files.toList(),
+        fileNotes: {for (final f in _files) f: _value('caption:$f')},
         fields: {
           ...values,
           if (actual.isNotEmpty) '实际参数': actual,
@@ -1107,6 +1108,13 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                           lines: widget.noteOnly ? 4 : 2,
                         ),
                         _attachments(photos),
+                        if (LabPlatform.current.desktop)
+                          for (final (i, f) in photos.indexed)
+                            _input(
+                              'caption:$f',
+                              '图 ${i + 1} 图注（选填）',
+                              hint: '如中心区域 · 50×',
+                            ),
                         if (dropsEnabled)
                           Text(
                             '可将照片拖入此窗口。',

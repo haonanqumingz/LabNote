@@ -916,6 +916,7 @@ Future<void> previewFile(
   LabStore store,
   String fileName, {
   LabRecord? record,
+  String? caption,
 }) async {
   final file = File(store.mediaPath(fileName));
   final available = await file.exists();
@@ -958,6 +959,24 @@ Future<void> previewFile(
                 ),
               ),
             ),
+            if (caption != null && caption.isNotEmpty)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 14,
+                child: Center(
+                  child: ColoredBox(
+                    color: Colors.black87,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text(
+                        caption,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (editable)
               Positioned(
                 top: 10,

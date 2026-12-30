@@ -852,6 +852,7 @@ class _FormState extends State<_Form> {
     final step = LabStep(
       id: original?.id,
       extra: original?.extra ?? const {},
+      fileNotes: original?.fileNotes ?? const {},
       kind: 'measurement',
       title: metric,
       reading: measurement,
@@ -1086,6 +1087,7 @@ class _FormState extends State<_Form> {
         final item = LabStep(
           id: original?.id,
           extra: original?.extra ?? const {},
+          fileNotes: original?.fileNotes ?? const {},
           time: _enteredTime,
           title: title,
           kind: kind,

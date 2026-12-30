@@ -1548,6 +1548,20 @@ class _SampleCardState extends State<_SampleCard> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
+                      if (LabPlatform.current.desktop &&
+                          widget.route.keyResults.isNotEmpty)
+                        Text(
+                          '★ ' +
+                              widget.route.keyResults.entries
+                                  .map((e) => '${e.key}  ${e.value}')
+                                  .join('  ·  '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       _Meter(route: widget.route),
                     ],
                   ),

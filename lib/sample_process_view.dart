@@ -8,6 +8,7 @@ import 'report.dart' show ComparisonExportButton, SampleExportButton;
 import 'sample_lineage.dart';
 import 'sample_process.dart';
 import 'media.dart' show previewFile;
+import 'compare_photos.dart';
 
 String _when(LabStep step) => step.time.toLocal().toString().substring(0, 16);
 
@@ -343,9 +344,19 @@ class _ComparisonState extends State<_Comparison> {
     super.dispose();
   }
 
+  String? _metric;
+  bool _descending = false;
   void _update(VoidCallback edit) {
     setState(() {
       edit();
+      if (_metric case final field?) {
+        if (!_columns.any((p) => p.keyResults.containsKey(field))) {
+          _metric = null;
+        } else {
+          final sorted = sortByResult(_columns, field, descending: _descending);
+          _columns.setAll(0, sorted);
+        }
+      }
       _comparison = SampleComparison(_columns, onlyChanges: _onlyChanges);
     });
   }
@@ -455,6 +466,27 @@ class _ComparisonState extends State<_Comparison> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
+              if (!widget.mobile && p.keyResults.isNotEmpty)
+                Tooltip(
+                  message: p.keyResults.entries
+                      .map((e) => '${e.key}  ${e.value}')
+                      .join('\n'),
+                  child: Text(
+                    [
+                      for (final key in {
+                        _metric,
+                        ...p.keyResults.keys,
+                      }.nonNulls)
+                        if (p.keyResults.containsKey(key))
+                          '★ $key  ${p.keyResults[key]}',
+                    ].join(' · '),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
             ],
           ),
         ),
@@ -492,7 +524,12 @@ class _ComparisonState extends State<_Comparison> {
     );
   }
 
-  Widget _cell(SampleProfile profile, int? index, Set<String> differences) {
+  Widget _cell(
+    SampleProfile profile,
+    int? index,
+    Set<String> differences, {
+    List<int?>? aligned,
+  }) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
@@ -592,24 +629,61 @@ class _ComparisonState extends State<_Comparison> {
                 children: [
                   for (final file in step.files.where((f) => !isAudioFile(f)))
                     InkWell(
-                      onTap: () => previewFile(
-                        context,
-                        widget.store,
-                        file,
-                        record: entry.record,
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: Image.file(
-                          widget.store.mediaFile(file),
-                          width: 64,
-                          height: 56,
-                          fit: BoxFit.cover,
-                          cacheWidth: 180,
-                          semanticLabel: '查看${profile.sample.label}的照片',
-                          errorBuilder: (_, _, _) =>
-                              const Icon(Icons.broken_image_outlined),
-                        ),
+                      onTap: () {
+                        if (!widget.mobile && aligned != null) {
+                          final photos = <PhotoColumn>[
+                            for (final (i, v) in aligned.indexed)
+                              if (v != null)
+                                if (_columns[i].comparison[v].actual?.step
+                                    case final s?)
+                                  if (s.files.any((f) => !isAudioFile(f)))
+                                    (
+                                      label:
+                                          '${_columns[i].records.first.project} / ${_columns[i].sample.label}',
+                                      step: s,
+                                    ),
+                          ];
+                          if (photos.length > 1) {
+                            comparePhotos(context, widget.store, photos, file);
+                            return;
+                          }
+                        }
+                        previewFile(
+                          context,
+                          widget.store,
+                          file,
+                          caption: step.fileNotes[file],
+                          record: step.inherited ? null : entry.record,
+                        );
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: Image.file(
+                              widget.store.mediaFile(file),
+                              width: 64,
+                              height: 56,
+                              fit: BoxFit.cover,
+                              cacheWidth: 180,
+                              semanticLabel: '查看${profile.sample.label}的照片',
+                              errorBuilder: (_, _, _) =>
+                                  const Icon(Icons.broken_image_outlined),
+                            ),
+                          ),
+                          if (step.fileNotes[file] case final caption?)
+                            SizedBox(
+                              width: 92,
+                              child: Text(
+                                caption,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: muted,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                 ],
@@ -646,7 +720,7 @@ class _ComparisonState extends State<_Comparison> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final (col, p) in _columns.indexed)
-            _cell(p, row[col], differences),
+            _cell(p, row[col], differences, aligned: row),
         ],
       ),
     );
@@ -788,6 +862,41 @@ class _ComparisonState extends State<_Comparison> {
             spacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              if (!widget.mobile && _comparison.metrics.isNotEmpty)
+                PopupMenuButton<String>(
+                  tooltip: '按关键结果排序',
+                  onSelected: (field) => _update(() {
+                    _descending = _metric == field ? !_descending : true;
+                    _metric = field;
+                  }),
+                  itemBuilder: (_) => [
+                    for (final metric in _comparison.metrics)
+                      PopupMenuItem(
+                        value: metric,
+                        enabled: _columns.any(
+                          (p) =>
+                              double.tryParse(
+                                p.keyResults[metric] ?? '',
+                              )?.isFinite ==
+                              true,
+                        ),
+                        child: Text(
+                          '$metric · ${_metric == metric && _descending ? "升序" : "降序"}',
+                        ),
+                      ),
+                  ],
+                  child: Chip(
+                    avatar: Icon(
+                      _metric == null
+                          ? Icons.sort
+                          : _descending
+                          ? Icons.arrow_downward
+                          : Icons.arrow_upward,
+                      size: 16,
+                    ),
+                    label: Text(_metric ?? '按关键结果排序'),
+                  ),
+                ),
               for (final mode in [false, true])
                 ChoiceChip(
                   label: Text(mode ? '自由滑动' : '自动对齐'),
