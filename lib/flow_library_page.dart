@@ -6,8 +6,35 @@ import 'flow_suggestions.dart';
 import 'lab_platform.dart';
 import 'model.dart';
 import 'project_form.dart';
+import 'template_usage.dart';
+
+Widget _itemTitle(FlowItem item, [TextStyle? style]) {
+  if (!LabPlatform.current.desktop || item.lifecycle == TemplateState.active)
+    return Text(item.name, style: style);
+  final golden = item.lifecycle == TemplateState.golden;
+  return Wrap(
+    spacing: 8,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(
+        item.name,
+        style: golden
+            ? style
+            : (style ?? const TextStyle()).copyWith(color: Colors.grey),
+      ),
+      Text(
+        golden ? '★ 稳定基线' : '已废弃',
+        style: TextStyle(
+          fontSize: 12,
+          color: golden ? const Color(0xff997100) : Colors.grey,
+        ),
+      ),
+    ],
+  );
+}
 
 String _summary(LabStore store, FlowItem i) => [
+  if (i.lifecycleNote.isNotEmpty) i.lifecycleNote,
   i.category,
   i.equipment,
   i.hint,
@@ -42,13 +69,17 @@ Future<List<FlowItem>?> chooseLibraryItems(
   bool allowNew = true,
 }) async {
   final chosen = <FlowItem>[];
+  var hideDeprecated = false;
   var query = '';
   return showDialog<List<FlowItem>>(
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (ctx, change) {
-        final list = store
-            .library(kind)
+        final all = store.library(kind);
+        final list = all
+            .where(
+              (i) => !hideDeprecated || i.lifecycle != TemplateState.deprecated,
+            )
             .where(
               (i) => '${i.name} ${_summary(store, i)}'.toLowerCase().contains(
                 query,
@@ -66,6 +97,14 @@ Future<List<FlowItem>?> chooseLibraryItems(
             height: MediaQuery.sizeOf(ctx).height * .48,
             child: Column(
               children: [
+                if (LabPlatform.current.desktop &&
+                    all.any((i) => i.lifecycle == TemplateState.deprecated))
+                  CheckboxListTile(
+                    value: hideDeprecated,
+                    title: const Text('隐藏已废弃'),
+                    dense: true,
+                    onChanged: (v) => change(() => hideDeprecated = v == true),
+                  ),
                 TextField(
                   decoration: InputDecoration(
                     isDense: true,
@@ -86,7 +125,7 @@ Future<List<FlowItem>?> chooseLibraryItems(
                             final i = list[n], selected = chosen.contains(i);
                             return ListTile(
                               contentPadding: EdgeInsets.zero,
-                              title: Text(i.name),
+                              title: _itemTitle(i),
                               subtitle: Text(
                                 _summary(store, i),
                                 maxLines: 2,
@@ -197,6 +236,7 @@ class _Items extends StatefulWidget {
 class _ItemsState extends State<_Items> {
   String query = '';
   String? equipment, category;
+  bool hideDeprecated = false;
   LabStore get store => widget.store;
   FlowKind get kind => widget.kind;
   Future<void> _remove(FlowItem item) async {
@@ -282,6 +322,9 @@ class _ItemsState extends State<_Items> {
           category != null && all.any((i) => i.category == category);
       final visible = all
           .where(
+            (i) => !hideDeprecated || i.lifecycle != TemplateState.deprecated,
+          )
+          .where(
             (i) =>
                 (!byEquipment || i.equipment == equipment) &&
                 (!byCategory || i.category == category) &&
@@ -341,6 +384,13 @@ class _ItemsState extends State<_Items> {
                       onChanged: (v) =>
                           setState(() => query = v.trim().toLowerCase()),
                     ),
+                    if (LabPlatform.current.desktop &&
+                        all.any((i) => i.lifecycle == TemplateState.deprecated))
+                      FilterChip(
+                        label: const Text('隐藏已废弃'),
+                        selected: hideDeprecated,
+                        onSelected: (v) => setState(() => hideDeprecated = v),
+                      ),
                     if (kind == FlowKind.recipe)
                       Row(
                         spacing: 16,
@@ -406,7 +456,7 @@ class _ItemsState extends State<_Items> {
                     horizontal: 14,
                     vertical: 6,
                   ),
-                  title: Text(i.name, style: theme.textTheme.titleMedium),
+                  title: _itemTitle(i, theme.textTheme.titleMedium),
                   subtitle: Text(
                     _summary(store, i),
                     maxLines: 3,
@@ -417,7 +467,9 @@ class _ItemsState extends State<_Items> {
                   trailing: PopupMenuButton<String>(
                     tooltip: '管理 ${i.name}',
                     onSelected: (v) {
-                      if (v == 'delete') {
+                      if (v == 'usage') {
+                        showTemplateUsage(context, store, i);
+                      } else if (v == 'delete') {
                         _remove(i);
                       } else {
                         editLibraryItem(
@@ -429,10 +481,15 @@ class _ItemsState extends State<_Items> {
                         );
                       }
                     },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('编辑')),
-                      PopupMenuItem(value: 'copy', child: Text('复制为新条目')),
-                      PopupMenuItem(value: 'delete', child: Text('删除')),
+                    itemBuilder: (_) => [
+                      if (LabPlatform.current.desktop)
+                        const PopupMenuItem(
+                          value: 'usage',
+                          child: Text('使用过的样品'),
+                        ),
+                      const PopupMenuItem(value: 'edit', child: Text('编辑')),
+                      const PopupMenuItem(value: 'copy', child: Text('复制为新条目')),
+                      const PopupMenuItem(value: 'delete', child: Text('删除')),
                     ],
                   ),
                 ),
@@ -465,6 +522,9 @@ class _EditorState extends State<_Editor> {
   late final suggestions = FlowSuggestions(widget.store);
   FlowKind get kind => widget.kind;
   FlowItem? get base => widget.previous ?? widget.seed;
+  late TemplateState lifecycle =
+      widget.previous?.lifecycle ?? TemplateState.active;
+  late String lifecycleNote = widget.previous?.lifecycleNote ?? '';
   late String name = base?.name ?? '',
       note = base?.note ?? '',
       equipment = base?.equipment ?? '',
@@ -486,6 +546,8 @@ class _EditorState extends State<_Editor> {
     try {
       final item = FlowItem(
         id: widget.previous?.id,
+        lifecycle: lifecycle,
+        lifecycleNote: lifecycleNote.trim(),
         kind: kind,
         name: name,
         note: note.trim(),
@@ -626,6 +688,41 @@ class _EditorState extends State<_Editor> {
                   children: [
                     if (widget.localOnly) const Text('只改当前方案，库内配方与已有记录保持原样。'),
                     field('${kind.description}名称', name, (v) => name = v),
+                    if (LabPlatform.current.desktop &&
+                        !widget.localOnly &&
+                        (kind == FlowKind.recipe || kind == FlowKind.flow))
+                      Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          for (final state in TemplateState.values)
+                            ChoiceChip(
+                              label: Text(state.label),
+                              selected: lifecycle == state,
+                              onSelected: (_) =>
+                                  _change(() => lifecycle = state),
+                            ),
+                          if (widget.previous != null)
+                            TextButton.icon(
+                              icon: const Icon(Icons.manage_search),
+                              onPressed: () => showTemplateUsage(
+                                context,
+                                widget.store,
+                                widget.previous!,
+                              ),
+                              label: const Text('使用过的样品'),
+                            ),
+                        ],
+                      ),
+                    if (LabPlatform.current.desktop &&
+                        !widget.localOnly &&
+                        (lifecycle != TemplateState.active ||
+                            lifecycleNote.isNotEmpty))
+                      field(
+                        '状态说明（选填）',
+                        lifecycleNote,
+                        (v) => lifecycleNote = v,
+                      ),
                     if (base?.hint.isNotEmpty == true) Text(base!.hint),
                     if (child == null) ...[
                       field(

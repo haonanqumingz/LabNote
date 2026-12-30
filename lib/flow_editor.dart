@@ -330,6 +330,8 @@ class _Stage {
           recipes: t.original?.recipes,
           recipeIndex: t.original?.recipeIndex ?? 0,
           sourceStepId: t.original?.sourceStepId,
+          sourceModuleId: t.original?.sourceModuleId,
+          sourceFlowId: t.original?.sourceFlowId,
         ),
     ],
   );

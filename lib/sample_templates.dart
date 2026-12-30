@@ -179,6 +179,8 @@ class SampleTemplates {
         kind: kind,
         name: name,
         id: replace?.id,
+        lifecycle: replace?.lifecycle ?? TemplateState.active,
+        lifecycleNote: replace?.lifecycleNote ?? '',
         extra: replace?.extra ?? const {},
         note: replace?.note ?? '',
         ancestors: [

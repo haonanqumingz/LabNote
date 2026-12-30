@@ -8,7 +8,8 @@ Future<void> writeComparisonReport(
 }) async {
   final version = store.dataVersion;
   final columns = comparison.columns;
-  if (columns.length < 2 || comparison.rows.isEmpty) {
+  if (columns.length < 2 ||
+      comparison.rows.isEmpty && !comparison.hasResultDifference) {
     throw StateError('没有可导出的对比内容。');
   }
   void check() {
@@ -105,8 +106,9 @@ Iterable<(String, List<String>, String)> _comparisonLines(
 Future<void> _renderComparison(
   RandomAccessFile out,
   SampleComparison comparison,
-  bool csv,
-) async {
+  bool csv, {
+  LabRecord? group,
+}) async {
   final h = const HtmlEscape().convert;
   final projects = [
     for (final p in comparison.columns)
@@ -146,7 +148,9 @@ mark{display:inline-block;padding:2px 10px;border-radius:5px;margin:0 6px 6px 0}
 thead{display:table-header-group}tbody{break-inside:avoid}tr.step{break-after:avoid}
 th,td{padding:4px 6px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 </style></head><body><main><header><b>LabNote</b>　·　$count 片样品　·　$range
-<h1>样品工艺对比</h1>
+${group == null ? '' : '<a href="../index.html">← 项目总览</a>'}
+<h1>${group == null ? '样品工艺对比' : h(group.title)}</h1>
+${group == null ? '' : '<p>${h(group.purpose)}</p><p>已保存结论 · ${h(group.conclusion)}</p><p>表格依据导出时的样品记录重新对齐。</p>'}
 <div><mark class="params">参数差异</mark><mark class="details">状态、配方、备注等差异</mark>按工艺步骤自动对齐，共 ${comparison.rows.length} 组。</div>
 <div>待做、待返工为计划值，已完成为记录值。已跳过的步骤没有执行值。— 表示该项未设置。</div>
 </header><section><table><thead><tr><th scope="col">对比项</th>${labels.map((s) => '<th scope="col">${h(s)}</th>').join()}</tr></thead>''',
@@ -259,7 +263,7 @@ class ComparisonExportButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final empty = comparison.rows.isEmpty;
+    final empty = comparison.rows.isEmpty && !comparison.hasResultDifference;
     final theme = Theme.of(context);
     final color = empty ? theme.disabledColor : theme.colorScheme.primary;
     return PopupMenuButton<bool>(

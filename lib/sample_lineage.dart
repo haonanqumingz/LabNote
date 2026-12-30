@@ -129,6 +129,9 @@ List<SampleProfile> sortByResult(
 
 class SampleComparison {
   late final metrics = {for (final p in columns) ...p.keyResults.keys};
+  bool get hasResultDifference => metrics.any(
+    (key) => columns.map((p) => p.keyResults[key]).toSet().length > 1,
+  );
   SampleComparison(List<SampleProfile> profiles, {this.onlyChanges = false})
     : columns = List.unmodifiable(profiles) {
     rows = alignComparison([for (final p in columns) p.comparison]);

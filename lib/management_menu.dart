@@ -4,6 +4,7 @@ import 'lab_platform.dart';
 import 'model.dart';
 import 'project_form.dart';
 import 'sample_split_dialog.dart';
+import 'report.dart' show exportHandoff;
 
 const _colors = {
   0: '自动',
@@ -39,7 +40,7 @@ Widget projectColors(int selected, ValueChanged<int> choose) => Column(
   ],
 );
 
-enum _Action { create, edit, archive, delete }
+enum _Action { create, edit, archive, delete, export }
 
 class ProjectMenu extends StatelessWidget {
   final FlowWorkspace workspace;
@@ -48,6 +49,7 @@ class ProjectMenu extends StatelessWidget {
   const ProjectMenu(this.workspace, {super.key, this.changed, this.create});
   static Map<_Action, String> _labels(FlowWorkspace w) => {
     _Action.edit: '编辑项目',
+    if (LabPlatform.current.desktop) _Action.export: '导出项目交接包',
     _Action.archive: w.data.archived ? '取消归档' : '归档项目',
     _Action.delete: '删除项目',
   };
@@ -115,6 +117,10 @@ class ProjectMenu extends StatelessWidget {
     _Action action,
     ValueChanged<String?>? changed,
   ) async {
+    if (action == _Action.export) {
+      await exportHandoff(context, w);
+      return;
+    }
     var name = w.project, goal = w.goal, color = w.data.color;
     final archive = action == _Action.archive,
         delete = action == _Action.delete;

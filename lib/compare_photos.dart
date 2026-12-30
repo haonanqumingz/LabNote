@@ -102,7 +102,7 @@ Future<void> comparePhotos(
             body: LayoutBuilder(
               builder: (_, space) {
                 final width = (space.maxWidth / columns.length).clamp(
-                  320.0,
+                  space.maxWidth < 320 ? space.maxWidth : 320.0,
                   space.maxWidth,
                 );
                 return ListView.builder(

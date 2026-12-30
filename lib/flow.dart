@@ -111,6 +111,7 @@ class TaskRecipe {
 class FlowTask {
   final String id, name, hint, note;
   final String? sourceStepId;
+  final String? sourceModuleId, sourceFlowId;
   final List<TaskRecipe> recipes;
   final int recipeIndex;
   FlowTask({
@@ -119,6 +120,8 @@ class FlowTask {
     this.hint = '',
     this.note = '',
     this.sourceStepId,
+    this.sourceModuleId,
+    this.sourceFlowId,
     this.recipeIndex = 0,
     List<TaskRecipe>? recipes,
     String equipment = '',
@@ -169,6 +172,8 @@ class FlowTask {
     hint: hint,
     note: note,
     sourceStepId: sourceStepId,
+    sourceModuleId: sourceModuleId,
+    sourceFlowId: sourceFlowId,
     recipes: choices,
     recipeIndex: index,
   );
@@ -226,6 +231,8 @@ class FlowTask {
     'hint': hint,
     if (note.isNotEmpty) 'note': note,
     if (sourceStepId != null) 'sourceStepId': sourceStepId,
+    if (sourceModuleId != null) 'sourceModuleId': sourceModuleId,
+    if (sourceFlowId != null) 'sourceFlowId': sourceFlowId,
     ...?recipe?.toJson(),
     if (recipes.length > 1) ...{
       'recipeIndex': recipeIndex,
@@ -254,6 +261,8 @@ class FlowTask {
       hint: j['hint'] ?? '',
       note: j['note'] ?? '',
       sourceStepId: j['sourceStepId'],
+      sourceModuleId: j['sourceModuleId'],
+      sourceFlowId: j['sourceFlowId'],
       recipes: others,
       recipeIndex: index,
     );
@@ -358,6 +367,7 @@ class FlowLink {
   // A removed step keeps its own attempt group, outside the live plan.
   // Reapplying the same template must never claim those old executions.
   final String archivedTask;
+  final Set<String> archivedSources;
   bool get removed => archivedTask.isNotEmpty;
   String get attemptGroup => removed ? archivedTask : task;
   final bool repair;
@@ -371,6 +381,7 @@ class FlowLink {
     this.recipe,
     this.task = '',
     this.archivedTask = '',
+    this.archivedSources = const {},
     this.stage = '',
     this.parent = '',
     this.repair = false,
@@ -379,6 +390,7 @@ class FlowLink {
     ...extra,
     'task': task,
     if (removed) 'archivedTask': archivedTask,
+    if (archivedSources.isNotEmpty) 'archivedSources': archivedSources.toList(),
     'stage': stage,
     'parent': parent,
     'repair': repair,
@@ -390,6 +402,7 @@ class FlowLink {
     extra: extraFields(j, const {
       'task',
       'archivedTask',
+      'archivedSources',
       'stage',
       'parent',
       'repair',
@@ -399,6 +412,9 @@ class FlowLink {
     }),
     task: j['task'],
     archivedTask: j['archivedTask'] == null ? '' : _key(j['archivedTask']),
+    archivedSources: Set.unmodifiable(
+      List<String>.from(j['archivedSources'] ?? const []),
+    ),
     stage: j['stage'],
     parent: j['parent'],
     repair: j['repair'],
@@ -474,6 +490,7 @@ class FlowState {
           sumFields: e.value.sumFields,
           task: e.value.task,
           archivedTask: e.value.archivedTask,
+          archivedSources: e.value.archivedSources,
           recipe: e.value.recipe,
           stage: e.value.stage,
           parent: e.value.parent.isEmpty ? '' : key(e.value.parent),
@@ -1034,11 +1051,19 @@ class FlowWorkspace {
     for (final entry in r.state.links.entries) {
       final link = entry.value;
       if (!removed.contains(link.task)) continue;
+      final source = stage.tasks.firstWhere((t) => t.id == link.task);
       links[entry.key] = FlowLink(
         extra: link.extra,
         additive: link.additive,
         sumFields: link.sumFields,
         archivedTask: groups.putIfAbsent(link.task, newLabId),
+        archivedSources: Set.unmodifiable(
+          [
+            source.sourceStepId,
+            source.sourceModuleId,
+            source.sourceFlowId,
+          ].nonNulls,
+        ),
         stage: link.stage,
         parent: link.parent,
         recipe: link.recipe,

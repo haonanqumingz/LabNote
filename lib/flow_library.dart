@@ -11,9 +11,20 @@ enum FlowKind {
   FlowKind? get child => this == recipe ? null : values[index + 1];
 }
 
+enum TemplateState {
+  active('试验中'),
+  golden('稳定基线'),
+  deprecated('已废弃');
+
+  const TemplateState(this.label);
+  final String label;
+}
+
 // One library entry per revision. A list may reference the same module or
 // step twice. Each occurrence receives new identities on import.
 class FlowItem {
+  final TemplateState lifecycle;
+  final String lifecycleNote;
   final Map<String, dynamic> extra;
   final FlowKind kind;
   final String id, name, note, equipment, category, revision, hint;
@@ -23,6 +34,8 @@ class FlowItem {
   String? get defaultRecipeId =>
       kind == FlowKind.step ? children.firstOrNull : null;
   FlowItem({
+    this.lifecycle = TemplateState.active,
+    this.lifecycleNote = '',
     this.extra = const {},
     required this.kind,
     required String name,
@@ -53,6 +66,8 @@ class FlowItem {
   }
   Map<String, dynamic> get _content => {
     ...extra,
+    if (lifecycle != TemplateState.active) 'lifecycle': lifecycle.name,
+    if (lifecycleNote.isNotEmpty) 'lifecycleNote': lifecycleNote,
     'kind': kind.name,
     'name': name,
     'note': note,
@@ -70,7 +85,11 @@ class FlowItem {
     ..._content,
   };
   factory FlowItem.fromJson(Map<String, dynamic> j) => FlowItem(
+    lifecycle: TemplateState.values.byName(j['lifecycle'] ?? 'active'),
+    lifecycleNote: j['lifecycleNote'] ?? '',
     extra: extraFields(j, const {
+      'lifecycle',
+      'lifecycleNote',
       'id',
       'revision',
       'ancestors',
@@ -107,6 +126,8 @@ class FlowItem {
     List<String>? children,
   }) => FlowItem(
     extra: extra ?? this.extra,
+    lifecycle: lifecycle,
+    lifecycleNote: lifecycleNote,
     kind: kind,
     id: id ?? this.id,
     name: name ?? this.name,
@@ -152,7 +173,16 @@ String _flowKey(String value) => sha256
 extension FlowLibrary on LabStore {
   List<FlowItem> library(FlowKind kind) =>
       _library.values.where((i) => i.kind == kind && !i.deleted).toList()
-        ..sort((a, b) => a.name.compareTo(b.name));
+        ..sort((a, b) {
+          int rank(FlowItem i) => switch (i.lifecycle) {
+            TemplateState.golden => 0,
+            TemplateState.active => 1,
+            TemplateState.deprecated => 2,
+          };
+          return rank(a) == rank(b)
+              ? a.name.compareTo(b.name)
+              : rank(a).compareTo(rank(b));
+        });
   FlowItem? libraryItem(String? id) {
     final i = _library[id];
     return i == null || i.deleted ? null : i;
@@ -381,7 +411,7 @@ extension FlowLibrary on LabStore {
 
     final entry = read(root.id);
     if (root.revision != entry.revision) throw StateError('条目已更新，请重新选择。');
-    FlowTask task(FlowItem s) {
+    FlowTask task(FlowItem s, [String? moduleId]) {
       final rid = recipeId ?? s.defaultRecipeId;
       if (rid != null && !s.children.contains(rid))
         throw const FormatException('请选择本步骤的配方。');
@@ -389,6 +419,8 @@ extension FlowLibrary on LabStore {
         name: s.name,
         hint: s.hint,
         sourceStepId: s.id,
+        sourceModuleId: moduleId,
+        sourceFlowId: entry.kind == FlowKind.flow ? entry.id : null,
         note: s.note,
         recipes: [
           for (final id in s.children)
@@ -400,7 +432,7 @@ extension FlowLibrary on LabStore {
 
     FlowStage stage(FlowItem m) => FlowStage(
       name: m.name,
-      tasks: [for (final id in m.children) task(read(id))],
+      tasks: [for (final id in m.children) task(read(id), m.id)],
     );
     return FlowPlan(
       name: entry.name,

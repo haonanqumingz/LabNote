@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import 'device_files.dart';
+import 'flow.dart';
+import 'project_form.dart';
 import 'lab_platform.dart';
 import 'model.dart';
 import 'sample_lineage.dart';
@@ -15,6 +17,7 @@ import 'sample_process.dart';
 
 part 'sample_report.dart';
 part 'comparison_report.dart';
+part 'project_handoff.dart';
 
 String _when(DateTime date) => date.toLocal().toString().substring(0, 19);
 Iterable<String> _photos(LabStep step) => step.files.where(

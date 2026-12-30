@@ -253,9 +253,26 @@ class _Number extends StatelessWidget {
   }
 }
 
+Future<void> compareSelected(
+  BuildContext context,
+  LabStore store,
+  List<SampleProfile> selected,
+  List<SampleProfile> profiles,
+) => showDialog<void>(
+  context: context,
+  builder: (_) => _Comparison(
+    store: store,
+    left: selected.first,
+    initial: selected[1],
+    others: profiles.where((p) => p != selected.first).toList(),
+    additional: selected.skip(2).toList(),
+  ),
+);
+
 class _Comparison extends StatefulWidget {
   final LabStore store;
   const _Comparison({
+    this.additional = const [],
     required this.store,
     required this.left,
     required this.others,
@@ -263,6 +280,7 @@ class _Comparison extends StatefulWidget {
     this.mobile = false,
   });
   final SampleProfile left, initial;
+  final List<SampleProfile> additional;
   final List<SampleProfile> others;
   final bool mobile;
   @override
@@ -271,7 +289,7 @@ class _Comparison extends StatefulWidget {
 
 class _ComparisonState extends State<_Comparison> {
   final _horizontal = ScrollController();
-  late final _columns = [widget.left, widget.initial];
+  late final _columns = [widget.left, widget.initial, ...widget.additional];
   late final _profiles = [widget.left, ...widget.others];
   bool _free = false, _onlyChanges = false;
   late SampleComparison _comparison = SampleComparison(_columns);
@@ -786,7 +804,13 @@ class _ComparisonState extends State<_Comparison> {
                 else if (_comparison.rows.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
-                    child: Text(_onlyChanges ? '没有发现差异。' : '所选样品暂无工艺计划或记录。'),
+                    child: Text(
+                      _comparison.hasResultDifference
+                          ? '仅关键结果有差异，请查看列头。'
+                          : _onlyChanges
+                          ? '没有发现差异。'
+                          : '所选样品暂无工艺计划或记录。',
+                    ),
                   )
                 else
                   Flexible(

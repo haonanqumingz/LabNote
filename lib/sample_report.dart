@@ -145,8 +145,9 @@ Future<int> _sampleHtml(
   RandomAccessFile out,
   LabStore store,
   SampleProfile profile,
-  SampleImages images,
-) async {
+  SampleImages images, {
+  bool handoff = false,
+}) async {
   var missing = 0;
   final h = const HtmlEscape().convert;
   final sample = profile.sample;
@@ -162,7 +163,7 @@ Future<int> _sampleHtml(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
 <title>${h(sample.label)} · 工艺履历</title><style>$_styles</style></head>
-<body><main><header><div><b>LabNote</b>　样品工艺履历　·　${profile.process.length} 条记录</div>
+<body><main><header>${handoff ? '<a href="../index.html">← 项目总览</a>' : ''}<div><b>LabNote</b>　样品工艺履历　·　${profile.process.length} 条记录</div>
 <h1>${h(sample.label)}</h1><div>${h(details)}</div></header>''');
   for (final (i, entry) in profile.process.indexed) {
     final step = entry.step;
