@@ -29,24 +29,38 @@ Future<void> writeComparisonReport(
 
 // One field per row so spreadsheets and the printable table agree, even
 // when a sample lacks the whole operation or just one of its parameters.
-Iterable<(String, List<String>, bool)> _comparisonLines(
+Iterable<(String, List<String>, String)> _comparisonLines(
   List<ComparisonEntry?> entries,
-  bool multipleProjects,
-) sync* {
+  bool multipleProjects, {
+  required bool csv,
+}) sync* {
   final present = entries.nonNulls;
-  yield ('状态', [for (final e in entries) e?.status ?? '无对应记录'], false);
-  final details = <String, String Function(ComparisonEntry)>{
+  final changed = differingDetails(entries);
+  String mark(ComparisonDetail detail) =>
+      changed.contains(detail) ? 'detail-diff' : '';
+  yield (
+    '状态',
+    [for (final e in entries) e?.status ?? '无对应记录'],
+    mark(ComparisonDetail.status),
+  );
+  final details = <(String, String Function(ComparisonEntry), String)>[
     if (multipleProjects)
-      '所属项目': (e) => e.record.project.isEmpty ? '未分组' : e.record.project,
-    '记录时间': (e) => e.actual == null ? '' : _when(e.actual!.step.time),
-    '归属': (e) => e.actual?.scope ?? '',
-    '异常状态': (e) => e.actual?.issue ?? '',
-    '配方': (e) => e.recipeName,
-    '计划提示': (e) => e.task?.hint ?? '',
-  };
-  for (final field in details.entries) {
-    final cells = [for (final e in entries) e == null ? '' : field.value(e)];
-    if (cells.any((v) => v.isNotEmpty)) yield (field.key, cells, false);
+      ('所属项目', (e) => e.record.project.isEmpty ? '未分组' : e.record.project, ''),
+    ('记录时间', (e) => e.actual == null ? '' : _when(e.actual!.step.time), ''),
+    ('归属', (e) => e.actual?.scope ?? '', ''),
+    ('异常状态', (e) => e.actual?.issue ?? '', mark(ComparisonDetail.issue)),
+    ('配方', (e) => e.recipeName, mark(ComparisonDetail.recipe)),
+    (
+      '计划提示',
+      (e) =>
+          e.task?.hint ??
+          (!csv && changed.contains(ComparisonDetail.hint) ? '无关联计划' : ''),
+      mark(ComparisonDetail.hint),
+    ),
+  ];
+  for (final (label, read, style) in details) {
+    final cells = [for (final e in entries) e == null ? '' : read(e)];
+    if (cells.any((v) => v.isNotEmpty)) yield (label, cells, style);
   }
   final differences = differingFields(present);
   for (final key in present.expand((e) => e.fields.keys).toSet()) {
@@ -63,19 +77,27 @@ Iterable<(String, List<String>, bool)> _comparisonLines(
             : v,
       );
     }
-    yield (key, values, differences.contains(key));
+    yield (key, values, differences.contains(key) ? 'diff' : '');
   }
   if (present.any((e) => e.note.isNotEmpty)) {
-    yield ('备注', [for (final e in entries) e?.note ?? ''], false);
+    yield (
+      '备注',
+      [for (final e in entries) e?.note ?? ''],
+      mark(ComparisonDetail.note),
+    );
   }
   if (present.any((e) => e.actual?.step.files.isNotEmpty == true)) {
+    final counts = [
+      for (final e in entries)
+        if (e == null) '' else '${e.actual?.step.files.length ?? 0}',
+    ];
+    final sameCount = counts.where((n) => n.isNotEmpty).toSet().length == 1;
+    final explain =
+        !csv && changed.contains(ComparisonDetail.files) && sameCount;
     yield (
-      '附件数量',
-      [
-        for (final e in entries)
-          if (e == null) '' else '${e.actual?.step.files.length ?? 0}',
-      ],
-      false,
+      explain ? '附件数量（文件或顺序不同）' : '附件数量',
+      counts,
+      mark(ComparisonDetail.files),
     );
   }
 }
@@ -114,15 +136,19 @@ main{max-width:1500px;padding:30px}section{overflow:auto}
 table{min-width:${155 + 200 * count}px}th{width:auto}
 thead th{background:#075e51;color:white}thead th:first-child{width:9em}
 .step th{background:#d9eee8;color:#134e45;padding-block:12px}
-.diff td,mark{background:#ffecab;color:#5c4008;font-weight:bold}
 td,th{vertical-align:top}td:empty{background:#f9fbfa}
+tr.diff>*,mark.params{background:#ffecab;color:#5c4008;font-weight:600}
+tr.detail-diff>*,mark.details{background:#deefff;color:#154b75;font-weight:600}
+tr.diff th,tr.detail-diff th{border-left:4px solid currentColor}
+mark{display:inline-block;padding:2px 10px;border-radius:5px;margin:0 6px 6px 0}
 @page{size:A4 landscape;margin:12mm}
 @media print{main{padding:0}section{overflow:visible}table{min-width:0;font-size:9pt}
 thead{display:table-header-group}tbody{break-inside:avoid}tr.step{break-after:avoid}
 th,td{padding:4px 6px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 </style></head><body><main><header><b>LabNote</b>　·　$count 片样品　·　$range
 <h1>样品工艺对比</h1>
-<div>按工艺步骤自动对齐，共 ${comparison.rows.length} 组。<mark>黄色</mark>标出有差异的参数行。待做、待返工为计划值，已完成为记录值。— 表示该项未设置。</div>
+<div><mark class="params">参数差异</mark><mark class="details">状态、配方、备注等差异</mark>按工艺步骤自动对齐，共 ${comparison.rows.length} 组。</div>
+<div>待做、待返工为计划值，已完成为记录值。— 表示该项未设置。</div>
 </header><section><table><thead><tr><th scope="col">对比项</th>${labels.map((s) => '<th scope="col">${h(s)}</th>').join()}</tr></thead>''',
     );
   }
@@ -135,15 +161,17 @@ th,td{padding:4px 6px}*{print-color-adjust:exact;-webkit-print-color-adjust:exac
         '<tbody><tr class="step"><th scope="rowgroup" colspan="${count + 1}">$number　${h(title)}</th></tr>',
       );
     }
-    for (final (field, values, changed) in _comparisonLines(
+    for (final (field, values, style) in _comparisonLines(
       entries,
       multipleProjects,
+      csv: csv,
     )) {
       if (csv) {
         await writeRow([number, title, field, ...values]);
       } else {
+        final attr = style.isEmpty ? '' : ' class="$style"';
         await out.writeString(
-          '<tr${changed ? ' class="diff"' : ''}><th scope="row">${h(field)}</th>${values.map((s) => '<td>${h(s)}</td>').join()}</tr>',
+          '<tr$attr><th scope="row">${h(field)}</th>${values.map((s) => '<td>${h(s)}</td>').join()}</tr>',
         );
       }
     }

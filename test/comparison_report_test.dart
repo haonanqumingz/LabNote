@@ -117,6 +117,74 @@ void main() {
     expect(await page.readAsString(), html);
   });
 
+  test('仅看差异能逐行定位非参数差异，不把时间、项目和匹配的参数标成差异', () async {
+    Future<SampleProfile> chip(String name, bool variant) async {
+      final s = LabSample(label: name);
+      final tasks = [
+        for (final title in ['清洗', '匀胶', '前烘', '曝光', '显影', '检查', '拍照'])
+          FlowTask(
+            name: title,
+            recipeName: title == '匀胶' && variant ? '配方 B' : '配方 A',
+            params: const [FlowParam('时间', '40', 's')],
+            hint: title == '曝光' && variant ? '复核版号' : '',
+            note: title == '前烘' && variant ? '记录 <B>' : '',
+          ),
+        if (!variant) FlowTask(name: '复测'),
+      ];
+      final plan = FlowPlan(
+        name: '测试',
+        stages: [FlowStage(name: '光刻', tasks: tasks)],
+      );
+      FlowWorkspace w() => FlowWorkspace(store, name);
+      await w().addSamples([s], plan: plan);
+      for (final i in [if (variant) 0, 4, 5, 6]) {
+        final task = tasks[i];
+        await w().append(s.id, [
+          LabStep(
+            kind: 'process',
+            title: task.name,
+            sampleIds: [s.id],
+            fields: task.preset,
+            time: DateTime(2026, 11, 1, 9, variant ? 30 : 20),
+            files: i == 6 ? ['${(variant ? "a" : "b") * 64}.jpg'] : [],
+          ),
+        ], task: task);
+        if (i == 4 && variant)
+          await w().flag(s.id, w().route(s.id).current[task.id]!, true);
+      }
+      return SampleProfile(s, w().records, '');
+    }
+
+    final samples = [await chip('甲', false), await chip('乙', true)];
+    final diff = SampleComparison(samples, onlyChanges: true);
+    final page = output('highlight.html');
+    await writeComparisonReport(store, diff, page);
+    final html = await page.readAsString();
+    final blocks = html.split('<tbody>').skip(1).toList();
+    expect(blocks, hasLength(7));
+    for (final (i, field) in [
+      '状态',
+      '配方',
+      '备注',
+      '计划提示',
+      '异常状态',
+      '附件数量',
+      '状态',
+    ].indexed) {
+      expect(blocks[i], contains('class="detail-diff"><th scope="row">$field'));
+      expect('class="detail-diff"'.allMatches(blocks[i]), hasLength(1));
+    }
+    expect(html, isNot(contains('<tr class="diff"')));
+    expect(html, isNot(contains('光刻 · 检查')));
+    expect(html, contains('无对应记录'));
+    expect(html, contains('记录 &lt;B&gt;'));
+    expect(html, contains('文件或顺序不同'));
+    expect(html, isNot(contains('a' * 64)));
+    final csv = output('highlight.csv');
+    await writeComparisonReport(store, diff, csv);
+    expect(await csv.readAsString(), contains('"附件数量","1","1"'));
+  });
+
   test('单片 HTML 只按需嵌入本片图片，保留原文件并标出损坏和缺图', () async {
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawColor(const ui.Color(0xff008855), ui.BlendMode.src);

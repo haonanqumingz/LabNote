@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import 'model.dart';
 import 'flow.dart';
 
@@ -203,21 +205,38 @@ Set<String> differingFields(Iterable<ComparisonEntry> items) {
   };
 }
 
-bool differentRow(List<ComparisonEntry?> row) {
-  final entries = row.nonNulls.toList();
-  return entries.length != row.length ||
-      differingFields(entries).isNotEmpty ||
-      entries.any(
-        (i) =>
-            i.status != entries.first.status ||
-            i.recipeName != entries.first.recipeName ||
-            i.note != entries.first.note ||
-            i.actual?.issue != entries.first.actual?.issue ||
-            i.task?.hint != entries.first.task?.hint ||
-            (i.actual?.step.files.join(',') ?? '') !=
-                (entries.first.actual?.step.files.join(',') ?? ''),
-      );
+enum ComparisonDetail { status, recipe, note, issue, hint, files }
+
+// Missing steps differ in status only. Compare the other details only
+// between samples that actually have this step.
+Set<ComparisonDetail> differingDetails(List<ComparisonEntry?> row) {
+  final first = row.nonNulls.firstOrNull;
+  if (first == null) return const {};
+  final changed = <ComparisonDetail>{};
+  for (final entry in row) {
+    if (entry?.status != first.status) changed.add(ComparisonDetail.status);
+    if (entry == null || identical(entry, first)) continue;
+    if (entry.recipeName != first.recipeName)
+      changed.add(ComparisonDetail.recipe);
+    if (entry.note != first.note) changed.add(ComparisonDetail.note);
+    if ((entry.actual?.issue ?? '') != (first.actual?.issue ?? '')) {
+      changed.add(ComparisonDetail.issue);
+    }
+    if (entry.task?.hint != first.task?.hint)
+      changed.add(ComparisonDetail.hint);
+    if (!listEquals(
+      entry.actual?.step.files ?? const <String>[],
+      first.actual?.step.files ?? const <String>[],
+    )) {
+      changed.add(ComparisonDetail.files);
+    }
+  }
+  return changed;
 }
+
+bool differentRow(List<ComparisonEntry?> row) =>
+    differingDetails(row).isNotEmpty ||
+    differingFields(row.nonNulls).isNotEmpty;
 
 int _compareOrder(ComparisonEntry a, ComparisonEntry b) {
   if (a.task != null || b.task != null)
