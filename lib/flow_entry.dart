@@ -16,7 +16,7 @@ Widget inlineFlowEntry(
 ) {
   final route = w.route(id);
   return _Entry(
-    key: ValueKey((w.project, id, task.id)),
+    key: ValueKey((w.project, id, task.id, jsonEncode(task.recipe?.toJson()))),
     store: w.store,
     samples: [
       for (final s in w.samples)

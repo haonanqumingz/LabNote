@@ -73,9 +73,12 @@ Future<void> _sampleCsv(RandomAccessFile out, SampleProfile profile) async {
   final sample = profile.sample;
   for (final (i, entry) in profile.process.indexed) {
     final step = entry.step;
-    final fields = step.fields.isEmpty
-        ? [const MapEntry('', '')]
-        : step.fields.entries;
+    final fields = [
+      if (entry.recipeName.isNotEmpty) MapEntry('使用配方', entry.recipeName),
+      ...step.fields.entries,
+      if (entry.recipeName.isEmpty && step.fields.isEmpty)
+        const MapEntry('', ''),
+    ];
     for (final f in fields) {
       await row([
         sample.label,
@@ -123,6 +126,7 @@ Future<void> _sampleHtml(RandomAccessFile out, SampleProfile profile) async {
       entry.record.project.isEmpty ? '未分组' : entry.record.project,
       entry.record.title,
       if (entry.stage.isNotEmpty) entry.stage,
+      if (entry.recipeName.isNotEmpty) '使用配方 · ' + entry.recipeName,
       if (entry.history.isNotEmpty) entry.history,
       if (entry.reason.isNotEmpty) '返工原因 · ' + entry.reason,
       if (entry.issue.isNotEmpty) entry.issue,

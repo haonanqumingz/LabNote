@@ -10,11 +10,12 @@ class ProcessEntry {
     this.label,
     this.position, {
     this.stage = '',
+    this.recipeName = '',
     this.history = '',
     this.reason = '',
     this.issue = '',
   });
-  final String stage, history, reason, issue;
+  final String stage, history, reason, issue, recipeName;
   String get title =>
       [stage, step.title].where((v) => v.isNotEmpty).join(' · ');
   final LabRecord record;
@@ -34,6 +35,7 @@ class ProcessEntry {
       ].where((s) => s.isNotEmpty).join(' · ');
     }
     final values = [
+      if (recipeName.isNotEmpty) '使用配方 · $recipeName',
       for (final f in step.fields.entries)
         if (f.value.trim().isNotEmpty) '${f.key} ${f.value}',
     ];
@@ -85,6 +87,7 @@ List<ProcessEntry> processHistory(
           sample.label,
           index,
           stage: link?.stage ?? '',
+          recipeName: link?.recipe?.name ?? '',
           history: orphan
               ? '关联工艺已移除'
               : round == null
@@ -134,6 +137,7 @@ class ComparisonEntry {
       ? '随记'
       : '已完成';
   String get note => actual?.step.note ?? task!.notes;
+  String get recipeName => actual?.recipeName ?? task!.recipeName;
   Map<String, String> get fields => actual?.step.fields ?? task!.preset;
   // Shared executions are anchors only when ordered by actual time. Planned
   // steps are matched by position in the route even if executed out of order.
@@ -203,6 +207,7 @@ bool differentRow(List<ComparisonEntry?> row) {
       entries.any(
         (i) =>
             i.status != entries.first.status ||
+            i.recipeName != entries.first.recipeName ||
             i.note != entries.first.note ||
             i.actual?.issue != entries.first.actual?.issue ||
             i.task?.hint != entries.first.task?.hint ||

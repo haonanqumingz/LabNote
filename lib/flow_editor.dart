@@ -5,6 +5,39 @@ import 'flow_catalog.dart';
 import 'flow_library_page.dart';
 import 'model.dart';
 
+class RecipeChoices extends StatelessWidget {
+  const RecipeChoices(this.task, this.onSelect, {super.key});
+  final FlowTask task;
+  final ValueChanged<FlowTask> onSelect;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 4,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text('本步配方 · 单选', style: Theme.of(context).textTheme.labelMedium),
+      for (final (i, choice) in task.recipes.indexed)
+        ChoiceChip(
+          key: ValueKey(('recipe-choice', task.id, i)),
+          label: Text(
+            task.recipes.where((r) => r.label == choice.label).length > 1
+                ? '${i + 1} · ${choice.label}'
+                : choice.label,
+            overflow: TextOverflow.ellipsis,
+          ),
+          tooltip: choice.description.isEmpty
+              ? choice.label
+              : choice.description,
+          selected: i == task.recipeIndex,
+          onSelected: (selected) {
+            if (selected) onSelect(task.selectRecipe(i));
+          },
+        ),
+    ],
+  );
+}
+
 Future<FlowPlan?> editFlowPlan(
   BuildContext context,
   LabStore store, {
@@ -49,6 +82,7 @@ Future<FlowTask?> editTaskRecipe(
       params: task.params,
       equipment: task.equipment,
       note: task.recipeNote,
+      category: task.recipe?.category ?? '',
     ),
   );
   return item == null
@@ -90,12 +124,9 @@ class _Stage {
           id: templateName == null ? t.id : null,
           name: t.name.trim(),
           hint: t.hint.trim(),
-          equipment: t.original?.equipment ?? '',
-          params: t.original?.params ?? const [],
           note: t.original?.note ?? '',
-          recipeName: t.original?.recipeName ?? '',
-          recipeNote: t.original?.recipeNote ?? '',
-          sourceRecipeId: t.original?.sourceRecipeId,
+          recipes: t.original?.recipes,
+          recipeIndex: t.original?.recipeIndex ?? 0,
           sourceStepId: t.original?.sourceStepId,
         ),
     ],
@@ -604,6 +635,11 @@ class _FlowEditorState extends State<_FlowEditor> {
                             onChanged: (v) => _update(() => t.hint = v),
                           ),
                         ),
+                        if ((t.original?.recipes.length ?? 0) > 1)
+                          RecipeChoices(
+                            t.original!,
+                            (task) => _update(() => t.original = task),
+                          ),
                         if (t.original?.summary.isNotEmpty == true)
                           Text(t.original!.summary),
                         Wrap(
@@ -615,7 +651,11 @@ class _FlowEditorState extends State<_FlowEditor> {
                             ),
                             TextButton(
                               onPressed: () => _parameters(t, choose: true),
-                              child: const Text('选择 Recipe'),
+                              child: Text(
+                                t.original?.hasRecipe == true
+                                    ? '替换当前 Recipe'
+                                    : '选择 Recipe',
+                              ),
                             ),
                             if (t.original?.hasRecipe == true)
                               TextButton(

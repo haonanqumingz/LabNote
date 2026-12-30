@@ -357,6 +357,39 @@ void main() {
       pairing: false,
     );
 
+    test('同步保留同一步的多个候选和本次执行的配方', () async {
+      final sample = LabSample(label: 'S1');
+      final task = FlowTask(
+        name: '匀胶',
+        recipes: [
+          TaskRecipe(name: '备选', equipment: 'A'),
+          TaskRecipe(name: '选中', equipment: 'B'),
+        ],
+        recipeIndex: 1,
+      );
+      await FlowWorkspace(desktop, '新项目').addSamples([sample]);
+      await FlowWorkspace(desktop, '新项目').explore(task, {sample.id}, []);
+      await exchange();
+      final w = FlowWorkspace(phone, '新项目');
+      final received = w.route(sample.id).next!;
+      expect(received.toJson(), task.toJson());
+      await w.append(sample.id, [
+        LabStep(
+          kind: 'process',
+          title: received.name,
+          sampleIds: [sample.id],
+          fields: received.preset,
+        ),
+      ], task: received);
+      await exchange();
+      final route = FlowWorkspace(desktop, '新项目').route(sample.id);
+      expect(route.doneCount, 1);
+      expect(route.events.single.link.recipe!.name, '选中');
+      expect(route.events.single.step.fields, {'设备': 'B'});
+      expect(route.plan!.tasks.single.toJson(), task.toJson());
+      expect(await exchange(), [0, 0]);
+    });
+
     test('两端同步独立配方，删除和重连不影响已分配的工艺参数', () async {
       final recipe = desktop.saveLibraryItem(
         FlowItem(

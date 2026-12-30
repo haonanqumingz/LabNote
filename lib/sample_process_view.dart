@@ -546,8 +546,11 @@ class _ComparisonState extends State<_Comparison> {
             ),
             const SizedBox(height: 5),
             Text(source, style: muted),
-            if (entry.task?.recipeName.isNotEmpty == true)
-              Text('计划配方 · ${entry.task!.recipeName}', style: muted),
+            if (entry.recipeName.isNotEmpty)
+              Text(
+                '${entry.actual == null ? "计划配方" : "使用配方"} · ${entry.recipeName}',
+                style: muted,
+              ),
             if (entry.task?.hint.isNotEmpty == true)
               Text('计划 · ${entry.task!.hint}', style: muted),
             if (entry.fields.isNotEmpty) ...[

@@ -29,78 +29,224 @@ class FlowParam {
   }
 }
 
-class FlowTask {
-  final String id, name, hint, equipment, note, recipeName, recipeNote;
-  final String? sourceStepId, sourceRecipeId;
+// Recipe choices are snapshots. A later library edit must not change a
+// sample's presets or the recipe associated with an earlier execution.
+class TaskRecipe {
+  final String name, equipment, note, category;
+  final String? sourceId;
   final List<FlowParam> params;
+  String get label => name.isEmpty ? '本片参数' : name;
+  String get description => [
+    equipment,
+    for (final p in params) '${p.label} ${p.value}'.trim(),
+    note,
+  ].where((s) => s.isNotEmpty).join(' · ');
+  bool get isEmpty =>
+      name.isEmpty &&
+      equipment.isEmpty &&
+      params.isEmpty &&
+      note.isEmpty &&
+      category.isEmpty &&
+      sourceId == null;
+  bool sameSettings(TaskRecipe other) {
+    if (name != other.name ||
+        equipment != other.equipment ||
+        note != other.note ||
+        category != other.category ||
+        params.length != other.params.length)
+      return false;
+    for (final (i, p) in params.indexed) {
+      final q = other.params[i];
+      if (p.name != q.name || p.unit != q.unit || p.value != q.value)
+        return false;
+    }
+    return true;
+  }
+
+  TaskRecipe({
+    this.name = '',
+    this.equipment = '',
+    this.note = '',
+    this.category = '',
+    this.sourceId,
+    List<FlowParam> params = const [],
+  }) : params = List.unmodifiable(params) {
+    FlowParam.validate(params);
+  }
+
+  factory TaskRecipe.fromItem(FlowItem item, {String? source}) {
+    if (item.kind != FlowKind.recipe) throw const FormatException('请选择配方。');
+    return TaskRecipe(
+      name: item.name,
+      equipment: item.equipment,
+      note: item.note,
+      category: item.category,
+      sourceId: source,
+      params: item.params,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (equipment.isNotEmpty) 'equipment': equipment,
+    if (name.isNotEmpty) 'recipeName': name,
+    if (note.isNotEmpty) 'recipeNote': note,
+    if (category.isNotEmpty) 'recipeCategory': category,
+    if (sourceId != null) 'sourceRecipeId': sourceId,
+    if (params.isNotEmpty) 'params': [for (final p in params) p.toJson()],
+  };
+  factory TaskRecipe.fromJson(Map<String, dynamic> j) => TaskRecipe(
+    equipment: j['equipment'] ?? '',
+    name: j['recipeName'] ?? '',
+    note: j['recipeNote'] ?? '',
+    category: j['recipeCategory'] ?? '',
+    sourceId: j['sourceRecipeId'],
+    params: [for (final p in j['params'] as List? ?? []) FlowParam.fromJson(p)],
+  );
+}
+
+class FlowTask {
+  final String id, name, hint, note;
+  final String? sourceStepId;
+  final List<TaskRecipe> recipes;
+  final int recipeIndex;
   FlowTask({
     String? id,
     required this.name,
     this.hint = '',
-    this.equipment = '',
     this.note = '',
-    this.recipeName = '',
-    this.recipeNote = '',
     this.sourceStepId,
-    this.sourceRecipeId,
+    this.recipeIndex = 0,
+    List<TaskRecipe>? recipes,
+    String equipment = '',
+    String recipeName = '',
+    String recipeNote = '',
+    String? sourceRecipeId,
     List<FlowParam> params = const [],
   }) : id = _key(id),
-       params = List.unmodifiable(params) {
-    FlowParam.validate(params);
+       recipes = List.unmodifiable(
+         recipes ??
+             [
+               if (recipeName.isNotEmpty ||
+                   recipeNote.isNotEmpty ||
+                   equipment.isNotEmpty ||
+                   sourceRecipeId != null ||
+                   params.isNotEmpty)
+                 TaskRecipe(
+                   name: recipeName,
+                   note: recipeNote,
+                   equipment: equipment,
+                   sourceId: sourceRecipeId,
+                   params: params,
+                 ),
+             ],
+       ) {
+    if (recipeIndex < 0 ||
+        recipeIndex != 0 && recipeIndex >= this.recipes.length ||
+        this.recipes.any((r) => r.isEmpty)) {
+      throw const FormatException('所选配方不在当前步骤中。');
+    }
   }
+
+  bool get hasRecipe => recipes.isNotEmpty;
+  TaskRecipe? get recipe => hasRecipe ? recipes[recipeIndex] : null;
+  String get recipeName => recipe?.name ?? '';
+  String get recipeNote => recipe?.note ?? '';
+  String? get sourceRecipeId => recipe?.sourceId;
+  String get equipment => recipe?.equipment ?? '';
+  List<FlowParam> get params => recipe?.params ?? const [];
   Map<String, String> get preset => {
     if (equipment.isNotEmpty) '设备': equipment,
     for (final p in params) p.label: p.value,
   };
-  bool get hasRecipe =>
-      recipeName.isNotEmpty ||
-      equipment.isNotEmpty ||
-      params.isNotEmpty ||
-      recipeNote.isNotEmpty ||
-      sourceRecipeId != null;
   String get notes => [note, recipeNote].where((s) => s.isNotEmpty).join(' · ');
-  FlowTask withRecipe(FlowItem? recipe, {String? source}) => FlowTask(
+  FlowTask _withChoices(List<TaskRecipe> choices, int index) => FlowTask(
     id: id,
     name: name,
     hint: hint,
     note: note,
     sourceStepId: sourceStepId,
-    sourceRecipeId: source,
-    recipeName: recipe?.name ?? '',
-    equipment: recipe?.equipment ?? '',
-    params: recipe?.params ?? const [],
-    recipeNote: recipe?.note ?? '',
+    recipes: choices,
+    recipeIndex: index,
   );
-  String get summary => [
-    recipeName,
+
+  FlowTask selectRecipe(int index) => _withChoices(recipes, index);
+
+  FlowTask insertRecipe(TaskRecipe added, {bool before = false}) {
+    if (recipes.any(added.sameSettings)) {
+      throw const FormatException('本步已有相同配方，可直接选用。');
+    }
+    final at = !hasRecipe || before ? recipeIndex : recipeIndex + 1;
+    final choices = [...recipes]..insert(at, added);
+    return _withChoices(
+      choices,
+      hasRecipe && before ? recipeIndex + 1 : recipeIndex,
+    );
+  }
+
+  // Editing/removing a recipe affects only the active choice.
+  FlowTask withRecipe(FlowItem? item, {String? source}) {
+    final choices = [...recipes];
+    if (hasRecipe) choices.removeAt(recipeIndex);
+    if (item != null) {
+      final updated = TaskRecipe.fromItem(item, source: source);
+      final existing = recipes.indexWhere(updated.sameSettings);
+      if (existing >= 0 && existing != recipeIndex)
+        return selectRecipe(existing);
+      choices.insert(recipeIndex, updated);
+    }
+    return _withChoices(
+      choices,
+      choices.isEmpty ? 0 : recipeIndex.clamp(0, choices.length - 1),
+    );
+  }
+
+  String get summary =>
+      [recipeName, details].where((v) => v.isNotEmpty).join(' · ');
+  String get details => [
     hint,
     ...preset.entries.map((e) => '${e.key} ${e.value}'.trim()),
     notes,
   ].where((v) => v.isNotEmpty).join(' · ');
+
+  // Keep the selected preset at the old keys, even for multi-recipe steps.
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
     'hint': hint,
-    if (equipment.isNotEmpty) 'equipment': equipment,
     if (note.isNotEmpty) 'note': note,
-    if (recipeName.isNotEmpty) 'recipeName': recipeName,
-    if (recipeNote.isNotEmpty) 'recipeNote': recipeNote,
     if (sourceStepId != null) 'sourceStepId': sourceStepId,
-    if (sourceRecipeId != null) 'sourceRecipeId': sourceRecipeId,
-    if (params.isNotEmpty) 'params': [for (final p in params) p.toJson()],
+    ...?recipe?.toJson(),
+    if (recipes.length > 1) ...{
+      'recipeIndex': recipeIndex,
+      'alternatives': [
+        for (final (i, r) in recipes.indexed)
+          if (i != recipeIndex) r.toJson(),
+      ],
+    },
   };
-  factory FlowTask.fromJson(Map<String, dynamic> j) => FlowTask(
-    id: j['id'] as String,
-    name: j['name'],
-    hint: j['hint'] ?? '',
-    equipment: j['equipment'] ?? '',
-    note: j['note'] ?? '',
-    recipeName: j['recipeName'] ?? '',
-    recipeNote: j['recipeNote'] ?? '',
-    sourceStepId: j['sourceStepId'],
-    sourceRecipeId: j['sourceRecipeId'],
-    params: [for (final p in j['params'] as List? ?? []) FlowParam.fromJson(p)],
-  );
+
+  factory FlowTask.fromJson(Map<String, dynamic> j) {
+    final active = TaskRecipe.fromJson(j);
+    final others = [
+      for (final r in j['alternatives'] as List? ?? []) TaskRecipe.fromJson(r),
+    ];
+    final int index = j['recipeIndex'] ?? 0;
+    if (index < 0 ||
+        index > others.length ||
+        others.isNotEmpty && active.isEmpty) {
+      throw const FormatException('步骤配方数据不完整。');
+    }
+    if (!active.isEmpty) others.insert(index, active);
+    return FlowTask(
+      id: j['id'] as String,
+      name: j['name'],
+      hint: j['hint'] ?? '',
+      note: j['note'] ?? '',
+      sourceStepId: j['sourceStepId'],
+      recipes: others,
+      recipeIndex: index,
+    );
+  }
 }
 
 class FlowStage {
@@ -195,7 +341,9 @@ class FlowRound {
 class FlowLink {
   final String task, stage, parent;
   final bool repair;
+  final TaskRecipe? recipe;
   const FlowLink({
+    this.recipe,
     this.task = '',
     this.stage = '',
     this.parent = '',
@@ -206,12 +354,14 @@ class FlowLink {
     'stage': stage,
     'parent': parent,
     'repair': repair,
+    if (recipe != null) 'recipe': recipe!.toJson(),
   };
   factory FlowLink.fromJson(Map<String, dynamic> j) => FlowLink(
     task: j['task'],
     stage: j['stage'],
     parent: j['parent'],
     repair: j['repair'],
+    recipe: j['recipe'] == null ? null : TaskRecipe.fromJson(j['recipe']),
   );
 }
 
@@ -622,9 +772,15 @@ class FlowWorkspace {
       );
     }
     final frozen = r.locked;
-    final kept = plan.tasks.map((t) => t.id).toSet();
+    final kept = {for (final t in plan.tasks) t.id: t};
     for (final old in r.plan?.tasks ?? const <FlowTask>[]) {
-      if (!kept.contains(old.id)) _checkDraft(id, old.id);
+      final updated = kept[old.id];
+      if (updated == null ||
+          updated.recipe != old.recipe &&
+              jsonEncode(updated.recipe?.toJson()) !=
+                  jsonEncode(old.recipe?.toJson())) {
+        _checkDraft(id, old.id);
+      }
     }
     String signature(FlowPlan p) => jsonEncode([
       for (final t in p.tasks)
@@ -746,6 +902,7 @@ class FlowWorkspace {
         links[s.id] = FlowLink(
           task: task.id,
           stage: label,
+          recipe: s == entries.first ? task.recipe : null,
           parent: s == entries.first ? '' : entries.first.id,
         );
       }
@@ -786,6 +943,7 @@ class FlowWorkspace {
       for (final s in entries.where((s) => s.sampleIds.contains(key))) {
         links[s.id] = FlowLink(
           task: matched?.id ?? '',
+          recipe: execution && s == first ? task.recipe : null,
           stage: stage,
           parent: s == first ? '' : first.id,
           repair: repair,

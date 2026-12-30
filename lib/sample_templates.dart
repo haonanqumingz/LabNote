@@ -2,9 +2,9 @@ part of 'model.dart';
 
 // A template contains reusable settings only. Actual values come from the
 // execution itself, never from a plan that may have changed since then.
-List<FlowParam> executionParams(LabStep step, FlowTask? task) {
+List<FlowParam> executionParams(LabStep step, TaskRecipe? recipe) {
   final known = {
-    for (final p in task?.params ?? const <FlowParam>[]) p.label: p,
+    for (final p in recipe?.params ?? const <FlowParam>[]) p.label: p,
   };
   final params = <FlowParam>[];
   for (final e in step.fields.entries) {
@@ -29,16 +29,22 @@ class TemplateStep {
   TemplateStep(this.stage, this.plan, this.actual);
   String get moduleName => stage?.name ?? '方案外工艺';
   String get name => actual?.step.title ?? plan!.name;
+  TaskRecipe? get recipe => actual == null ? plan!.recipe : actual!.link.recipe;
+  Iterable<TaskRecipe> get alternatives =>
+      (plan?.recipes ?? const <TaskRecipe>[]).where(
+        (candidate) => recipe?.sameSettings(candidate) != true,
+      );
   String get equipment =>
       actual == null ? plan!.equipment : actual!.step.fields['设备'] ?? '';
   late final List<FlowParam> params = actual == null
       ? plan!.params
-      : executionParams(actual!.step, plan);
+      : executionParams(actual!.step, recipe ?? plan?.recipe);
   bool get hasRecipe =>
       equipment.isNotEmpty ||
       params.isNotEmpty ||
-      plan?.recipeName.isNotEmpty == true;
+      recipe?.name.isNotEmpty == true;
   String get summary => [
+    if (recipe?.name.isNotEmpty == true) recipe!.name,
     if (equipment.isNotEmpty) equipment,
     for (final p in params) '${p.name} ${p.value} ${p.unit}'.trim(),
     if (plan?.hint.isNotEmpty == true && actual == null) plan!.hint,
@@ -129,8 +135,8 @@ class SampleTemplates {
       name: title,
       equipment: row.equipment,
       params: row.params,
-      category: store.libraryItem(row.plan?.sourceRecipeId)?.category ?? '',
-      note: row.plan?.recipeNote ?? '',
+      category: row.recipe?.category ?? '',
+      note: row.recipe?.note ?? '',
     );
     FlowItem step(TemplateStep row, String title) => FlowItem(
       kind: FlowKind.step,
@@ -142,9 +148,18 @@ class SampleTemplates {
           child(
             recipe(
               row,
-              row.plan?.recipeName.isNotEmpty == true
-                  ? row.plan!.recipeName
-                  : row.name,
+              row.recipe?.name.isNotEmpty == true ? row.recipe!.name : row.name,
+            ),
+          ),
+        for (final other in row.alternatives)
+          child(
+            FlowItem(
+              kind: FlowKind.recipe,
+              name: other.name.isEmpty ? row.name : other.name,
+              params: other.params,
+              category: other.category,
+              equipment: other.equipment,
+              note: other.note,
             ),
           ),
       ],

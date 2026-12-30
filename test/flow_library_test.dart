@@ -5,6 +5,8 @@ import 'package:labnote/flow.dart';
 import 'package:labnote/model.dart';
 import 'package:labnote/backup.dart';
 import 'package:labnote/migration.dart';
+import 'package:labnote/report.dart';
+import 'package:labnote/sample_lineage.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -71,6 +73,124 @@ void main() {
       r.id,
     );
     expect(FlowWorkspace(b, 'P').samples.single.createdAt, sample.createdAt);
+  });
+  test('旧版单配方原样读取，增删前后候选时保留原步骤和选中值', () {
+    final json = {
+      'id': newLabId(),
+      'name': '匀胶',
+      'hint': '',
+      'recipeName': 'A',
+      'equipment': '1',
+      'params': [const FlowParam('时间', '20', 's').toJson()],
+    };
+    final old = FlowTask.fromJson(json);
+    expect(old.toJson(), json);
+    final before = old.insertRecipe(TaskRecipe(name: 'B'), before: true);
+    final both = before.insertRecipe(TaskRecipe(name: 'C'));
+    expect(both.id, old.id);
+    expect(both.recipes.map((r) => r.name), ['B', 'A', 'C']);
+    expect(both.recipeName, 'A');
+    expect(FlowTask.fromJson(both.toJson()).preset, old.preset);
+    expect(both.selectRecipe(2).withRecipe(null).toJson(), before.toJson());
+    expect(both.withRecipe(null).recipeName, 'C');
+    expect(old.withRecipe(null).recipes, isEmpty);
+    expect(() => both.insertRecipe(old.recipe!), throwsFormatException);
+    expect(
+      () => FlowTask.fromJson({...both.toJson(), 'recipeIndex': 3}),
+      throwsFormatException,
+    );
+  });
+
+  test('多配方导入、返工、回存与备份保留每次所用配方，导出只含本次实测', () async {
+    final first = recipe(a, '10');
+    final second = a.saveLibraryItem(
+      FlowItem(
+        kind: FlowKind.recipe,
+        name: '沉积乙',
+        category: '镀膜',
+        equipment: 'B',
+        params: const [FlowParam('功率', '200', 'W')],
+      ),
+    );
+    final step = item(FlowKind.step, '成膜', [first.id, second.id]);
+    final module = item(FlowKind.module, '薄膜模块', [step.id]);
+    final flow = item(FlowKind.flow, '工艺', [module.id]);
+    final plan = a.libraryPlan(flow);
+    for (final row in [step, module, flow]) {
+      final t = a.libraryPlan(row).tasks.single;
+      expect(t.recipes.map((r) => r.sourceId), [first.id, second.id]);
+      expect(t.recipeIndex, 0);
+    }
+    expect(
+      a.libraryPlan(step, recipeId: second.id).tasks.single.recipeIndex,
+      1,
+    );
+    final sample = LabSample(label: 'S01');
+    FlowWorkspace w() => FlowWorkspace(a, '工艺');
+    SampleRoute route() => w().route(sample.id);
+    final task = plan.tasks.single;
+    await w().addSamples([sample], plan: plan);
+    Future<void> select(int index) {
+      final stage = plan.stages.single;
+      return w().customize(
+        sample.id,
+        plan.withStages([
+          FlowStage(
+            id: stage.id,
+            name: stage.name,
+            tasks: [task.selectRecipe(index)],
+          ),
+        ]),
+      );
+    }
+
+    Future<void> finish(Map<String, String> values) => w().append(sample.id, [
+      LabStep(
+        kind: 'process',
+        title: task.name,
+        sampleIds: [sample.id],
+        fields: values,
+      ),
+    ], task: route().next!);
+    await finish(task.preset);
+    await w().rework(sample.id, route().events.single, '功率不合适');
+    await select(1);
+    recipe(a, '99', first);
+    await finish({'设备': 'B', '功率 (W)': '210'});
+    await select(0);
+    expect(route().doneCount, 1);
+    expect(route().plan!.tasks.single.params.single.value, '10');
+    expect(route().events.map((e) => e.link.recipe!.name), ['薄膜', '沉积乙']);
+    final profile = SampleProfile(sample, w().records, '');
+    expect(profile.comparison.single.recipeName, '沉积乙');
+    expect(profile.comparison.single.fields, {'设备': 'B', '功率 (W)': '210'});
+    for (final ext in ['csv', 'html']) {
+      final file = File('${root.path}/current.$ext');
+      await writeSampleReport(a, profile, file);
+      final text = await file.readAsString();
+      expect(text, contains('沉积乙'));
+      expect(text, contains('210'));
+      expect(text, isNot(contains('时间 (s)')));
+    }
+    for (final kind in FlowKind.values) {
+      final preview = SampleTemplates(a, route());
+      final saved = preview.save(kind, '回存${kind.label}', preview.rows);
+      if (kind == FlowKind.recipe) {
+        expect(saved.params.single.value, '210');
+        expect(saved.children, isEmpty);
+      } else {
+        final restored = a.libraryPlan(saved).tasks.single;
+        expect(restored.recipes.map((r) => r.name), ['沉积乙', '薄膜']);
+        expect(restored.params.single.unit, 'W');
+        expect(restored.params.single.value, '210');
+        expect(restored.recipes.last.params.single.value, '10');
+      }
+    }
+    final backup = await createBackup(a, root);
+    await restoreBackup(b, backup);
+    final copy = FlowWorkspace(b, '工艺').route(sample.id);
+    expect(copy.plan!.toJson(), route().plan!.toJson());
+    expect(copy.events.map((e) => e.link.recipe!.name), ['薄膜', '沉积乙']);
   });
   test('离线并发修改保留冲突副本，删除在重连时生效，拒绝坏引用', () async {
     final r = recipe(a, '1');

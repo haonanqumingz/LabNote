@@ -17,7 +17,7 @@ import 'sample_template_dialog.dart';
 import 'step_files.dart';
 import 'trash.dart' show deleteStep;
 
-enum _PlanAction { edit, before, after, recipeBefore, recipeAfter, remove }
+enum _PlanAction { edit, before, after, addRecipe, remove }
 
 class FlowDetail extends StatefulWidget {
   const FlowDetail({
@@ -41,18 +41,22 @@ class FlowDetail extends StatefulWidget {
 }
 
 String _when(DateTime time) => time.toLocal().toString().substring(0, 16);
-String _info(LabStep s) => [
-  if (s.reading != null) ...[
-    s.reading!.display,
-    s.reading!.point,
-    s.reading!.method,
-  ] else
-    for (final f in s.fields.entries)
-      if (f.value.isNotEmpty && f.key != '异常')
-        f.key == '实际参数' ? f.value : f.key + ' ' + f.value,
-  if (s.note.isNotEmpty) s.note,
-  if (s.files.isNotEmpty) s.files.length.toString() + ' 个附件',
-].where((s) => s.isNotEmpty).join(' · ');
+String _info(LabStep s, {TaskRecipe? recipe, String empty = ''}) {
+  final info = [
+    if (recipe != null && recipe.name.isNotEmpty) '使用配方 · ${recipe.name}',
+    if (s.reading != null) ...[
+      s.reading!.display,
+      s.reading!.point,
+      s.reading!.method,
+    ] else
+      for (final f in s.fields.entries)
+        if (f.value.isNotEmpty && f.key != '异常')
+          f.key == '实际参数' ? f.value : f.key + ' ' + f.value,
+    if (s.note.isNotEmpty) s.note,
+    if (s.files.isNotEmpty) s.files.length.toString() + ' 个附件',
+  ].where((s) => s.isNotEmpty).join(' · ');
+  return info.isEmpty ? empty : info;
+}
 
 enum _ReworkScope { only, all, custom }
 
@@ -462,34 +466,86 @@ class _FlowDetailState extends State<FlowDetail> {
     FlowStage stage,
     int index,
     int position,
-    FlowKind kind,
   ) async {
     final parts = await chooseLibraryItems(
       context,
       store,
-      kind,
+      FlowKind.step,
       sampleOnly: true,
     );
     if (parts == null || !mounted) return;
     FlowTask? task;
-    if (kind == FlowKind.recipe) {
-      final recipe =
-          parts.firstOrNull ??
-          await editLibraryItem(
-            context,
-            store,
-            FlowKind.recipe,
-            localOnly: true,
-          );
-      if (recipe == null || !mounted) return;
-      task = FlowTask(
-        name: recipe.name,
-      ).withRecipe(recipe, source: parts.firstOrNull?.id);
-    } else if (parts.isNotEmpty) {
+    if (parts.isNotEmpty) {
       task = (await _libraryPlan(parts.single))?.tasks.single;
       if (task == null || !mounted) return;
     }
     await _addTask(w, stage, index, selected: task, at: position);
+  }
+
+  Future<void> _setRecipe(FlowWorkspace w, FlowTask updated) {
+    final plan = w.route(id).plan!;
+    final stage = plan.stageOf(updated.id);
+    return w.customize(
+      id,
+      plan.withStages([
+        for (final s in plan.stages)
+          if (s == stage)
+            FlowStage(
+              id: s.id,
+              name: s.name,
+              tasks: [
+                for (final t in s.tasks) t.id == updated.id ? updated : t,
+              ],
+            )
+          else
+            s,
+      ]),
+    );
+  }
+
+  Future<void> _insertRecipe(FlowWorkspace w, FlowTask task) async {
+    final items = await chooseLibraryItems(
+      context,
+      store,
+      FlowKind.recipe,
+      sampleOnly: true,
+    );
+    if (items == null || !mounted) return;
+    final item =
+        items.firstOrNull ??
+        await editLibraryItem(context, store, FlowKind.recipe, localOnly: true);
+    if (item == null || !mounted) return;
+    final recipe = TaskRecipe.fromItem(item, source: items.firstOrNull?.id);
+    var before = false;
+    final completed = w.route(id).current.containsKey(task.id);
+    await showProjectForm(
+      context,
+      title: '为「${task.name}」添加配方',
+      submit: '添加到本步',
+      fields: (change) => [
+        Text(recipe.label, style: Theme.of(context).textTheme.titleMedium),
+        if (recipe.description.isNotEmpty) Text(recipe.description),
+        if (task.hasRecipe) ...[
+          Text('当前配方 · ${task.recipe!.label}'),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('放在当前配方前')),
+              ButtonSegment(value: false, label: Text('放在当前配方后')),
+            ],
+            selected: {before},
+            onSelectionChanged: (v) => change(() => before = v.single),
+          ),
+        ],
+        Text(
+          completed
+              ? '只修改本片计划，已完成的记录保持原样。'
+              : task.hasRecipe
+              ? '保留当前选择。记录前可切换配方，完成时只记一步。'
+              : '这将成为本步的首个配方，步骤数保持不变。',
+        ),
+      ],
+      save: () => _setRecipe(w, task.insertRecipe(recipe, before: before)),
+    );
   }
 
   Widget _sampleMenu(
@@ -513,6 +569,8 @@ class _FlowDetailState extends State<FlowDetail> {
                 ? null
                 : value == _PlanAction.after,
           );
+        } else if (value == _PlanAction.addRecipe) {
+          await _insertRecipe(w, task);
         } else if (value == _PlanAction.remove) {
           final ok = await showDialog<bool>(
             context: context,
@@ -544,17 +602,12 @@ class _FlowDetailState extends State<FlowDetail> {
             editing: true,
           );
         } else {
-          final after =
-              value == _PlanAction.after || value == _PlanAction.recipeAfter;
-          final recipe =
-              value == _PlanAction.recipeBefore ||
-              value == _PlanAction.recipeAfter;
+          final after = value == _PlanAction.after;
           await _insertStep(
             w,
             stage,
             index,
             stage.tasks.indexOf(task) + (after ? 1 : 0),
-            recipe ? FlowKind.recipe : FlowKind.step,
           );
         }
       }),
@@ -574,12 +627,8 @@ class _FlowDetailState extends State<FlowDetail> {
         if (!module) ...const [
           PopupMenuDivider(),
           PopupMenuItem(
-            value: _PlanAction.recipeBefore,
-            child: Text('在前面插入 Recipe'),
-          ),
-          PopupMenuItem(
-            value: _PlanAction.recipeAfter,
-            child: Text('在后面插入 Recipe'),
+            value: _PlanAction.addRecipe,
+            child: Text('添加候选 Recipe'),
           ),
         ],
         if (LabPlatform.current.desktop &&
@@ -845,6 +894,8 @@ class _FlowDetailState extends State<FlowDetail> {
             minLines: 1,
             onChanged: (v) => note = v.trim(),
           ),
+        if (draft.recipes.length > 1)
+          RecipeChoices(draft, (task) => change(() => draft = task)),
         if (draft.hasRecipe)
           Text(
             [
@@ -861,7 +912,7 @@ class _FlowDetailState extends State<FlowDetail> {
             ),
             TextButton(
               onPressed: () => parameters(change, choose: true),
-              child: const Text('选择 Recipe'),
+              child: Text(draft.hasRecipe ? '替换当前 Recipe' : '选择 Recipe'),
             ),
             if (draft.hasRecipe)
               TextButton(
@@ -872,7 +923,7 @@ class _FlowDetailState extends State<FlowDetail> {
         ),
         if (editing &&
             store.readDraft(flowDraftKey(w.project, id, draft.id)) != null)
-          const Text('这一步已有草稿，将保留草稿里填写的实际参数。'),
+          const Text('这一步已有草稿。如需切换或修改配方，请先保存记录或放弃草稿。'),
         if (!editing)
           Text(
             route.status == '进行中'
@@ -984,7 +1035,7 @@ class _FlowDetailState extends State<FlowDetail> {
                     style: Theme.of(c).textTheme.titleSmall,
                   ),
                   SelectableText(
-                    _info(e.step).isEmpty ? '未填参数' : _info(e.step),
+                    _info(e.step, recipe: e.link.recipe, empty: '未填参数'),
                   ),
                   for (final a in r.events.where((a) => a.link.parent == e.key))
                     Text(a.step.title + ' · ' + _info(a.step)),
@@ -1054,7 +1105,7 @@ class _FlowDetailState extends State<FlowDetail> {
                 if (s.sampleIds.length > 1)
                   const Text('更正或删除共同记录会同时影响这些样品。返工和异常标记只作用于当前样品。'),
                 const Divider(height: 22),
-                SelectableText(_info(s).isEmpty ? '未填参数' : _info(s)),
+                SelectableText(_info(s, recipe: e.link.recipe, empty: '未填参数')),
                 for (final child in r.events.where(
                   (a) => a.link.parent == e.key,
                 ))
@@ -1158,9 +1209,12 @@ class _FlowDetailState extends State<FlowDetail> {
             kind: FlowKind.recipe,
             name: current.step.title,
             equipment: values['设备'] ?? '',
-            category: store.libraryItem(task?.sourceRecipeId)?.category ?? '',
+            category: current.link.recipe?.category ?? '',
             note: current.step.note,
-            params: executionParams(current.step, task),
+            params: executionParams(
+              current.step,
+              current.link.recipe ?? task?.recipe,
+            ),
           ),
         );
         if (saved != null && mounted)
@@ -1226,7 +1280,7 @@ class _FlowDetailState extends State<FlowDetail> {
     final colors = Theme.of(context).colorScheme;
     final issue = r.issue(e);
     final historical = r.historical(e);
-    final summary = _info(s);
+    final summary = _info(s, recipe: e.link.recipe);
     final task = number.isEmpty
         ? null
         : r.plan?.tasks.where((t) => t.id == e.link.task).firstOrNull;
@@ -1449,7 +1503,19 @@ class _FlowDetailState extends State<FlowDetail> {
                   subtitle: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (t.summary.isNotEmpty)
+                      if (t.recipes.length > 1 &&
+                          LabPlatform.current.desktop) ...[
+                        RecipeChoices(
+                          t,
+                          (task) => _guard(() => _setRecipe(w, task)),
+                        ),
+                        if (t.details.isNotEmpty)
+                          Text(
+                            t.details,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      ] else if (t.summary.isNotEmpty)
                         Text(
                           t.summary,
                           maxLines: 3,
@@ -1556,7 +1622,7 @@ class _FlowDetailState extends State<FlowDetail> {
             (tab == 2 || r.issue(e)) &&
             [
               e.step.title,
-              _info(e.step),
+              _info(e.step, recipe: e.link.recipe),
               e.link.stage,
               r.state.roundOf(e.key)?.reason ?? '',
             ].join(' ').toLowerCase().contains(query.toLowerCase()),

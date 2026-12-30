@@ -273,9 +273,17 @@ class _CaptureState extends State<_Capture> {
                         title: Text(
                           '${i + 1}   ${row.moduleName} · ${row.name}',
                         ),
-                        subtitle: row.summary.isEmpty
+                        subtitle:
+                            row.summary.isEmpty && row.alternatives.isEmpty
                             ? null
-                            : Text(row.summary),
+                            : Text(
+                                [
+                                  if (row.summary.isNotEmpty) row.summary,
+                                  if (kind != FlowKind.recipe &&
+                                      row.alternatives.isNotEmpty)
+                                    '另含候选配方 · ${row.alternatives.map((r) => r.label).join("、")}',
+                                ].join('\n'),
+                              ),
                         trailing: Text(
                           row.actual == null ? '待做 · 计划值' : '已完成 · 记录值',
                         ),

@@ -89,7 +89,7 @@ void main() {
       expect(module.children, ids.reversed.toList());
       expect(store.libraryPlan(module).tasks.first.name, '检查');
     });
-    testWidgets('本片前后插入 Module、Step 和 Recipe，保护共用方案、实测和返工 · 手机 $phone', (
+    testWidgets('本片前后插入 Module、Step，配方只加入所选 Step，保护共用方案、实测和返工 · 手机 $phone', (
       t,
     ) async {
       size(t);
@@ -182,21 +182,29 @@ void main() {
       expect(stage().tasks[1].sourceStepId, step.id);
       final inserted = stage().tasks[1].id;
       await menu(inserted, '编辑 Step / Recipe');
-      await tap('选择 Recipe');
+      await tap('替换当前 Recipe');
       await tap('清洗 B');
       await tap('保存到本片');
       expect(stage().tasks[1].sourceRecipeId, alt.id);
       expect(stage().tasks[1].summary, contains('步骤备注'));
       expect(stage().tasks[1].summary, isNot(contains('配方备注')));
-      await menu(inserted, '在后面插入 Recipe');
+      final originalIds = stage().tasks.map((e) => e.id).toList();
+      await menu(inserted, '添加候选 Recipe');
       await tap('清洗 A');
-      await tap('确认添加');
-      expect(stage().tasks[2].sourceRecipeId, recipe.id);
-      expect(stage().tasks[2].name, '清洗 A');
-      await menu(stage().tasks[2].id, '编辑 Step / Recipe');
+      await tap('添加到本步');
+      expect(stage().tasks.map((e) => e.id), originalIds);
+      expect(stage().tasks[1].recipes.map((r) => r.name), ['清洗 B', '清洗 A']);
+      expect(stage().tasks[1].sourceRecipeId, alt.id);
+      expect(stage().tasks[1].name, '表面清洗');
+      if (!phone) {
+        await pressNav(t, find.byKey(ValueKey(('recipe-choice', inserted, 1))));
+        expect(stage().tasks[1].sourceRecipeId, recipe.id);
+        expect(stage().tasks[1].preset, {'设备': 'R1', '时间 (s)': '10'});
+      }
+      await menu(inserted, '编辑 Step / Recipe');
       await tap('移除 Recipe');
       await tap('取消');
-      expect(stage().tasks[2].sourceRecipeId, recipe.id);
+      expect(stage().tasks[1].recipes, hasLength(2));
       await menu(first, '编辑 Step / Recipe');
       await tap('调整计划参数');
       await t.enterText(find.byType(TextFormField).at(3), '42');
@@ -215,7 +223,8 @@ void main() {
       store = (await t.runAsync(() => LabStore.open(root)))!;
       expect(route().plan!.toJson(), expectedPlan);
       expect(stage().name, '衬底清洗');
-      expect(stage().tasks[2].recipeNote, '配方备注');
+      expect(stage().tasks[1].recipes.last.note, '配方备注');
+      expect(stage().tasks[1].sourceRecipeId, phone ? alt.id : recipe.id);
       expect(route().current[first]!.link.stage, '衬底准备');
       expect(route().pendingRework, contains(last));
       expect(route().doneCount, 1);
@@ -346,6 +355,73 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+  testWidgets('Windows 先选再记录，草稿不被切换覆盖，快捷完成只采用一套配方', (t) async {
+    LabPlatform.debugOverride = LabPlatform.windows;
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1280, 940);
+    addTearDown(t.view.reset);
+    final a = LabSample(label: 'S01');
+    FlowWorkspace w() => FlowWorkspace(store, '光刻');
+    SampleRoute route() => w().route(a.id);
+    final recipes = [
+      TaskRecipe(
+        name: '配方甲',
+        equipment: '设备甲',
+        params: const [FlowParam('主转速', '3000', 'rpm')],
+      ),
+      TaskRecipe(
+        name: '配方乙',
+        equipment: '设备乙',
+        params: const [FlowParam('时间', '40', 's')],
+      ),
+    ];
+    final tasks = [
+      for (final n in ['匀胶', '复涂']) FlowTask(name: n, recipes: recipes),
+    ];
+    await w().addSamples(
+      [a],
+      plan: FlowPlan(
+        name: '流程',
+        stages: [FlowStage(name: '光刻', tasks: tasks)],
+      ),
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        home: FlowDetail(store: store, project: '光刻', sampleId: a.id),
+      ),
+    );
+    await t.pumpAndSettle();
+    Future<void> choose(FlowTask task, int i) =>
+        pressNav(t, find.byKey(ValueKey(('recipe-choice', task.id, i))));
+    await choose(tasks.last, 1);
+    await pressNav(t, find.byKey(ValueKey(('finish-task', tasks.last.id))));
+    expect(route().doneCount, 1);
+    final quick = route().current[tasks.last.id]!;
+    expect(quick.link.recipe!.name, '配方乙');
+    expect(quick.step.fields, {'设备': '设备乙', '时间 (s)': '40'});
+    expect(route().next!.id, tasks.first.id);
+    await pressNav(t, find.byKey(ValueKey(('record-task', tasks.first.id))));
+    final speed = find.byKey(const ValueKey('flow-preset:主转速 (rpm)'));
+    final time = find.byKey(const ValueKey('flow-preset:时间 (s)'));
+    expect(speed, findsOneWidget);
+    await choose(tasks.first, 1);
+    expect(speed, findsNothing);
+    expect(time, findsOneWidget);
+    await t.ensureVisible(time);
+    await t.enterText(time, '47');
+    await t.pumpAndSettle();
+    await choose(tasks.first, 0);
+    expect(find.textContaining('这一步有未保存的草稿'), findsOneWidget);
+    expect(route().next!.recipeName, '配方乙');
+    expect(find.text('47'), findsOneWidget);
+    await pressNav(t, find.text('保存记录'));
+    expect(route().doneCount, 2);
+    final entry = route().current[tasks.first.id]!;
+    expect(entry.link.recipe!.name, '配方乙');
+    expect(entry.step.fields, {'设备': '设备乙', '时间 (s)': '47'});
+    expect(store.drafts, isEmpty);
+    expect(t.takeException(), isNull);
+  });
   test('历史记录不受待做计划影响，同序重复步骤可比较，参数与状态差异都保留', () async {
     final a = LabSample(label: 'A'), b = LabSample(label: 'B');
     FlowWorkspace w() => FlowWorkspace(store, '测试');

@@ -206,20 +206,28 @@ extension FlowLibrary on LabStore {
       final ids = <String>[];
       for (final t in stage.tasks) {
         final sid = key('${stage.id}/${t.id}');
-        final rid = key('recipe/$sid');
-        final hasRecipe = t.hasRecipe;
-        if (hasRecipe)
+        final choices = <String>[];
+        for (final r in [
+          if (t.recipe != null) t.recipe!,
+          ...t.recipes.where((r) => r != t.recipe),
+        ]) {
+          final rid = key(
+            choices.isEmpty ? 'recipe/$sid' : 'recipe/$sid/${choices.length}',
+          );
+          choices.add(rid);
           put(
             FlowItem(
               kind: FlowKind.recipe,
               id: rid,
               revision: key('r/$rid'),
-              name: t.recipeName.isEmpty ? t.name : t.recipeName,
-              equipment: t.equipment,
-              note: t.recipeNote,
-              params: t.params,
+              name: r.name.isEmpty ? t.name : r.name,
+              equipment: r.equipment,
+              note: r.note,
+              category: r.category,
+              params: r.params,
             ),
           );
+        }
         put(
           FlowItem(
             kind: FlowKind.step,
@@ -228,7 +236,7 @@ extension FlowLibrary on LabStore {
             name: t.name,
             hint: t.hint,
             note: t.note,
-            children: [if (hasRecipe) rid],
+            children: choices,
           ),
         );
         ids.add(sid);
@@ -333,13 +341,17 @@ extension FlowLibrary on LabStore {
       final rid = recipeId ?? s.defaultRecipeId;
       if (rid != null && !s.children.contains(rid))
         throw const FormatException('请选择本步骤的配方。');
-      final r = rid == null ? null : read(rid);
       return FlowTask(
         name: s.name,
         hint: s.hint,
         sourceStepId: s.id,
         note: s.note,
-      ).withRecipe(r, source: rid);
+        recipes: [
+          for (final id in s.children)
+            TaskRecipe.fromItem(read(id), source: id),
+        ],
+        recipeIndex: rid == null ? 0 : s.children.indexOf(rid),
+      );
     }
 
     FlowStage stage(FlowItem m) => FlowStage(
