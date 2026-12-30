@@ -133,7 +133,7 @@ class ComparisonEntry {
       : actual!.step.kind == 'note'
       ? '随记'
       : '已完成';
-  String get note => actual?.step.note ?? task!.note;
+  String get note => actual?.step.note ?? task!.notes;
   Map<String, String> get fields => actual?.step.fields ?? task!.preset;
   // Shared executions are anchors only when ordered by actual time. Planned
   // steps are matched by position in the route even if executed out of order.

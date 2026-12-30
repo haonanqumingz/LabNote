@@ -11,11 +11,50 @@ Future<FlowPlan?> editFlowPlan(
   FlowPlan? initial,
   Set<String> locked = const {},
   String? selectedTask,
+  ({String label, int number})? moduleContext,
 }) => Navigator.of(context).push<FlowPlan>(
   MaterialPageRoute(
-    builder: (_) => _FlowEditor(store, initial, locked, selectedTask),
+    builder: (_) =>
+        _FlowEditor(store, initial, locked, selectedTask, moduleContext),
   ),
 );
+
+Future<FlowTask?> editTaskRecipe(
+  BuildContext context,
+  LabStore store,
+  FlowTask task, {
+  bool choose = false,
+}) async {
+  if (choose) {
+    final item = (await chooseLibraryItems(
+      context,
+      store,
+      FlowKind.recipe,
+      allowNew: false,
+    ))?.single;
+    return item == null ? null : task.withRecipe(item, source: item.id);
+  }
+  final item = await editLibraryItem(
+    context,
+    store,
+    FlowKind.recipe,
+    localOnly: true,
+    seed: FlowItem(
+      kind: FlowKind.recipe,
+      name: task.recipeName.isNotEmpty
+          ? task.recipeName
+          : task.name.trim().isEmpty
+          ? '本片参数'
+          : task.name,
+      params: task.params,
+      equipment: task.equipment,
+      note: task.recipeNote,
+    ),
+  );
+  return item == null
+      ? null
+      : task.withRecipe(item, source: task.sourceRecipeId);
+}
 
 // Empty fields are allowed while editing. A copied stage and its tasks get
 // fresh identities when saved, even if they have exactly the same names.
@@ -55,6 +94,7 @@ class _Stage {
           params: t.original?.params ?? const [],
           note: t.original?.note ?? '',
           recipeName: t.original?.recipeName ?? '',
+          recipeNote: t.original?.recipeNote ?? '',
           sourceRecipeId: t.original?.sourceRecipeId,
           sourceStepId: t.original?.sourceStepId,
         ),
@@ -72,7 +112,14 @@ class _FlowEditor extends StatefulWidget {
   final FlowPlan? initial;
   final Set<String> locked;
   final String? selectedTask;
-  const _FlowEditor(this.store, this.initial, this.locked, this.selectedTask);
+  final ({String label, int number})? moduleContext;
+  const _FlowEditor(
+    this.store,
+    this.initial,
+    this.locked,
+    this.selectedTask,
+    this.moduleContext,
+  );
 
   @override
   State<_FlowEditor> createState() => _FlowEditorState();
@@ -110,47 +157,13 @@ class _FlowEditorState extends State<_FlowEditor> {
   bool _fixed(_Stage s) => s.tasks.any(_done);
 
   Future<void> _parameters(_Task task, {bool choose = false}) async {
-    final old = task.original;
-    final FlowItem? item;
-    if (choose) {
-      item = (await chooseLibraryItems(
-        context,
-        widget.store,
-        FlowKind.recipe,
-      ))?.single;
-    } else {
-      item = await editLibraryItem(
-        context,
-        widget.store,
-        FlowKind.recipe,
-        localOnly: true,
-        seed: FlowItem(
-          kind: FlowKind.recipe,
-          name: old?.recipeName.isNotEmpty == true
-              ? old!.recipeName
-              : task.name.trim().isEmpty
-              ? '本片参数'
-              : task.name,
-          params: old?.params ?? [],
-          equipment: old?.equipment ?? '',
-          note: old?.note ?? '',
-        ),
-      );
-    }
-    if (item == null || !mounted) return;
-    _update(
-      () => task.original = FlowTask(
-        id: task.id,
-        name: task.name,
-        hint: task.hint,
-        params: item!.params,
-        equipment: item.equipment,
-        note: item.note,
-        recipeName: item.name,
-        sourceRecipeId: choose ? item.id : old?.sourceRecipeId,
-        sourceStepId: old?.sourceStepId,
-      ),
+    final edited = await editTaskRecipe(
+      context,
+      widget.store,
+      task.original ?? FlowTask(id: task.id, name: task.name),
+      choose: choose,
     );
+    if (edited != null && mounted) _update(() => task.original = edited);
   }
 
   @override
@@ -363,6 +376,7 @@ class _FlowEditorState extends State<_FlowEditor> {
   @override
   Widget build(BuildContext context) {
     final count = _stages.fold(0, (n, s) => n + s.tasks.length);
+    final local = widget.moduleContext != null;
     return PopScope<FlowPlan>(
       canPop: !_changed,
       onPopInvokedWithResult: (didPop, _) {
@@ -370,11 +384,17 @@ class _FlowEditorState extends State<_FlowEditor> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(widget.initial == null ? '设计器件流程' : '编辑方案'),
+          title: Text(
+            local
+                ? '本片 Module'
+                : widget.initial == null
+                ? '设计器件流程'
+                : '编辑方案',
+          ),
           actions: [
             TextButton(
               onPressed: _savingTemplate ? null : _save,
-              child: const Text('保存方案'),
+              child: Text(local ? '保存到本片' : '保存方案'),
             ),
           ],
         ),
@@ -390,41 +410,50 @@ class _FlowEditorState extends State<_FlowEditor> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    TextFormField(
-                      controller: _name,
-                      decoration: const InputDecoration(
-                        labelText: '方案名称',
-                        hintText: '如底栅薄膜晶体管',
+                    if (local) ...[
+                      Text(
+                        widget.moduleContext!.label,
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      onChanged: (_) {
-                        if (!_changed) _update(() {});
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      '${_stages.length} 个阶段 · $count 个小步骤',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+                      const Text('只改这片样品的计划，保留原始记录。'),
+                    ] else ...[
+                      TextFormField(
+                        controller: _name,
+                        decoration: const InputDecoration(
+                          labelText: '方案名称',
+                          hintText: '如底栅薄膜晶体管',
+                        ),
+                        onChanged: (_) {
+                          if (!_changed) _update(() {});
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '${_stages.length} 个阶段 · $count 个小步骤',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ],
                     if (widget.locked.isNotEmpty)
                       const Text('可以修改步骤名称和计划参数。原始记录保留，已执行的步骤不能删除或移动。'),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _templates,
-                          icon: const Icon(Icons.layers_outlined),
-                          label: const Text('从模板添加'),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => _insert([
-                            _Stage(name: '', tasks: [_Task()]),
-                          ]),
-                          icon: const Icon(Icons.add),
-                          label: const Text('自定义阶段'),
-                        ),
-                      ],
-                    ),
+                    if (!local)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _templates,
+                            icon: const Icon(Icons.layers_outlined),
+                            label: const Text('从模板添加'),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => _insert([
+                              _Stage(name: '', tasks: [_Task()]),
+                            ]),
+                            icon: const Icon(Icons.add),
+                            label: const Text('自定义阶段'),
+                          ),
+                        ],
+                      ),
                     if (_stages.isEmpty)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 18),
@@ -432,7 +461,7 @@ class _FlowEditorState extends State<_FlowEditor> {
                       ),
                     for (final (i, stage) in _stages.indexed)
                       _stageCard(i, stage),
-                    if (_stages.length > 1)
+                    if (!local && _stages.length > 1)
                       OutlinedButton.icon(
                         onPressed: _templates,
                         icon: const Icon(Icons.add),
@@ -496,6 +525,7 @@ class _FlowEditorState extends State<_FlowEditor> {
   }
 
   Widget _stageCard(int i, _Stage stage) {
+    final number = widget.moduleContext?.number ?? i + 1;
     final expanded = _open == stage;
     final name = stage.name.trim().isEmpty ? '未命名阶段' : stage.name;
     return Card(
@@ -507,7 +537,7 @@ class _FlowEditorState extends State<_FlowEditor> {
           ListTile(
             key: stage.header,
             title: Text(
-              '${i + 1}　$name',
+              '$number　$name',
               style: Theme.of(context).textTheme.titleMedium,
             ),
             subtitle: Text('${stage.tasks.length} 步'),
@@ -523,17 +553,19 @@ class _FlowEditorState extends State<_FlowEditor> {
                   _fields(
                     TextFormField(
                       initialValue: stage.name,
-                      readOnly: _fixed(stage),
+                      readOnly: widget.moduleContext == null && _fixed(stage),
                       decoration: const InputDecoration(
                         labelText: '阶段名称',
                         hintText: '如栅极光刻',
                       ),
                       onChanged: (v) => _update(() => stage.name = v),
                     ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: _tools('阶段', _stages, i, _fixed),
-                    ),
+                    widget.moduleContext != null
+                        ? null
+                        : Align(
+                            alignment: Alignment.centerRight,
+                            child: _tools('阶段', _stages, i, _fixed),
+                          ),
                   ),
                   for (final (j, t) in stage.tasks.indexed)
                     Column(
@@ -547,7 +579,7 @@ class _FlowEditorState extends State<_FlowEditor> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              '${i + 1}.${j + 1}',
+                              '$number.${j + 1}',
                               style: Theme.of(context).textTheme.titleSmall,
                             ),
                             _tools('步骤', stage.tasks, j, _done),
@@ -571,7 +603,7 @@ class _FlowEditorState extends State<_FlowEditor> {
                             onChanged: (v) => _update(() => t.hint = v),
                           ),
                         ),
-                        if (t.original?.preset.isNotEmpty == true)
+                        if (t.original?.summary.isNotEmpty == true)
                           Text(t.original!.summary),
                         Wrap(
                           children: [
@@ -584,6 +616,14 @@ class _FlowEditorState extends State<_FlowEditor> {
                               onPressed: () => _parameters(t, choose: true),
                               child: const Text('选择 Recipe'),
                             ),
+                            if (t.original?.hasRecipe == true)
+                              TextButton(
+                                onPressed: () => _update(
+                                  () =>
+                                      t.original = t.original!.withRecipe(null),
+                                ),
+                                child: const Text('移除 Recipe'),
+                              ),
                           ],
                         ),
                       ],
@@ -598,16 +638,18 @@ class _FlowEditorState extends State<_FlowEditor> {
                         icon: const Icon(Icons.add),
                         label: const Text('添加小步骤'),
                       ),
-                      TextButton(
-                        onPressed: () => _copy(stage),
-                        child: const Text('复制阶段'),
-                      ),
-                      TextButton(
-                        onPressed: _savingTemplate
-                            ? null
-                            : () => _saveTemplate(stage),
-                        child: const Text('存为阶段模板'),
-                      ),
+                      if (widget.moduleContext == null)
+                        TextButton(
+                          onPressed: () => _copy(stage),
+                          child: const Text('复制阶段'),
+                        ),
+                      if (widget.moduleContext == null)
+                        TextButton(
+                          onPressed: _savingTemplate
+                              ? null
+                              : () => _saveTemplate(stage),
+                          child: const Text('存为阶段模板'),
+                        ),
                     ],
                   ),
                 ],
@@ -618,8 +660,9 @@ class _FlowEditorState extends State<_FlowEditor> {
     );
   }
 
-  Widget _fields(Widget first, Widget second) => LayoutBuilder(
+  Widget _fields(Widget first, Widget? second) => LayoutBuilder(
     builder: (_, size) {
+      if (second == null) return first;
       if (size.maxWidth < 500) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -207,10 +207,7 @@ extension FlowLibrary on LabStore {
       for (final t in stage.tasks) {
         final sid = key('${stage.id}/${t.id}');
         final rid = key('recipe/$sid');
-        final hasRecipe =
-            t.params.isNotEmpty ||
-            t.equipment.isNotEmpty ||
-            t.recipeName.isNotEmpty;
+        final hasRecipe = t.hasRecipe;
         if (hasRecipe)
           put(
             FlowItem(
@@ -219,6 +216,7 @@ extension FlowLibrary on LabStore {
               revision: key('r/$rid'),
               name: t.recipeName.isEmpty ? t.name : t.recipeName,
               equipment: t.equipment,
+              note: t.recipeNote,
               params: t.params,
             ),
           );
@@ -340,12 +338,8 @@ extension FlowLibrary on LabStore {
         name: s.name,
         hint: s.hint,
         sourceStepId: s.id,
-        sourceRecipeId: rid,
-        equipment: r?.equipment ?? '',
-        recipeName: r?.name ?? '',
-        params: r?.params ?? const [],
-        note: [s.note, r?.note ?? ''].where((s) => s.isNotEmpty).join(' · '),
-      );
+        note: s.note,
+      ).withRecipe(r, source: rid);
     }
 
     FlowStage stage(FlowItem m) => FlowStage(

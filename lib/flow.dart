@@ -27,7 +27,7 @@ class FlowParam {
 }
 
 class FlowTask {
-  final String id, name, hint, equipment, note, recipeName;
+  final String id, name, hint, equipment, note, recipeName, recipeNote;
   final String? sourceStepId, sourceRecipeId;
   final List<FlowParam> params;
   FlowTask({
@@ -37,6 +37,7 @@ class FlowTask {
     this.equipment = '',
     this.note = '',
     this.recipeName = '',
+    this.recipeNote = '',
     this.sourceStepId,
     this.sourceRecipeId,
     List<FlowParam> params = const [],
@@ -48,11 +49,30 @@ class FlowTask {
     if (equipment.isNotEmpty) '设备': equipment,
     for (final p in params) p.label: p.value,
   };
+  bool get hasRecipe =>
+      recipeName.isNotEmpty ||
+      equipment.isNotEmpty ||
+      params.isNotEmpty ||
+      recipeNote.isNotEmpty ||
+      sourceRecipeId != null;
+  String get notes => [note, recipeNote].where((s) => s.isNotEmpty).join(' · ');
+  FlowTask withRecipe(FlowItem? recipe, {String? source}) => FlowTask(
+    id: id,
+    name: name,
+    hint: hint,
+    note: note,
+    sourceStepId: sourceStepId,
+    sourceRecipeId: source,
+    recipeName: recipe?.name ?? '',
+    equipment: recipe?.equipment ?? '',
+    params: recipe?.params ?? const [],
+    recipeNote: recipe?.note ?? '',
+  );
   String get summary => [
     recipeName,
     hint,
     ...preset.entries.map((e) => '${e.key} ${e.value}'.trim()),
-    note,
+    notes,
   ].where((v) => v.isNotEmpty).join(' · ');
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -61,6 +81,7 @@ class FlowTask {
     if (equipment.isNotEmpty) 'equipment': equipment,
     if (note.isNotEmpty) 'note': note,
     if (recipeName.isNotEmpty) 'recipeName': recipeName,
+    if (recipeNote.isNotEmpty) 'recipeNote': recipeNote,
     if (sourceStepId != null) 'sourceStepId': sourceStepId,
     if (sourceRecipeId != null) 'sourceRecipeId': sourceRecipeId,
     if (params.isNotEmpty) 'params': [for (final p in params) p.toJson()],
@@ -72,6 +93,7 @@ class FlowTask {
     equipment: j['equipment'] ?? '',
     note: j['note'] ?? '',
     recipeName: j['recipeName'] ?? '',
+    recipeNote: j['recipeNote'] ?? '',
     sourceStepId: j['sourceStepId'],
     sourceRecipeId: j['sourceRecipeId'],
     params: [for (final p in j['params'] as List? ?? []) FlowParam.fromJson(p)],

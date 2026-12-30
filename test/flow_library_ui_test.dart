@@ -89,6 +89,145 @@ void main() {
       expect(module.children, ids.reversed.toList());
       expect(store.libraryPlan(module).tasks.first.name, '检查');
     });
+    testWidgets('本片前后插入 Module、Step 和 Recipe，保护共用方案、实测和返工 · 手机 $phone', (
+      t,
+    ) async {
+      size(t);
+      final a = LabSample(label: 'S01'), b = LabSample(label: 'S02');
+      FlowWorkspace w() => FlowWorkspace(store, 'GAA');
+      final recipe = store.saveLibraryItem(
+        FlowItem(
+          kind: FlowKind.recipe,
+          name: '清洗 A',
+          equipment: 'R1',
+          note: '配方备注',
+          params: const [FlowParam('时间', '10', 's')],
+        ),
+      );
+      final alt = store.saveLibraryItem(
+        FlowItem(
+          kind: FlowKind.recipe,
+          name: '清洗 B',
+          equipment: 'R2',
+          params: const [FlowParam('时间', '25', 's')],
+        ),
+      );
+      final step = store.saveLibraryItem(
+        FlowItem(
+          kind: FlowKind.step,
+          name: '表面清洗',
+          note: '步骤备注',
+          children: [recipe.id],
+        ),
+      );
+      final module = store.saveLibraryItem(
+        FlowItem(
+          kind: FlowKind.module,
+          name: '衬底准备',
+          children: [step.id, step.id],
+        ),
+      );
+      final plan = store.libraryPlan(module);
+      await w().addSamples([a, b], plan: plan);
+      SampleRoute route() => w().route(a.id);
+      for (final task in plan.tasks) {
+        await w().append(a.id, [
+          LabStep(
+            kind: 'process',
+            title: task.name,
+            sampleIds: [a.id],
+            fields: {'时间 (s)': '12'},
+          ),
+        ], task: task);
+      }
+      await w().rework(a.id, route().events.last, '需要重洗');
+      final original = w().book!.steps.map((s) => s.toJson()).toList();
+      final catalog = [
+        for (final kind in FlowKind.values)
+          ...store.library(kind).map((e) => e.toJson()),
+      ];
+      await t.pumpWidget(
+        MaterialApp(
+          home: FlowDetail(store: store, project: 'GAA', sampleId: a.id),
+        ),
+      );
+      await t.pumpAndSettle();
+      Future<void> tap(String label) => pressNav(t, find.text(label).last);
+      Future<void> menu(String id, String action) async {
+        final button = find.byKey(ValueKey(('sample-menu', id)));
+        expect(button, findsOneWidget);
+        await pressNav(t, button);
+        await tap(action);
+      }
+
+      final stageId = plan.stages.single.id;
+      final first = plan.tasks.first.id, last = plan.tasks.last.id;
+      FlowStage stage() => route().plan!.stageOf(first);
+      await menu(stageId, '在前面插入 Module');
+      await tap('衬底准备');
+      await tap('保存到本片');
+      expect(route().plan!.stages.last.id, stageId);
+      expect(route().plan!.stages.first.id, isNot(stageId));
+      await menu(stageId, '在后面插入 Module');
+      await tap('本片新建 Module');
+      expect(find.text('3.1'), findsOneWidget);
+      await t.enterText(find.byType(TextFormField).first, '复检');
+      await t.enterText(find.byType(TextFormField).at(1), '外观检查');
+      await tap('保存到本片');
+      expect(route().plan!.stages.last.name, '复检');
+      expect(route().plan!.stages[1].id, stageId);
+      await menu(last, '在前面插入 Step');
+      await tap('表面清洗');
+      await tap('确认添加');
+      expect(stage().tasks[1].sourceStepId, step.id);
+      final inserted = stage().tasks[1].id;
+      await menu(inserted, '编辑 Step / Recipe');
+      await tap('选择 Recipe');
+      await tap('清洗 B');
+      await tap('保存到本片');
+      expect(stage().tasks[1].sourceRecipeId, alt.id);
+      expect(stage().tasks[1].summary, contains('步骤备注'));
+      expect(stage().tasks[1].summary, isNot(contains('配方备注')));
+      await menu(inserted, '在后面插入 Recipe');
+      await tap('清洗 A');
+      await tap('确认添加');
+      expect(stage().tasks[2].sourceRecipeId, recipe.id);
+      expect(stage().tasks[2].name, '清洗 A');
+      await menu(stage().tasks[2].id, '编辑 Step / Recipe');
+      await tap('移除 Recipe');
+      await tap('取消');
+      expect(stage().tasks[2].sourceRecipeId, recipe.id);
+      await menu(first, '编辑 Step / Recipe');
+      await tap('调整计划参数');
+      await t.enterText(find.byType(TextFormField).at(3), '42');
+      await tap('应用到步骤');
+      await tap('保存到本片');
+      expect(stage().tasks.first.params.single.value, '42');
+      expect(route().current[first]!.step.fields['时间 (s)'], '12');
+      expect(stage().tasks.last.id, last);
+      await menu(stageId, '编辑本片 Module');
+      expect(find.text('2.1'), findsOneWidget);
+      await t.enterText(find.byType(TextFormField).first, '衬底清洗');
+      await tap('保存到本片');
+      final expectedPlan = route().plan!.toJson();
+      await t.pumpWidget(const SizedBox.shrink());
+      store.dispose();
+      store = (await t.runAsync(() => LabStore.open(root)))!;
+      expect(route().plan!.toJson(), expectedPlan);
+      expect(stage().name, '衬底清洗');
+      expect(stage().tasks[2].recipeNote, '配方备注');
+      expect(route().current[first]!.link.stage, '衬底准备');
+      expect(route().pendingRework, contains(last));
+      expect(route().doneCount, 1);
+      expect(w().book!.steps.map((s) => s.toJson()).toList(), original);
+      expect(w().route(b.id).plan!.toJson(), plan.toJson());
+      expect(w().plans.single.toJson(), plan.toJson());
+      expect([
+        for (final kind in FlowKind.values)
+          ...store.library(kind).map((e) => e.toJson()),
+      ], catalog);
+      expect(t.takeException(), isNull);
+    });
     testWidgets('四级就地新建、设备参数和筛选 · 手机 $phone', (t) async {
       size(t);
       await t.pumpWidget(MaterialApp(home: FlowLibraryPage(store)));

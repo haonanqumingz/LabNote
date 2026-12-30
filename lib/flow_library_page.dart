@@ -36,6 +36,8 @@ Future<List<FlowItem>?> chooseLibraryItems(
   LabStore store,
   FlowKind kind, {
   bool multiple = false,
+  bool sampleOnly = false,
+  bool allowNew = true,
 }) async {
   final chosen = <FlowItem>[];
   var query = '';
@@ -73,7 +75,9 @@ Future<List<FlowItem>?> chooseLibraryItems(
                 ),
                 Expanded(
                   child: list.isEmpty
-                      ? const Center(child: Text('暂无匹配条目，可直接新建'))
+                      ? Center(
+                          child: Text(allowNew ? '暂无匹配条目，可直接新建' : '暂无匹配条目'),
+                        )
                       : ListView.builder(
                           itemCount: list.length,
                           itemBuilder: (_, n) {
@@ -119,14 +123,21 @@ Future<List<FlowItem>?> chooseLibraryItems(
               onPressed: () => Navigator.pop(c),
               child: const Text('取消'),
             ),
-            TextButton(
-              onPressed: () async {
-                final item = await editLibraryItem(ctx, store, kind);
-                if (item != null && c.mounted)
-                  Navigator.pop(c, [...chosen, item]);
-              },
-              child: Text('新建 ${kind.label}'),
-            ),
+            if (allowNew && sampleOnly)
+              TextButton(
+                // A local creation is distinct from cancelling the chooser.
+                onPressed: () => Navigator.pop(c, <FlowItem>[]),
+                child: Text('本片新建 ${kind.label}'),
+              )
+            else if (allowNew)
+              TextButton(
+                onPressed: () async {
+                  final item = await editLibraryItem(ctx, store, kind);
+                  if (item != null && c.mounted)
+                    Navigator.pop(c, [...chosen, item]);
+                },
+                child: Text('新建 ${kind.label}'),
+              ),
             if (multiple)
               FilledButton(
                 onPressed: chosen.isEmpty
