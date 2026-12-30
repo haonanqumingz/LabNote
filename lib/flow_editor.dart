@@ -5,6 +5,7 @@ import 'flow_catalog.dart';
 import 'flow_library_page.dart';
 import 'lab_platform.dart';
 import 'model.dart';
+import 'sample_process.dart' show differingValues;
 
 class RecipeChoices extends StatelessWidget {
   const RecipeChoices(
@@ -72,6 +73,39 @@ class RecipeChoices extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final notes = task.recipes.any((r) => r.note.isNotEmpty);
+    final differentEquipment = task.recipes.any(
+      (r) => r.equipment != task.recipes.first.equipment,
+    );
+    final labels = {
+      for (final r in task.recipes)
+        for (final p in r.params) p.name,
+    };
+    final differences = differingValues(
+      task.recipes.map((r) => {for (final p in r.params) p.label: p.value}),
+    );
+    Widget cell(String value, bool changed) {
+      if (!changed) return Text(value);
+      return Semantics(
+        label: '配方差异',
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xffffecab),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            child: Text(
+              value,
+              style: const TextStyle(
+                color: Color(0xff5c4008),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     Widget columns(Widget name, Widget equipment, Widget params, Widget note) =>
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -89,6 +123,8 @@ class RecipeChoices extends StatelessWidget {
         );
     Widget row(int i, TaskRecipe r) {
       final selected = i == task.recipeIndex;
+      final equipment = r.equipment.isEmpty ? '—' : r.equipment;
+      final missing = labels.difference(r.params.map((p) => p.name).toSet());
       final title = Text(
         r.label,
         style: theme.textTheme.titleSmall?.copyWith(
@@ -101,10 +137,12 @@ class RecipeChoices extends StatelessWidget {
         runSpacing: 4,
         children: [
           for (final p in r.params)
-            Text(
+            cell(
               '${p.name}  ${p.value.isEmpty ? "—" : p.value}${p.unit.isEmpty ? "" : " ${p.unit}"}',
+              differences.contains(p.label),
             ),
-          if (r.params.isEmpty) const Text('未设置参数'),
+          for (final name in missing) cell('$name  未设置', true),
+          if (labels.isEmpty) const Text('未设置参数'),
         ],
       );
       return Material(
@@ -140,15 +178,15 @@ class RecipeChoices extends StatelessWidget {
                             spacing: 4,
                             children: [
                               title,
-                              if (r.equipment.isNotEmpty)
-                                Text('设备 · ${r.equipment}'),
+                              if (r.equipment.isNotEmpty || differentEquipment)
+                                cell('设备 · $equipment', differentEquipment),
                               params,
                               if (r.note.isNotEmpty) Text('备注 · ${r.note}'),
                             ],
                           )
                         : columns(
                             title,
-                            Text(r.equipment.isEmpty ? '—' : r.equipment),
+                            cell(equipment, differentEquipment),
                             params,
                             Text(r.note.isEmpty ? '—' : r.note),
                           ),

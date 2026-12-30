@@ -115,6 +115,7 @@ Future<void> pickFlowPhotos(
   String draftKey, {
   required bool camera,
   required void Function(String) onAdded,
+  List<String>? dropped,
 }) async {
   if (_picking) throw StateError('正在处理其他照片，请稍后再试。');
   final android = LabPlatform.current == LabPlatform.android;
@@ -128,7 +129,19 @@ Future<void> pickFlowPhotos(
   try {
     if (android) await pending.writeAsString(draftKey, flush: true);
     final List<File> files;
-    if (LabPlatform.current == LabPlatform.harmony) {
+    if (dropped != null) {
+      if (!LabPlatform.current.desktop)
+        throw const FormatException('当前设备不支持拖放。');
+      // Validate the whole drop before importing anything into the draft.
+      files = dropped.map(File.new).toList();
+      for (final file in files) {
+        if (await FileSystemEntity.type(file.path, followLinks: false) !=
+            FileSystemEntityType.file) {
+          throw const FormatException('请拖入照片文件，文件夹请在保存后通过「关联文件」添加。');
+        }
+        await _checkPhoto(file);
+      }
+    } else if (LabPlatform.current == LabPlatform.harmony) {
       capture = await HarmonyCapture.pick(gallery: !camera);
       files = capture?.files ?? [];
     } else if (camera) {
@@ -144,7 +157,7 @@ Future<void> pickFlowPhotos(
       files = [for (final photo in photos) File(photo.path)];
     }
     for (final file in files) {
-      await _checkPhoto(file);
+      if (dropped == null) await _checkPhoto(file);
       onAdded(await store.importFile(file));
     }
   } finally {

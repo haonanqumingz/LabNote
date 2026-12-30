@@ -554,6 +554,18 @@ class SampleRoute {
       state.issues[e.key] ??
       (e.step.fields['异常'] == '待处理' || state.history[e.key]?.start == e.key);
   late final byKey = {for (final e in events) e.key: e};
+  // Events are already ordered by actual time. A rework or a removed
+  // plan step still happened on this sample. Notes and timers did not.
+  late final Map<String, FlowEvent> previousProcess = () {
+    final result = <String, FlowEvent>{};
+    FlowEvent? previous;
+    for (final e in events) {
+      if (e.step.kind != 'process') continue;
+      if (previous != null) result[e.key] = previous;
+      previous = e;
+    }
+    return result;
+  }();
   late final Set<String> attachedFiles = () {
     final parents = {
       for (final e in events)

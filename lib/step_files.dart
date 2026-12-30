@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import 'instrument_archive.dart';
@@ -11,6 +10,7 @@ import 'instrument_io.dart';
 import 'lab_platform.dart';
 import 'model.dart';
 import 'trash.dart' show deleteStep;
+import 'windows_file_drop.dart';
 
 /// Links belong to the saved execution and the current sample, even when
 /// multiple samples share the same process or a task has been repeated.
@@ -30,11 +30,9 @@ class StepFiles extends StatefulWidget {
   State<StepFiles> createState() => _StepFilesState();
 }
 
-class _StepFilesState extends State<StepFiles> {
-  static const _drops = MethodChannel('org.labnote/step-files');
+class _StepFilesState extends State<StepFiles> with WindowsFileDrop {
   final _desktop = LabPlatform.current.desktop;
   String? _progress, _error;
-  bool _dropsEnabled = false;
   LabStore get store => widget.store;
   LabRecord? get _record =>
       store.records.where((r) => r.id == widget.recordId).firstOrNull;
@@ -45,39 +43,7 @@ class _StepFilesState extends State<StepFiles> {
       .firstOrNull;
 
   @override
-  void initState() {
-    super.initState();
-    if (_desktop) {
-      _drops.setMethodCallHandler((call) async {
-        if (call.method != 'drop' ||
-            !mounted ||
-            ModalRoute.of(context)?.isCurrent != true)
-          return;
-        await _add(dropped: List<String>.from(call.arguments));
-      });
-      _enableDrops(true);
-    }
-  }
-
-  Future<void> _enableDrops(bool enabled) async {
-    try {
-      await _drops.invokeMethod<void>('acceptDrops', enabled);
-      if (mounted && enabled) setState(() => _dropsEnabled = true);
-    } on MissingPluginException {
-      // The file pickers are also available without the Windows runner.
-    } on PlatformException {
-      if (mounted && enabled) setState(() => _dropsEnabled = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_desktop) {
-      _drops.setMethodCallHandler(null);
-      _enableDrops(false);
-    }
-    super.dispose();
-  }
+  Future<void> onFilesDropped(List<String> paths) => _add(dropped: paths);
 
   void _report(String text) {
     if (mounted) setState(() => _progress = text);
@@ -353,7 +319,7 @@ class _StepFilesState extends State<StepFiles> {
                   ),
                 ],
               ),
-              if (_dropsEnabled) const Text('也可将文件或一个文件夹拖到此窗口。'),
+              if (dropsEnabled) const Text('也可将文件或一个文件夹拖到此窗口。'),
               if (_progress != null) Text(_progress!),
               if (_error != null)
                 Text(

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +12,55 @@ import 'package:labnote/flow_entry.dart';
 import 'package:labnote/lab_platform.dart';
 import 'package:labnote/media.dart';
 import 'package:labnote/model.dart';
+import 'package:labnote/photo_time.dart';
+
+// Minimal JPEG metadata fixture. Both IFDs and offsets use the selected byte order.
+Uint8List jpeg(String stamp, {Endian order = Endian.little, String? zone}) {
+  final data = ByteData(83);
+  void short(int i, int n) => data.setUint16(i, n, order);
+  void word(int i, int n) => data.setUint32(i, n, order);
+  short(0, order == Endian.little ? 0x4949 : 0x4d4d);
+  short(2, 42);
+  word(4, 8);
+  short(8, 1);
+  short(10, 0x8769);
+  short(12, 4);
+  word(14, 1);
+  word(18, 26);
+  short(26, zone == null ? 1 : 2);
+  void field(int at, int tag, int offset, String value) {
+    short(at, tag);
+    short(at + 2, 2);
+    word(at + 4, value.length + 1);
+    word(at + 8, offset);
+    data.buffer.asUint8List().setAll(offset, value.codeUnits);
+  }
+
+  field(28, 0x9003, 56, stamp);
+  if (zone != null) field(40, 0x9011, 76, zone);
+  return Uint8List.fromList([
+    255,
+    216,
+    255,
+    224,
+    0,
+    4,
+    1,
+    2,
+    255,
+    225,
+    0,
+    91,
+    ...'Exif'.codeUnits,
+    0,
+    0,
+    ...data.buffer.asUint8List(),
+    // One gray pixel, so the real thumbnail decoder also runs.
+    ...base64Decode(
+      '/9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB/8AACwgAAQABAQERAP/EACYAAQAAAAAAAAAAAAAAAAAAAAAQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z',
+    ),
+  ]);
+}
 
 class _Picker extends ImagePickerPlatform {
   final File source;
@@ -30,6 +81,27 @@ class _Picker extends ImagePickerPlatform {
 }
 
 void main() {
+  test('只读取 JPEG 原始拍摄时间，无时区按本地时间，异常元数据不提供建议', () {
+    const stamp = '2024:02:29 14:23:09';
+    expect(jpegOriginalTime(jpeg(stamp)), DateTime(2024, 2, 29, 14, 23, 9));
+    expect(
+      jpegOriginalTime(jpeg(stamp, order: Endian.big, zone: '+08:00'))?.toUtc(),
+      DateTime.utc(2024, 2, 29, 6, 23, 9),
+    );
+    expect(
+      jpegOriginalTime(jpeg(stamp, zone: '-05:30'))?.toUtc(),
+      DateTime.utc(2024, 2, 29, 19, 53, 9),
+    );
+    expect(jpegOriginalTime(jpeg('2025:02:29 14:23:09')), isNull);
+    expect(jpegOriginalTime(jpeg(stamp, zone: '+45:60')), isNull);
+    final raw = jpeg(stamp);
+    for (int n = 0; n < 18 + 83; n++) {
+      expect(jpegOriginalTime(Uint8List.sublistView(raw, 0, n)), isNull);
+    }
+    // Corrupt an offset and swap DateTimeOriginal for DateTimeDigitized.
+    expect(jpegOriginalTime(jpeg(stamp)..[54] = 255), isNull);
+    expect(jpegOriginalTime(jpeg(stamp)..[46] = 4), isNull);
+  });
   late Directory dir;
   late LabStore store;
   final a = LabSample(label: 'S01'), b = LabSample(label: 'S02');
@@ -290,6 +362,98 @@ void main() {
     await tap(t, '自由');
     expect(find.text('薄膜检查'), findsOneWidget);
     expect(find.text('涂层检查'), findsNothing);
+  });
+
+  testWidgets('Windows 选入和拖入照片只建议原始时间，移除、采用、恢复与连续补录', (t) async {
+    LabPlatform.debugOverride = LabPlatform.windows;
+    final picker = ImagePickerPlatform.instance;
+    const drops = MethodChannel('org.labnote/step-files');
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(drops, (call) async => null);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(drops, null);
+      LabPlatform.debugOverride = null;
+      ImagePickerPlatform.instance = picker;
+      PaintingBinding.instance.imageCache.clear();
+    });
+    final first = File('${dir.path}/a.JPG')
+      ..writeAsBytesSync(jpeg('2023:01:04 14:23:09'));
+    final second = File('${dir.path}/b.jpeg')
+      ..writeAsBytesSync(jpeg('2023:01:05 09:12:00'));
+    final future = File('${dir.path}/c.jpg')
+      ..writeAsBytesSync(jpeg('2999:01:05 09:12:00'));
+    ImagePickerPlatform.instance = _Picker(first);
+    Future<void> until(bool Function() check) async {
+      for (var i = 0; i < 120 && !check(); i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await t.pump(const Duration(milliseconds: 20));
+      }
+      await t.pumpAndSettle();
+      expect(check(), isTrue);
+    }
+
+    await mount(t, desktop: true);
+    await tap(t, '随记');
+    await t.ensureVisible(find.text('添加照片'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('添加照片'));
+    const firstChoice = '采用照片时间 · 2023-01-04 14:23:09';
+    await until(() => find.text(firstChoice).evaluate().isNotEmpty);
+    expect(find.text('保存时自动记录'), findsOneWidget);
+    await tap(t, '保留草稿');
+    await tap(t, '随记');
+    await until(() => find.text(firstChoice).evaluate().isNotEmpty);
+    await t.tap(find.byTooltip('移除照片'));
+    await t.pumpAndSettle();
+    expect(find.text(firstChoice), findsNothing);
+    unawaited(
+      messenger.handlePlatformMessage(
+        drops.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('drop', [second.path, first.path, future.path]),
+        ),
+        (_) {},
+      ),
+    );
+    const pick = '采用照片 2 时间 · 2023-01-04 14:23:09';
+    await until(
+      () =>
+          find.text(pick).evaluate().isNotEmpty &&
+          find.byTooltip('移除照片').evaluate().length == 3,
+    );
+    expect(find.textContaining('采用照片'), findsNWidgets(2));
+    expect(find.text('保存时自动记录'), findsOneWidget);
+    await tap(t, pick);
+    expect(find.text('2023-01-04 14:23:09'), findsOneWidget);
+    await tap(t, '保留草稿');
+    await tap(t, '随记');
+    await until(() => find.text(pick).evaluate().isNotEmpty);
+    expect(find.text('2023-01-04 14:23:09'), findsOneWidget);
+    await t.tap(find.text('保存记录'));
+    await until(() => result != null);
+    expect(result!.first.time, DateTime(2023, 1, 4, 14, 23, 9));
+    expect(
+      store.mediaFile(result!.first.files[1]).readAsBytesSync(),
+      first.readAsBytesSync(),
+    );
+    await tap(t, '随记');
+    await until(() => find.text(pick).evaluate().isNotEmpty);
+    await tap(t, '实际时间');
+    await tap(t, 'OK');
+    await tap(t, 'OK');
+    await tap(t, '保留草稿');
+    await tap(t, '一层');
+    expect(find.text('保存时自动记录'), findsOneWidget);
+    await tap(t, '沿用上次日期 · 2023-01-04');
+    expect(find.byType(DatePickerDialog), findsNothing);
+    expect(find.byType(TimePickerDialog), findsOneWidget);
+    await tap(t, 'OK');
+    expect(find.textContaining('2023-01-04 '), findsOneWidget);
+    await t.tap(find.byTooltip('还原时间'));
+    await t.pumpAndSettle();
+    expect(find.text('保存时自动记录'), findsOneWidget);
   });
 
   testWidgets('照片原件可由草稿恢复，补记时间与原件保留到保存', (t) async {

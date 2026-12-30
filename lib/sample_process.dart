@@ -198,7 +198,11 @@ List<ComparisonEntry> comparisonHistory(
 }
 
 Set<String> differingFields(Iterable<ComparisonEntry> items) {
-  final fields = items.map((i) => i.fields).toList();
+  return differingValues(items.map((i) => i.fields));
+}
+
+Set<String> differingValues(Iterable<Map<String, String>> values) {
+  final fields = values.toList();
   return {
     for (final k in fields.expand((f) => f.keys).toSet())
       if (fields.any((f) => f[k] != fields.first[k])) k,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'actions.dart' show openTemplates;
 import 'flow.dart';
 import 'flow_catalog.dart';
+import 'flow_suggestions.dart';
 import 'lab_platform.dart';
 import 'model.dart';
 import 'project_form.dart';
@@ -461,6 +462,7 @@ class _Editor extends StatefulWidget {
 }
 
 class _EditorState extends State<_Editor> {
+  late final suggestions = FlowSuggestions(widget.store);
   FlowKind get kind => widget.kind;
   FlowItem? get base => widget.previous ?? widget.seed;
   late String name = base?.name ?? '',
@@ -534,21 +536,37 @@ class _EditorState extends State<_Editor> {
     String initial,
     ValueChanged<String> update, {
     int lines = 1,
-  }) => TextFormField(
-    initialValue: initial,
-    maxLines: lines,
-    decoration: InputDecoration(
+    SuggestionKind? suggest,
+  }) {
+    final decoration = InputDecoration(
       labelText: label,
       isDense: true,
       border: const OutlineInputBorder(),
-    ),
-    onChanged: (v) {
+    );
+    void onChanged(String v) {
       changed = true;
       update(v);
       if (LabPlatform.current.desktop && error != null)
         setState(() => error = null);
-    },
-  );
+    }
+
+    if (LabPlatform.current.desktop && suggest != null) {
+      return suggestedField(
+        suggestions: suggestions,
+        kind: suggest,
+        decoration: decoration,
+        initial: initial,
+        onChanged: onChanged,
+      );
+    }
+    return TextFormField(
+      initialValue: initial,
+      maxLines: lines,
+      decoration: decoration,
+      onChanged: onChanged,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final child = kind.child;
@@ -610,7 +628,12 @@ class _EditorState extends State<_Editor> {
                     field('${kind.description}名称', name, (v) => name = v),
                     if (base?.hint.isNotEmpty == true) Text(base!.hint),
                     if (child == null) ...[
-                      field('设备', equipment, (v) => equipment = v),
+                      field(
+                        '设备',
+                        equipment,
+                        (v) => equipment = v,
+                        suggest: SuggestionKind.equipment,
+                      ),
                       if (!widget.localOnly)
                         field('工艺类别', category, (v) => category = v),
                       for (final p in params)
@@ -620,7 +643,12 @@ class _EditorState extends State<_Editor> {
                           children: [
                             Expanded(
                               flex: 4,
-                              child: field('参数名', p.name, (v) => p.name = v),
+                              child: field(
+                                '参数名',
+                                p.name,
+                                (v) => p.name = v,
+                                suggest: SuggestionKind.parameter,
+                              ),
                             ),
                             Expanded(
                               flex: 3,
@@ -628,7 +656,12 @@ class _EditorState extends State<_Editor> {
                             ),
                             Expanded(
                               flex: 3,
-                              child: field('单位', p.unit, (v) => p.unit = v),
+                              child: field(
+                                '单位',
+                                p.unit,
+                                (v) => p.unit = v,
+                                suggest: SuggestionKind.unit,
+                              ),
                             ),
                             IconButton(
                               tooltip: '移除参数',

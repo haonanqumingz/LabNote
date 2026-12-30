@@ -7,6 +7,9 @@ import 'media.dart'
     show pickFlowPhotos, pasteFlowPhoto, previewFile, recordAudio;
 import 'model.dart';
 import 'flow.dart';
+import 'flow_suggestions.dart';
+import 'photo_time.dart';
+import 'windows_file_drop.dart';
 
 Widget inlineFlowEntry(
   FlowWorkspace w,
@@ -164,10 +167,14 @@ class _Entry extends StatefulWidget {
   State<_Entry> createState() => _EntryState();
 }
 
-class _EntryState extends State<_Entry> {
+class _EntryState extends State<_Entry> with WindowsFileDrop {
+  static final _manualDay = Expando<DateTime>();
+  final _photoTimes = <String, DateTime>{};
   final _paramRows = <int>[0];
   int _nextRow = 1;
   final _fields = <String, TextEditingController>{};
+  final _focus = <String, FocusNode>{};
+  late final _suggestions = FlowSuggestions(widget.store);
   final _chosen = <String>{};
   final _files = <String>{};
   DateTime? _time;
@@ -245,6 +252,11 @@ class _EntryState extends State<_Entry> {
         _error = '部分样品已不适用，请核对本次记录的样品。';
       }
       _files.addAll(files);
+      if (LabPlatform.current.desktop) {
+        for (final name in files) {
+          _suggestPhotoTime(name);
+        }
+      }
       _recording = draft['recording'] as String?;
       for (final entry in data.entries) {
         _field(entry.key).text = entry.value;
@@ -258,6 +270,9 @@ class _EntryState extends State<_Entry> {
 
   @override
   void dispose() {
+    for (final node in _focus.values) {
+      node.dispose();
+    }
     for (final field in _fields.values) {
       field.dispose();
     }
@@ -326,17 +341,19 @@ class _EntryState extends State<_Entry> {
     }
   }
 
-  Future<void> _pickTime() async {
+  Future<void> _pickTime({DateTime? reuse}) async {
     FocusScope.of(context).unfocus();
     final now = DateTime.now();
     final current = _time ?? now;
-    final day = await showDatePicker(
-      context: context,
-      initialDate: current,
-      firstDate: DateTime(1900),
-      lastDate: current.isAfter(now) ? current : now,
-      helpText: '实际日期',
-    );
+    final day =
+        reuse ??
+        await showDatePicker(
+          context: context,
+          initialDate: current,
+          firstDate: DateTime(1900),
+          lastDate: current.isAfter(now) ? current : now,
+          helpText: '实际日期',
+        );
     if (!mounted || day == null) return;
     final time = await showTimePicker(
       context: context,
@@ -348,6 +365,7 @@ class _EntryState extends State<_Entry> {
       ),
     );
     if (!mounted || time == null) return;
+    if (LabPlatform.current.desktop) _manualDay[widget.store] = day;
     _change(
       () => _time = DateTime(
         day.year,
@@ -359,7 +377,27 @@ class _EntryState extends State<_Entry> {
     );
   }
 
-  Future<void> _photos({bool camera = false}) async {
+  Future<void> _suggestPhotoTime(String name) async {
+    final value = await photoTime(widget.store.mediaFile(name));
+    if (mounted &&
+        _files.contains(name) &&
+        value != null &&
+        !value.isAfter(DateTime.now())) {
+      setState(() => _photoTimes[name] = value);
+    }
+  }
+
+  void _onPhoto(String name) {
+    if (!mounted) return;
+    _change(() => _files.add(name));
+    if (LabPlatform.current.desktop) _suggestPhotoTime(name);
+  }
+
+  @override
+  Future<void> onFilesDropped(List<String> paths) => _photos(dropped: paths);
+
+  Future<void> _photos({bool camera = false, List<String>? dropped}) async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     final android = LabPlatform.current == LabPlatform.android;
@@ -373,9 +411,8 @@ class _EntryState extends State<_Entry> {
         widget.store,
         widget.draftKey,
         camera: camera,
-        onAdded: (name) {
-          if (mounted) _change(() => _files.add(name));
-        },
+        onAdded: _onPhoto,
+        dropped: dropped,
       );
       if (android && mounted && empty && _files.isEmpty) {
         widget.store.writeDraft(widget.draftKey, null);
@@ -392,7 +429,7 @@ class _EntryState extends State<_Entry> {
     setState(() => _busy = true);
     try {
       final name = await pasteFlowPhoto(widget.store);
-      if (mounted) _change(() => _files.add(name));
+      _onPhoto(name);
     } catch (e) {
       if (mounted)
         setState(
@@ -614,7 +651,25 @@ class _EntryState extends State<_Entry> {
     String? hint,
     int lines = 1,
     bool number = false,
+    SuggestionKind? suggest,
   }) {
+    final decoration = InputDecoration(
+      labelText: label,
+      hintText: hint,
+      border: const OutlineInputBorder(),
+      alignLabelWithHint: true,
+    );
+    if (LabPlatform.current.desktop && suggest != null) {
+      return suggestedField(
+        suggestions: _suggestions,
+        kind: suggest,
+        fieldKey: ValueKey('flow-$key'),
+        controller: _field(key),
+        focusNode: _focus.putIfAbsent(key, FocusNode.new),
+        decoration: decoration,
+        onChanged: (_) => _change(() {}),
+      );
+    }
     return TextField(
       key: ValueKey('flow-$key'),
       controller: _field(key),
@@ -623,12 +678,7 @@ class _EntryState extends State<_Entry> {
       keyboardType: number
           ? const TextInputType.numberWithOptions(signed: true, decimal: true)
           : null,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        border: const OutlineInputBorder(),
-        alignLabelWithHint: true,
-      ),
+      decoration: decoration,
       onChanged: (_) => _change(() {}),
     );
   }
@@ -696,7 +746,15 @@ class _EntryState extends State<_Entry> {
               spacing: 10,
               children: [
                 Expanded(flex: 3, child: _input('metric', '指标', hint: '如膜厚')),
-                Expanded(flex: 2, child: _input('unit', '单位', hint: '如 nm')),
+                Expanded(
+                  flex: 2,
+                  child: _input(
+                    'unit',
+                    '单位',
+                    hint: '如 nm',
+                    suggest: SuggestionKind.unit,
+                  ),
+                ),
               ],
             ),
             for (final s in _samples)
@@ -708,7 +766,7 @@ class _EntryState extends State<_Entry> {
     ],
   );
 
-  Widget _attachments() => Wrap(
+  Widget _attachments(List<String> photos) => Wrap(
     spacing: 8,
     runSpacing: 8,
     children: [
@@ -744,7 +802,7 @@ class _EntryState extends State<_Entry> {
           deleteButtonTooltipMessage: '移除录音',
           onDeleted: () => _change(() => _files.remove(audio)),
         ),
-      for (final file in _files.where((f) => !isAudioFile(f)))
+      for (final (index, file) in photos.indexed)
         SizedBox(
           width: 96,
           height: 80,
@@ -762,12 +820,31 @@ class _EntryState extends State<_Entry> {
                       const Icon(Icons.broken_image_outlined),
                 ),
               ),
+              if (_photoTimes.isNotEmpty && photos.length > 1)
+                Positioned(
+                  bottom: 3,
+                  left: 3,
+                  child: IgnorePointer(
+                    child: CircleAvatar(
+                      radius: 10,
+                      backgroundColor: Colors.black87,
+                      foregroundColor: Colors.white,
+                      child: Text(
+                        '${index + 1}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ),
+                ),
               Align(
                 alignment: Alignment.topRight,
                 child: IconButton.filledTonal(
                   tooltip: '移除照片',
                   icon: const Icon(Icons.close, size: 18),
-                  onPressed: () => _change(() => _files.remove(file)),
+                  onPressed: () => _change(() {
+                    _files.remove(file);
+                    _photoTimes.remove(file);
+                  }),
                 ),
               ),
             ],
@@ -780,6 +857,13 @@ class _EntryState extends State<_Entry> {
   Widget build(BuildContext context) {
     final previous = widget.previous?.fields['实际参数'] ?? '';
     final time = _time;
+    final lastDay = LabPlatform.current.desktop
+        ? _manualDay[widget.store]
+        : null;
+    final reuseDay = DateUtils.isSameDay(lastDay, time ?? DateTime.now())
+        ? null
+        : lastDay;
+    final photos = _files.where((file) => !isAudioFile(file)).toList();
     final error = _error ?? _draftError;
     return PopScope(
       canPop: !_busy && _draftError == null,
@@ -836,7 +920,12 @@ class _EntryState extends State<_Entry> {
                           if (widget.task.isEmpty || widget.repair)
                             _input('title', '工艺名称', hint: '如匀胶、去胶清洗'),
                           if (widget.explore != null) ...[
-                            _input('equipment', '设备（选填）', hint: '如匀胶机 #1'),
+                            _input(
+                              'equipment',
+                              '设备（选填）',
+                              hint: '如匀胶机 #1',
+                              suggest: SuggestionKind.equipment,
+                            ),
                             for (final i in _paramRows)
                               Row(
                                 key: ValueKey(('temp', i)),
@@ -844,7 +933,11 @@ class _EntryState extends State<_Entry> {
                                 children: [
                                   Expanded(
                                     flex: 4,
-                                    child: _input('temp-$i-name', '参数名'),
+                                    child: _input(
+                                      'temp-$i-name',
+                                      '参数名',
+                                      suggest: SuggestionKind.parameter,
+                                    ),
                                   ),
                                   Expanded(
                                     flex: 3,
@@ -852,7 +945,11 @@ class _EntryState extends State<_Entry> {
                                   ),
                                   Expanded(
                                     flex: 3,
-                                    child: _input('temp-$i-unit', '单位'),
+                                    child: _input(
+                                      'temp-$i-unit',
+                                      '单位',
+                                      suggest: SuggestionKind.unit,
+                                    ),
                                   ),
                                   IconButton(
                                     tooltip: '移除参数',
@@ -865,6 +962,7 @@ class _EntryState extends State<_Entry> {
                                         'unit',
                                       ]) {
                                         _fields.remove('temp-$i-$k')?.dispose();
+                                        _focus.remove('temp-$i-$k')?.dispose();
                                       }
                                     }),
                                   ),
@@ -916,7 +1014,13 @@ class _EntryState extends State<_Entry> {
                                 .where((s) => s.startsWith('preset:'))
                                 .map((s) => s.substring(7)),
                           })
-                            _input('preset:' + key, key),
+                            _input(
+                              'preset:' + key,
+                              key,
+                              suggest: key == '设备'
+                                  ? SuggestionKind.equipment
+                                  : null,
+                            ),
                           _input(
                             'actual',
                             widget.explore == null
@@ -933,7 +1037,12 @@ class _EntryState extends State<_Entry> {
                           hint: '记录现象、备注或补充说明',
                           lines: widget.noteOnly ? 4 : 2,
                         ),
-                        _attachments(),
+                        _attachments(photos),
+                        if (dropsEnabled)
+                          Text(
+                            '可将照片拖入此窗口。',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         CheckboxListTile(
                           controlAffinity: ListTileControlAffinity.leading,
                           contentPadding: EdgeInsets.zero,
@@ -948,7 +1057,13 @@ class _EntryState extends State<_Entry> {
                           subtitle: Text(
                             time == null
                                 ? '保存时自动记录'
-                                : time.toString().substring(0, 16),
+                                : time.toString().substring(
+                                    0,
+                                    LabPlatform.current.desktop &&
+                                            time.second != 0
+                                        ? 19
+                                        : 16,
+                                  ),
                           ),
                           onTap: _pickTime,
                           trailing: time == null
@@ -959,6 +1074,36 @@ class _EntryState extends State<_Entry> {
                                   onPressed: () => _change(() => _time = null),
                                 ),
                         ),
+                        if (_photoTimes.isNotEmpty || reuseDay != null)
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              if (reuseDay != null)
+                                ActionChip(
+                                  avatar: const Icon(Icons.history, size: 17),
+                                  label: Text(
+                                    '沿用上次日期 · ${reuseDay.toString().substring(0, 10)}',
+                                  ),
+                                  onPressed: () => _pickTime(reuse: reuseDay),
+                                ),
+                              for (final (index, name) in photos.indexed)
+                                if (_photoTimes[name] case final taken?)
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.photo_outlined,
+                                      size: 17,
+                                    ),
+                                    label: Text(
+                                      '采用照片${photos.length > 1 ? " ${index + 1} " : ""}时间 · ${taken.toString().substring(0, 19)}',
+                                      softWrap: true,
+                                    ),
+                                    onPressed: time == taken
+                                        ? null
+                                        : () => _change(() => _time = taken),
+                                  ),
+                            ],
+                          ),
                       ],
                     ),
                   ),

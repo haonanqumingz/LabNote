@@ -41,6 +41,33 @@ class FlowDetail extends StatefulWidget {
 }
 
 String _when(DateTime time) => time.toLocal().toString().substring(0, 16);
+
+({String text, String detail, bool show})? _interval(
+  SampleRoute route,
+  FlowEvent e,
+) {
+  if (!LabPlatform.current.desktop) return null;
+  final previous = route.previousProcess[e.key]?.step;
+  if (previous == null) return null;
+  final start = previous.time.toLocal(), end = e.step.time.toLocal();
+  final duration = end.difference(start);
+  final minutes = duration.inMinutes % 60;
+  final elapsed = duration.inMinutes == 0
+      ? '${duration.inSeconds} 秒'
+      : [
+          if (duration.inHours > 0) '${duration.inHours} 小时',
+          if (minutes > 0) '$minutes 分钟',
+        ].join(' ');
+  final text = '距上次工艺记录 $elapsed';
+  return (
+    text: text,
+    detail: '$text · ${previous.title}（${_when(start)}）',
+    show:
+        !DateUtils.isSameDay(start, end) ||
+        duration > const Duration(hours: 12),
+  );
+}
+
 String _info(LabStep s, {TaskRecipe? recipe, String empty = ''}) {
   final info = [
     if (recipe != null && recipe.name.isNotEmpty) '使用配方 · ${recipe.name}',
@@ -1190,6 +1217,7 @@ class _FlowDetailState extends State<FlowDetail> {
                     e.record.scopeLabel(s),
                   ].where((v) => v.isNotEmpty).join(' · '),
                 ),
+                if (_interval(r, e) case final gap?) Text(gap.detail),
                 if (s.sampleIds.length > 1)
                   const Text('更正或删除共同记录会同时影响这些样品。返工和异常标记只作用于当前样品。'),
                 const Divider(height: 22),
@@ -1437,6 +1465,51 @@ class _FlowDetailState extends State<FlowDetail> {
         LabPlatform.current.desktop &&
         planMenu != null &&
         task?.hasRecipe == true;
+    final gap = _interval(r, e);
+    Widget description = Text(
+      [
+        if (task != null && task.name != s.title) '方案 · ${task.name}',
+        if (task != null && !historical) '已完成',
+        _when(s.time),
+        if (s.sampleIds.length > 1) '共同',
+        if (r.fileCounts[(e.record.id, s.id)] case final count?)
+          '关联 $count 个文件',
+        if (summary.isNotEmpty) summary,
+      ].join(' · '),
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+    );
+    if (gap != null) {
+      description = Tooltip(
+        message: gap.detail,
+        child: gap.show
+            ? Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  description,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      gap.text,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : description,
+      );
+    }
     return _stepTile(
       w,
       inPlan: planMenu != null,
@@ -1476,19 +1549,7 @@ class _FlowDetailState extends State<FlowDetail> {
       ),
       subtitle: InkWell(
         onTap: e.isProcess && !expandable ? () => _correct(e) : null,
-        child: Text(
-          [
-            if (task != null && task.name != s.title) '方案 · ${task.name}',
-            if (task != null && !historical) '已完成',
-            _when(s.time),
-            if (s.sampleIds.length > 1) '共同',
-            if (r.fileCounts[(e.record.id, s.id)] case final count?)
-              '关联 $count 个文件',
-            if (summary.isNotEmpty) summary,
-          ].join(' · '),
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
+        child: description,
       ),
       trailing: r.active.contains(e)
           ? Row(
