@@ -202,11 +202,11 @@ class _CaptureState extends State<_Capture> {
                   items: [
                     const DropdownMenuItem(
                       value: _Mode.create,
-                      child: Text('另存为 Flow'),
+                      child: Text('另存为 流程'),
                     ),
                     const DropdownMenuItem(
                       value: _Mode.version,
-                      child: Text('另存为新版本 Flow'),
+                      child: Text('另存为新版本 流程'),
                     ),
                     DropdownMenuItem(
                       value: _Mode.update,
@@ -317,7 +317,7 @@ class _CaptureState extends State<_Capture> {
                       mode == _Mode.update
                           ? '核对更新'
                           : kind == FlowKind.module
-                          ? '打包存为 Module'
+                          ? '打包存为 模块'
                           : '保存 ${kind.label}',
                     ),
                   ),

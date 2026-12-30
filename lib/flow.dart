@@ -4,6 +4,7 @@ import 'model.dart';
 part 'sample_split.dart';
 part 'flow_addition.dart';
 part 'flow_results.dart';
+part 'process_sheet.dart';
 
 String flowDraftKey(String project, String sampleId, String taskId) =>
     'flow.' + jsonEncode([project, sampleId, taskId, false, false]);
@@ -354,6 +355,8 @@ class FlowPlan {
 // never copies its parameters or attachments to another sample or attempt.
 class FlowRound {
   final List<String> keys;
+  // Exact identities of later executions kept during this selective rework.
+  final List<String>? retained;
   final String reason;
   final DateTime time;
   final String previousStatus, previousStatusNote, generatedStage;
@@ -361,6 +364,7 @@ class FlowRound {
     Iterable<String> entries,
     this.reason,
     this.time, {
+    this.retained,
     this.previousStatus = '进行中',
     this.previousStatusNote = '',
     this.generatedStage = '',
@@ -376,14 +380,19 @@ class FlowRound {
     'reason': reason,
     'time': time.toUtc().toIso8601String(),
   };
-  factory FlowRound.fromJson(Map<String, dynamic> j) => FlowRound(
-    List<String>.from(j['keys']),
-    j['reason'],
-    DateTime.parse(j['time']).toLocal(),
-    previousStatus: j['previousStatus'] ?? '进行中',
-    previousStatusNote: j['previousStatusNote'] ?? '',
-    generatedStage: j['generatedStage'] ?? '',
-  );
+  factory FlowRound.fromJson(Map<String, dynamic> j, {Map? retainedByStart}) =>
+      FlowRound(
+        List<String>.from(j['keys']),
+        j['reason'],
+        DateTime.parse(j['time']).toLocal(),
+        retained: switch (retainedByStart?[j['keys'].first]) {
+          final List kept => List<String>.unmodifiable(kept),
+          _ => null,
+        },
+        previousStatus: j['previousStatus'] ?? '进行中',
+        previousStatusNote: j['previousStatusNote'] ?? '',
+        generatedStage: j['generatedStage'] ?? '',
+      );
 }
 
 class FlowLink {
@@ -476,6 +485,7 @@ class FlowState {
   }) : skipped = Map.unmodifiable(skipped),
        pinnedKeys = Set.unmodifiable(pinnedKeys);
   FlowState edit({
+    Map<String, dynamic>? extra,
     FlowPlan? plan,
     bool clearPlan = false,
     String? status,
@@ -487,7 +497,7 @@ class FlowState {
     Map<String, bool>? issues,
   }) => FlowState(
     split: split,
-    extra: extra,
+    extra: extra ?? this.extra,
     skipped: skipped ?? this.skipped,
     pinnedKeys: pinnedKeys ?? this.pinnedKeys,
     statusNote: statusNote ?? this.statusNote,
@@ -529,6 +539,7 @@ class FlowState {
           r.keys.map(key),
           r.reason,
           r.time,
+          retained: r.retained?.where(links.containsKey).map(key).toList(),
           previousStatus: r.previousStatus,
           previousStatusNote: r.previousStatusNote,
           generatedStage: r.generatedStage,
@@ -561,6 +572,12 @@ class FlowState {
                   {...all[i], 'keys': plannedKeys(round).toList()},
             ],
       if (detached) 'roundHistory': all,
+      // v2.3.0 preserves unknown FlowState fields but rebuilds each FlowRound.
+      if (rounds.any((r) => r.retained != null))
+        'retainedByStart': {
+          for (final r in rounds)
+            if (r.retained != null) r.start: r.retained,
+        },
       'links': links.map((k, v) => MapEntry(k, v.toJson())),
       'issues': issues,
     };
@@ -579,6 +596,7 @@ class FlowState {
       'pinnedKeys',
       'rounds',
       'roundHistory',
+      'retainedByStart',
       'links',
       'issues',
     }),
@@ -592,7 +610,7 @@ class FlowState {
     status: j['status'],
     rounds: List.unmodifiable([
       for (final item in (j['roundHistory'] ?? j['rounds']) as List)
-        FlowRound.fromJson(item),
+        FlowRound.fromJson(item, retainedByStart: j['retainedByStart']),
     ]),
     links: Map.unmodifiable({
       for (final e in (j['links'] as Map).entries)
@@ -719,6 +737,7 @@ class SampleRoute {
   bool issue(FlowEvent e) =>
       state.issues[e.key] ??
       (e.step.fields['异常'] == '待处理' || state.history[e.key]?.start == e.key);
+  late final sheet = ProcessSheet(this);
   late final byKey = {for (final e in events) e.key: e};
   // Events are already ordered by actual time. A rework or a removed
   // plan step still happened on this sample. Notes and timers did not.
@@ -1142,7 +1161,7 @@ class FlowWorkspace {
       throw StateError('请核对本项目中的样品。');
     }
     if (item.kind != FlowKind.module && item.kind != FlowKind.step) {
-      throw StateError('请从库中选择 Module 或 Step。');
+      throw StateError('请从库中选择模块或步骤。');
     }
     if (store.dataVersion != version || data.archived) {
       throw StateError('数据已变化或项目已归档，请重新选择。');
@@ -1173,11 +1192,21 @@ class FlowWorkspace {
     await _write(changed: changes);
   }
 
-  Future<void> flag(String id, FlowEvent event, bool value) {
+  Future<void> flag(String id, FlowEvent event, bool value, {String? reason}) {
     final r = route(id);
     return _write(
       changed: {
-        id: r.state.edit(issues: {...r.state.issues, event.key: value}),
+        id: r.state.edit(
+          issues: {...r.state.issues, event.key: value},
+          links: {
+            ...r.state.links,
+            event.key: FlowLink.fromJson({
+              ...event.link.toJson(),
+              if (value) 'reportedIssue': true,
+              if (reason != null) 'issueReason': reason.trim(),
+            }),
+          },
+        ),
       },
     );
   }
@@ -1292,9 +1321,13 @@ class FlowWorkspace {
       if (execution && matched == null) {
         throw StateError('所选样品没有唯一匹配的待记录步骤，请重新核对。');
       }
+      final pending = matched == null ? '' : r.sheet.pendingReason(matched.id);
       final links = {...r.state.links};
       for (final s in entries.where((s) => s.sampleIds.contains(key))) {
         links[s.id] = FlowLink(
+          extra: pending.isNotEmpty && s == first
+              ? {'issueReason': pending, 'reportedIssue': true}
+              : const {},
           task: matched?.id ?? '',
           recipe: execution && s == first ? task.recipe : null,
           stage: stage,
@@ -1302,7 +1335,21 @@ class FlowWorkspace {
           repair: repair,
         );
       }
-      changed[key] = r.state.edit(links: links);
+      changed[key] = r.state.edit(
+        links: links,
+        issues: pending.isEmpty ? null : {...r.state.issues, first.id: true},
+        extra: pending.isEmpty
+            ? null
+            : {
+                ...r.state.extra,
+                'pendingIssues': {
+                  for (final t in r.plan!.tasks)
+                    if (t.id != matched!.id &&
+                        r.sheet.pendingReason(t.id).isNotEmpty)
+                      t.id: r.sheet.pendingReason(t.id),
+                },
+              },
+      );
     }
     await _write(changed: changed, append: entries);
   }
@@ -1349,6 +1396,10 @@ class FlowWorkspace {
       affected.map((e) => e.key),
       reason.trim(),
       DateTime.now(),
+      retained: [
+        for (final e in candidates)
+          if (!affected.contains(e)) e.key,
+      ],
       previousStatus: r.status,
       previousStatusNote: r.state.statusNote,
       generatedStage: generatedStage,

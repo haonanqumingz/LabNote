@@ -152,7 +152,8 @@ void main() {
       });
       testWidgets('取消勾选后只保留本片备注，现场随记不推进进度', (t) async {
         await mount(t, detail());
-        await pressNav(t, find.byKey(ValueKey(('record-task', second.id))));
+        await pressNav(t, find.text('更多'));
+        await pressNav(t, find.text('随记'));
         Future<void> tap(String label) => pressNav(t, find.text(label));
         await tap('全选');
         await tap('单片备注（选填）');
@@ -163,7 +164,7 @@ void main() {
           await t.pumpAndSettle();
         }
         await tap('仅当前样品');
-        await tap('改存为随记');
+        await tap('保存记录');
         expect(r().events.single.step.sampleNotes, {a.id: '观察 S01'});
         expect(r().doneCount, 0);
         expect(w().route(b.id).events, isEmpty);
@@ -228,32 +229,32 @@ void main() {
           expect(find.text('录音'), findsOneWidget);
           expect(find.text('拍照'), findsOneWidget);
         }
+        await tap('适用样品 · 1 片');
         await tap('全选');
         await input('note', '同炉');
         await tap('单片备注（选填）');
         await input('sample-note:${a.id}', '炉口');
         await input('sample-note:${b.id}', '炉尾');
-        await tap('保留草稿');
         await open();
-        await tap('保存记录');
+        expect(store.drafts, hasLength(1));
+        await open();
+        await tap('完成');
         final step = r().events.single.step;
         expect(step.note, '同炉');
         expect(step.sampleNotes, {a.id: '炉口', b.id: '炉尾'});
         expect(find.textContaining('炉尾'), findsNothing);
         await pressNav(t, find.byKey(ValueKey(('sample-menu', first.id))));
-        for (final name in ['处理已做记录', '更正记录', '补做一次（累加）', '从这步返工', '调整计划']) {
+        for (final name in ['再做一次', '标记异常', '删除', '存回 Flow 库']) {
           expect(find.text(name), findsOneWidget);
         }
+        await tap('再做一次');
         await tap('补做一次（累加）');
         await input('note', '追加一次');
         await tap('保存补做');
         expect(r().events.last.link.additive, isTrue);
         expect(w().route(b.id).events, hasLength(1));
-        if (platform.desktop) {
-          await pressNav(t, find.byKey(ValueKey(('step-record', first.id))));
-        } else {
-          await tap('1.1 · 退火');
-        }
+        await open();
+        await tap('原工艺及累计值');
         await tap('编辑本片备注');
         await t.enterText(find.byType(TextField).last, '修改入口');
         await tap('保存备注');
@@ -265,8 +266,10 @@ void main() {
         await pressNav(t, find.text('跳过此步'));
         await pressNav(t, find.text('确认跳过'));
         expect(r().state.skipped, contains(second.id));
+        await pressNav(t, find.byKey(ValueKey(('sample-menu', second.id))));
         await pressNav(t, find.text('恢复待做'));
         expect(r().state.skipped, isEmpty);
+        await pressNav(t, find.byKey(ValueKey(('record-task', second.id))));
         await pressNav(t, find.byKey(ValueKey(('finish-task', second.id))));
         expect(r().doneCount, 1);
         expect(w().route(b.id).doneCount, 0);
@@ -275,7 +278,7 @@ void main() {
         await shared();
         await w().pinResult(a.id, r().events.single.key, '阈值 (V)', true);
         await mount(t, FlowLibraryPage(store));
-        await pressNav(t, find.text('Recipe'));
+        await pressNav(t, find.text('配方'));
         await pressNav(t, find.byTooltip('管理 标准退火'));
         await pressNav(t, find.text('使用过的样品'));
         expect(find.text('当前关键结果 · 阈值 (V) 1.5'), findsOneWidget);

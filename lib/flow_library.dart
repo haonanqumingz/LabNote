@@ -1,10 +1,10 @@
 part of 'model.dart';
 
 enum FlowKind {
-  flow('Flow', '整套流程'),
-  module('Module', '工艺模块'),
-  step('Step', '工艺步骤'),
-  recipe('Recipe', '工艺配方');
+  flow('流程', '整套流程'),
+  module('模块', '工艺模块'),
+  step('步骤', '工艺步骤'),
+  recipe('配方', '工艺配方');
 
   const FlowKind(this.label, this.description);
   final String label, description;
@@ -195,9 +195,12 @@ extension FlowLibrary on LabStore {
     return [for (final k in all.keys.toList()..sort()) all[k]!.toJson()];
   }
 
-  void _checkLibraryItem(FlowItem item) {
+  void _checkLibraryItem(
+    FlowItem item, [
+    Map<String, FlowItem> pending = const {},
+  ]) {
     for (final id in item.children) {
-      if (libraryItem(id)?.kind != item.kind.child)
+      if ((pending[id] ?? libraryItem(id))?.kind != item.kind.child)
         throw FormatException(
           '「${item.name}」引用的${item.kind.child!.description}已删除，请编辑后重新选择。',
         );
@@ -328,7 +331,11 @@ extension FlowLibrary on LabStore {
     return source._revise(id: _id(), name: name);
   }
 
-  FlowItem saveLibraryItem(FlowItem item, {FlowItem? previous}) {
+  FlowItem saveLibraryItem(
+    FlowItem item, {
+    FlowItem? previous,
+    Iterable<FlowItem> created = const [],
+  }) {
     final old = _library[item.id];
     if (old?.revision != previous?.revision ||
         old?.kind != previous?.kind ||
@@ -339,12 +346,28 @@ extension FlowLibrary on LabStore {
     if (LabPlatform.current.desktop && item.name != old?.name) {
       _checkLibraryName(item.kind, item.name);
     }
-    _checkLibraryItem(item);
+    final pending = <String, FlowItem>{};
+    final names = <(FlowKind, String)>{(item.kind, item.name)};
+    for (final child in created) {
+      if (child.deleted ||
+          child.id == item.id ||
+          _library.containsKey(child.id) ||
+          pending.containsKey(child.id) ||
+          !names.add((child.kind, child.name))) {
+        throw const FormatException('请检查新条目的名称和引用。');
+      }
+      _checkLibraryName(child.kind, child.name);
+      pending[child.id] = child;
+    }
+    pending[item.id] = item;
+    for (final entry in pending.values) {
+      _checkLibraryItem(entry, pending);
+    }
     final saved = item._revise(
       extra: old?.extra,
       parents: old == null ? [] : [...old.ancestors, old.revision],
     );
-    _commit([], local: true, libraryChanges: {saved.id: saved});
+    _commit([], local: true, libraryChanges: {...pending, saved.id: saved});
     return saved;
   }
 

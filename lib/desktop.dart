@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'quick_search.dart';
 
 import 'actions.dart';
 import 'backup_page.dart';
@@ -117,10 +119,36 @@ class _DesktopShellState extends State<DesktopShell> {
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_shortcut);
     _lastOpenId = store.current?.id;
     if (widget.guideOnLaunch) {
       offerIntroduction(context, store, desktop: true, onNew: () => _projects(create: true));
     }
+  }
+
+  bool _searching = false;
+  Future<void> _search() async {
+    if (_searching) return;
+    _searching = true;
+    try {
+      await quickSearch(context, store);
+    } finally {
+      _searching = false;
+    }
+  }
+
+  bool _shortcut(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.keyK ||
+        !HardwareKeyboard.instance.isControlPressed) return false;
+    _search();
+    return true;
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_shortcut);
+    super.dispose();
   }
 
   @override
@@ -384,6 +412,12 @@ class _DesktopShellState extends State<DesktopShell> {
                           child: Text('实验记录本', style: _small, overflow: TextOverflow.ellipsis),
                         ),
                       ],
+                      if (!compact)
+                        TextButton.icon(
+                          onPressed: _search,
+                          icon: const Icon(Icons.search, size: 18),
+                          label: const Text('搜索  Ctrl+K'),
+                        ),
                       if (!drawer)
                         TextButton.icon(
                           onPressed: () => checkForUpdates(context),

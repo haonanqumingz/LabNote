@@ -40,6 +40,17 @@ FlowDetail? _continuation(LabStore store, String key, String raw) {
     final w = FlowWorkspace(store, project);
     final r = w.route(id);
     final addition = task?.startsWith(additionDraftPrefix) == true;
+    final editing = task?.startsWith('actual:') == true;
+    if (editing) {
+      final event = r.byKey[task!.substring(7)];
+      if (event == null ||
+          w.data.archived ||
+          event.step.inherited ||
+          event.step.sampleIds.length != 1 ||
+          !r.current.containsKey(event.link.task) ||
+          r.sheet.attempts[event.link.task]?.last.key != event.key)
+        return null;
+    }
     if (addition) {
       final root = r.byKey[task!.substring(additionDraftPrefix.length)];
       if ((!LabPlatform.current.desktop &&
@@ -50,8 +61,11 @@ FlowDetail? _continuation(LabStore store, String key, String raw) {
         return null;
     }
     if (!w.samples.any((s) => s.id == id) ||
-        (task != null && !addition && r.pendingTask(task) == null) ||
-        (values[3] != true && r.status != '进行中'))
+        (task != null &&
+            !addition &&
+            !editing &&
+            r.pendingTask(task) == null) ||
+        (!editing && values[3] != true && r.status != '进行中'))
       return null;
     return FlowDetail(
       store: store,

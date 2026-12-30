@@ -1,3 +1,5 @@
+import 'sample_cover.dart';
+import 'sheet_order.dart';
 import 'package:flutter/material.dart';
 import 'actions.dart' show editStep;
 import 'flow.dart';
@@ -17,17 +19,7 @@ import 'sample_template_dialog.dart';
 import 'step_files.dart';
 import 'trash.dart' show deleteStep;
 
-enum _PlanAction {
-  edit,
-  before,
-  after,
-  addRecipe,
-  skip,
-  remove,
-  supplement,
-  correct,
-  redo,
-}
+enum _PlanAction { edit, skip, remove, redo, mark, capture }
 
 class FlowDetail extends StatefulWidget {
   const FlowDetail({
@@ -95,165 +87,112 @@ String _info(LabStep s, String id, {TaskRecipe? recipe, String empty = ''}) {
   return info.isEmpty ? empty : info;
 }
 
-enum _ReworkScope { only, all, custom }
-
 Future<({Set<String> keys, String reason})?> _chooseRework(
   BuildContext context,
   String sample,
-  FlowPlan? plan,
+  List<FlowStage> modules,
   List<FlowEvent> rows,
-  FlowStage? stage,
-) {
+  FlowStage? stage, {
+  bool allowSupplement = false,
+}) {
   final first = rows.first;
   final positions = {
-    for (final (i, s) in (plan?.stages ?? const <FlowStage>[]).indexed)
+    for (final (i, s) in modules.indexed)
       for (final (j, t) in s.tasks.indexed)
         t.id: (number: '${i + 1}.${j + 1}', stage: s),
   };
-  final initial = {
+  final group = stage ?? positions[first.link.task]?.stage;
+  final selected = {
     first.key,
-    if (stage != null)
-      for (final e in rows)
-        if (positions[e.link.task]?.stage == stage) e.key,
+    for (final e in rows)
+      if (group != null && positions[e.link.task]?.stage == group) e.key,
   };
-  var scope = _ReworkScope.only;
-  var selected = {...initial};
   var reason = '';
-  final compact = MediaQuery.sizeOf(context).width < 620;
   return showDialog<({Set<String> keys, String reason})>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (context, change) {
-        final colors = Theme.of(context).colorScheme;
-        final visible = scope == _ReworkScope.only
-            ? rows.where((e) => initial.contains(e.key))
-            : rows;
-        return AlertDialog(
-          scrollable: true,
-          insetPadding: EdgeInsets.all(compact ? 12 : 32),
-          titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 4,
-          ),
-          title: Text(
-            stage == null ? '返工 · ${first.step.title}' : '整段返工 · ${stage.name}',
-          ),
-          content: SizedBox(
-            width: 480,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('只调整样品「$sample」。原始记录和附件保留，未选步骤的进度不变。'),
-                if (rows.length > 1)
-                  RadioGroup<_ReworkScope>(
-                    groupValue: scope,
-                    onChanged: (value) {
-                      if (value == null) return;
-                      change(() {
-                        scope = value;
-                        if (scope == _ReworkScope.only) selected = {...initial};
-                        if (scope == _ReworkScope.all) {
-                          selected = {for (final e in rows) e.key};
-                        }
-                      });
-                    },
-                    child: Column(
-                      children: [
-                        for (final (mode, label) in [
-                          (
-                            _ReworkScope.only,
-                            stage == null ? '仅返工当前步骤' : '仅返工本阶段',
-                          ),
-                          if (initial.length < rows.length)
-                            (
-                              _ReworkScope.all,
-                              stage == null ? '从当前步骤开始全部返工' : '从本阶段开始全部返工',
-                            ),
-                          (_ReworkScope.custom, '自定义返工范围'),
-                        ])
-                          RadioListTile<_ReworkScope>(
-                            value: mode,
-                            title: Text(label),
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                          ),
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const ValueKey('rework-reason'),
-                  decoration: const InputDecoration(
-                    labelText: '原因或观察（选填）',
-                    hintText: '例如显影后发现图形不完整',
-                  ),
-                  minLines: 1,
-                  maxLines: 3,
-                  onChanged: (value) => reason = value,
+      builder: (context, change) => AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
+        title: Text('再做一次 · ${first.step.title}'),
+        content: SizedBox(
+          width: 470,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (allowSupplement)
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      Navigator.pop(c, (keys: <String>{}, reason: '')),
+                  icon: const Icon(Icons.add),
+                  label: const Text('补做一次（累加）'),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  first.link.task.isEmpty ? '按实际时间列出已做工艺' : '按方案顺序列出已做工艺',
-                  style: Theme.of(context).textTheme.labelMedium,
+              const SizedBox(height: 8),
+              Text('返工 · $sample\n勾选要重做的步骤，原记录按轮次保留。未勾选的步骤沿用原结果。'),
+              if (rows.length > 1)
+                Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: () => change(() {
+                        selected
+                          ..clear()
+                          ..add(first.key);
+                      }),
+                      child: const Text('仅当前步骤'),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          change(() => selected.addAll(rows.map((e) => e.key))),
+                      child: const Text('全选后续'),
+                    ),
+                  ],
                 ),
-                for (final e in visible)
-                  CheckboxListTile(
-                    key: ValueKey(('rework', e.key)),
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    value: selected.contains(e.key),
-                    onChanged: e == first
-                        ? null
-                        : (checked) => change(() {
-                            scope = _ReworkScope.custom;
-                            if (checked == true) {
-                              selected.add(e.key);
-                            } else {
-                              selected.remove(e.key);
-                            }
-                          }),
-                    title: Text(
-                      [
-                        if (positions[e.link.task] case final p?) p.number,
-                        e.step.title,
-                      ].join('　'),
-                      style: TextStyle(
-                        color: colors.onSurface,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    subtitle: Text(
-                      [
-                        if (e == first) '返工起点',
-                        positions[e.link.task]?.stage.name ?? '方案外',
-                        _when(e.step.time),
-                      ].join(' · '),
-                    ),
+              for (final e in rows)
+                CheckboxListTile(
+                  key: ValueKey(('rework', e.key)),
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    [
+                      if (positions[e.link.task] case final p?) p.number,
+                      e.step.title,
+                    ].join('　'),
                   ),
-              ],
-            ),
+                  subtitle: Text(
+                    '${e == first ? '返工起点' : positions[e.link.task]?.stage.name ?? '流程外'} · ${_when(e.step.time)}',
+                  ),
+                  value: selected.contains(e.key),
+                  onChanged: e == first
+                      ? null
+                      : (v) => change(() {
+                          if (v == true) {
+                            selected.add(e.key);
+                          } else {
+                            selected.remove(e.key);
+                          }
+                        }),
+                ),
+              TextField(
+                key: const ValueKey('rework-reason'),
+                decoration: const InputDecoration(labelText: '原因或观察（选填）'),
+                onChanged: (v) => reason = v,
+              ),
+            ],
           ),
-          actionsPadding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-          actions: [
-            Text(
-              '已选 ${selected.length} 步',
-              style: TextStyle(color: colors.primary),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.pop(c, (keys: selected, reason: reason)),
-              child: const Text('确认返工'),
-            ),
-          ],
-        );
-      },
+        ),
+        actions: [
+          Text('已选 ${selected.length} 步'),
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, (keys: selected, reason: reason)),
+            child: const Text('确认返工'),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -261,11 +200,40 @@ Future<({Set<String> keys, String reason})?> _chooseRework(
 class _FlowDetailState extends State<FlowDetail> {
   String get id => widget.sampleId;
   LabStore get store => widget.store;
-  late int tab = widget.showIssues ? 3 : 0;
+  int tab = 0;
 
   @override
   void initState() {
     super.initState();
+    if (widget.draftKey != null && widget.resumeTask != null) {
+      final r = FlowWorkspace(store, widget.project).route(id);
+      final task = widget.resumeTask!;
+      final key = task.startsWith('actual:')
+          ? r.byKey[task.substring(7)]?.link.task
+          : r.pendingTask(task)?.id;
+      if (key != null && r.plan?.tasks.any((t) => t.id == key) == true) {
+        expanded[r.plan!.stageOf(key).id] = true;
+        _inline = _insertedTaskId = key;
+        _scrollToTarget();
+        return;
+      }
+    }
+    if (widget.draftKey == null) {
+      final route = FlowWorkspace(store, widget.project).route(id);
+      final target = widget.showIssues
+          ? route.plan?.tasks
+                .where((t) => route.sheet.abnormal(t.id))
+                .firstOrNull
+          : route.next;
+      if (target != null) {
+        expanded[route.plan!.stageOf(target.id).id] = true;
+        _insertedTaskId = target.id;
+        if (widget.startEntry || widget.showIssues) _inline = target.id;
+        _scrollToTarget();
+      }
+      if (widget.showIssues && target == null) tab = 2;
+      if (target != null || !widget.startEntry) return;
+    }
     if (widget.startEntry)
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -302,7 +270,7 @@ class _FlowDetailState extends State<FlowDetail> {
   final _insertedRow = GlobalKey();
   String? _insertedTaskId;
   String? _inline;
-  bool _completing = false;
+
   @override
   void dispose() {
     scrolling.dispose();
@@ -407,151 +375,177 @@ class _FlowDetailState extends State<FlowDetail> {
         tab = 2;
       else {
         tab = 0;
-        if (task != null) expanded[r.plan!.stageOf(task.id).id] = true;
       }
     });
     if (scrolling.hasClients && (tab != 0 || task == null)) scrolling.jumpTo(0);
   });
 
-  Future<void> _edit(FlowWorkspace w, [FlowTask? selected]) => _guard(() async {
+  Future<void> _order(FlowWorkspace w, [FlowStage? stage]) => _guard(() async {
     final r = w.route(id);
-    final plan = await editFlowPlan(
+    final names = stage == null
+        ? {for (final s in r.sheet.modules) s.id: s.name}
+        : {for (final t in stage.tasks) t.id: t.name};
+    if (names.length < 2)
+      throw FormatException(stage == null ? '至少需要两个模块。' : '本模块至少需要两个步骤。');
+    final order = await orderSheetItems(
       context,
-      store,
-      initial: r.plan,
-      locked: r.locked,
-      selectedTask: selected?.id,
+      title: stage == null ? '调整模块顺序' : '调整步骤顺序 · ${stage.name}',
+      names: names,
+      modules: stage == null,
     );
-    if (plan == null) return;
-    await w.customize(id, plan);
+    if (order == null || !mounted) return;
+    await w.reorderSheet(id, order, moduleId: stage?.id);
     if (mounted)
       setState(() {
         tab = 0;
-        expanded.clear();
+        if (stage != null) expanded[stage.id] = true;
       });
   });
 
-  Future<void> _complete(FlowWorkspace w, FlowTask task) => _guard(() async {
-    if (_completing) return;
-    if (store.readDraft(flowDraftKey(w.project, id, task.id)) != null) {
-      await _compose(w, task: task);
-      return;
-    }
-    _completing = true;
-    try {
-      await w.append(id, [
-        LabStep(
-          kind: 'process',
-          title: task.name,
-          sampleIds: [id],
-          fields: task.preset,
+  Future<void> _newModule(FlowWorkspace w) => _guard(() async {
+    final stages = w.route(id).sheet.modules;
+    var pos = stages.length;
+    var name = '';
+    FlowStage? library;
+    late FlowStage inserted;
+    final ok = await showProjectForm(
+      context,
+      title: '添加模块',
+      submit: '确认添加',
+      fields: (change) => [
+        if (stages.isNotEmpty)
+          DropdownButtonFormField<int>(
+            initialValue: pos,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: '插入位置'),
+            menuMaxHeight: 360,
+            items: [
+              const DropdownMenuItem(value: 0, child: Text('放在最前面')),
+              for (final (i, s) in stages.indexed)
+                DropdownMenuItem(
+                  value: i + 1,
+                  child: Text(
+                    '在 ${i + 1} ${s.name} 后',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (v) {
+              if (v != null) change(() => pos = v);
+            },
+          ),
+        TextFormField(
+          key: ValueKey(library?.id),
+          initialValue: name,
+          decoration: const InputDecoration(labelText: '模块名称'),
+          onChanged: (v) => name = v.trim(),
         ),
-      ], task: task);
-    } finally {
-      _completing = false;
-    }
-  });
-
-  Future<FlowPlan?> _libraryPlan(FlowItem item) async {
-    String? recipe;
-    if (item.kind == FlowKind.step && item.children.length > 1) {
-      recipe = await showDialog<String>(
-        context: context,
-        builder: (c) => SimpleDialog(
-          title: const Text('选择本次配方'),
+        if (library != null)
+          Text(library!.tasks.map((t) => t.name).join(' → '))
+        else
+          const Text('创建空模块后，展开模块添加步骤。'),
+        Wrap(
           children: [
-            for (final key in item.children)
-              ListTile(
-                title: Text(store.libraryItem(key)?.name ?? '已删除'),
-                subtitle: Text(store.libraryItem(key)?.equipment ?? ''),
-                onTap: () => Navigator.pop(c, key),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.library_books_outlined),
+              label: const Text('从库里选模块'),
+              onPressed: () async {
+                final items = await chooseLibraryItems(
+                  context,
+                  store,
+                  FlowKind.module,
+                  allowNew: false,
+                );
+                if (items == null || items.isEmpty || !mounted) return;
+                final picked = store.libraryPlan(items.single).stages.single;
+                change(() {
+                  library = picked;
+                  name = picked.name;
+                });
+              },
+            ),
+            if (library != null)
+              TextButton(
+                onPressed: () => change(() {
+                  library = null;
+                  name = '';
+                }),
+                child: const Text('改为空模块'),
               ),
           ],
         ),
-      );
-      if (recipe == null || !mounted) return null;
-    }
-    return store.libraryPlan(item, recipeId: recipe);
-  }
-
-  Future<void> _module(
-    FlowWorkspace w,
-    FlowStage anchor,
-    int index, {
-    bool? after,
-  }) async {
-    final r = w.route(id), plan = r.plan!;
-    final stages = [...plan.stages];
-    final label = w.samples.firstWhere((s) => s.id == id).label;
-    var stage = anchor;
-    if (after != null) {
-      final parts = await chooseLibraryItems(
-        context,
-        store,
-        FlowKind.module,
-        sampleOnly: true,
-      );
-      if (parts == null || !mounted) return;
-      stage = parts.isEmpty
-          ? FlowStage(
-              name: '',
-              tasks: [FlowTask(name: '')],
-            )
-          : store.libraryPlan(parts.single).stages.single;
-    }
-    final changed = await editFlowPlan(
-      context,
-      store,
-      initial: FlowPlan(name: plan.name, stages: [stage]),
-      locked: {
-        for (final t in stage.tasks)
-          if (r.locked.contains(t.id) ||
-              store.readDraft(flowDraftKey(w.project, id, t.id)) != null)
-            t.id,
+      ],
+      save: () async {
+        inserted = FlowStage(name: name, tasks: library?.tasks ?? const []);
+        await w.insertModule(id, pos, inserted);
       },
-      moduleContext: (
-        number: after == true ? index + 1 : index,
-        label: after == null
-            ? '$label · 编辑 $index ${anchor.name}'
-            : '$label · 在 $index「${anchor.name}」${after ? "后" : "前"}插入',
-      ),
     );
-    if (changed == null || !mounted) return;
-    final edited = changed.stages.single;
-    if (after == null) {
-      stages[index - 1] = edited;
-    } else {
-      stages.insert(after ? index : index - 1, edited);
+    if (ok && mounted) {
+      setState(() {
+        tab = 0;
+        expanded[inserted.id] = true;
+        _focusModule = inserted.id;
+      });
+      _scrollToTarget();
     }
-    await w.customize(id, FlowPlan(name: plan.name, stages: stages));
-    if (!mounted) return;
-    // Inserting a new "next" step should not collapse the user's current module.
-    if (after != null &&
-        (anchor.tasks.contains(r.next) || plan.stages.length == 1)) {
-      expanded.putIfAbsent(anchor.id, () => true);
-    }
-    _revealStep(edited, edited.tasks.first);
+  });
+
+  Future<void> _renameModule(FlowWorkspace w, FlowStage stage) async {
+    var name = stage.name;
+    await showProjectForm(
+      context,
+      title: '编辑模块',
+      submit: '保存',
+      fields: (_) => [
+        TextFormField(
+          initialValue: name,
+          decoration: const InputDecoration(labelText: '模块名称'),
+          onChanged: (v) => name = v.trim(),
+        ),
+      ],
+      save: () async {
+        if (stage.tasks.isEmpty)
+          return w.editEmptyModule(id, stage.id, name: name);
+        final plan = w.route(id).plan!;
+        await w.customize(
+          id,
+          plan.withStages([
+            for (final s in plan.stages)
+              s.id == stage.id
+                  ? FlowStage(id: s.id, name: name, tasks: s.tasks)
+                  : s,
+          ]),
+        );
+      },
+    );
   }
 
-  Future<void> _insertStep(
-    FlowWorkspace w,
-    FlowStage stage,
-    int index,
-    int position,
-  ) async {
-    final parts = await chooseLibraryItems(
+  Future<void> _mark(FlowWorkspace w, FlowTask task, FlowEvent? event) async {
+    var reason = event == null
+        ? w.route(id).sheet.pendingReason(task.id)
+        : event.link.extra['issueReason'] as String? ?? '';
+    await showProjectForm(
       context,
-      store,
-      FlowKind.step,
-      sampleOnly: true,
+      title: '标记异常 · ${task.name}',
+      submit: '标记异常',
+      fields: (_) => [
+        TextFormField(
+          initialValue: reason,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: '异常原因'),
+          onChanged: (v) => reason = v.trim(),
+        ),
+        const Text('只标记当前样品，后续步骤保持原样。'),
+      ],
+      save: () async {
+        if (reason.isEmpty) throw const FormatException('请写明异常原因。');
+        if (event == null) {
+          await w.markPending(id, task.id, reason);
+        } else {
+          await w.flag(id, event, true, reason: reason);
+        }
+      },
     );
-    if (parts == null || !mounted) return;
-    FlowTask? task;
-    if (parts.isNotEmpty) {
-      task = (await _libraryPlan(parts.single))?.tasks.single;
-      if (task == null || !mounted) return;
-    }
-    await _addTask(w, stage, index, selected: task, at: position);
   }
 
   Future<void> _setRecipe(FlowWorkspace w, FlowTask updated) {
@@ -618,8 +612,8 @@ class _FlowDetailState extends State<FlowDetail> {
       ],
       save: () => _setRecipe(w, task.insertRecipe(recipe, before: before)),
     );
-    if (added && mounted && LabPlatform.current.desktop) {
-      _showRecipes(task.id);
+    if (added && mounted) {
+      setState(() => _expandedRecipes.putIfAbsent(task.id, GlobalKey.new));
     }
   }
 
@@ -631,8 +625,8 @@ class _FlowDetailState extends State<FlowDetail> {
       icon: const Icon(Icons.more_horiz, size: 19),
       padding: EdgeInsets.zero,
       itemBuilder: (_) => const [
-        PopupMenuItem(value: _PlanAction.edit, child: Text('编辑 Recipe')),
-        PopupMenuItem(value: _PlanAction.remove, child: Text('删除 Recipe')),
+        PopupMenuItem(value: _PlanAction.edit, child: Text('编辑配方')),
+        PopupMenuItem(value: _PlanAction.remove, child: Text('删除配方')),
       ],
       onSelected: (action) => _guard(() async {
         if (action == _PlanAction.edit) {
@@ -650,8 +644,8 @@ class _FlowDetailState extends State<FlowDetail> {
         final updated = task.removeRecipeAt(index);
         await showProjectForm(
           context,
-          title: '删除 Recipe「${recipe.label}」？',
-          submit: '确认删除 Recipe',
+          title: '删除配方「${recipe.label}」？',
+          submit: '确认删除配方',
           fields: (_) => [
             Text('仅从本片的「${task.name}」中删除这套配方。步骤、实测记录和 Flow 库都保留。'),
             if (recipe.description.isNotEmpty) Text(recipe.description),
@@ -673,7 +667,7 @@ class _FlowDetailState extends State<FlowDetail> {
     FlowTask? task,
   ) async {
     final route = w.route(id);
-    final kind = task == null ? 'Module' : 'Step';
+    final kind = task == null ? '模块' : '步骤';
     final tasks = task == null ? stage.tasks : [task];
     final hasHistory = tasks.any((t) => route.locked.contains(t.id));
     final blocksUndo =
@@ -688,13 +682,14 @@ class _FlowDetailState extends State<FlowDetail> {
       fields: (_) => [
         if (task == null)
           Text('将从本片计划移除 ${tasks.length} 步，包括已完成的 ${route.count(stage)} 步。'),
-        if (task != null && stage.tasks.length == 1)
-          Text('这是「${stage.name}」中最后一步，空模块会一并移除。'),
+        Text('这是「${stage.name}」中最后一步，空模块会一并移除。'),
         if (hasHistory) const Text('移除后不再计入进度。已有记录、附件和返工历史保留在时间线，导出时可选「完整履历」。'),
         if (blocksUndo) const Text('涉及最近一次返工。删除后将无法撤销该轮返工。'),
         const Text('只修改这片样品，其他样品、项目方案和 Flow 库保持原样。'),
       ],
-      save: () => task != null && !hasHistory
+      save: () => stage.tasks.isEmpty
+          ? w.editEmptyModule(id, stage.id)
+          : task != null && !hasHistory
           ? w.removePending(id, task.id)
           : w.removeFromPlan(id, stage.id, taskId: task?.id),
     );
@@ -715,287 +710,82 @@ class _FlowDetailState extends State<FlowDetail> {
     int index, [
     FlowTask? task,
   ]) {
-    final module = task == null;
-    final route = w.route(id);
-    final execution = tab == 0 ? route.current[task?.id] : null;
-    PopupMenuItem<_PlanAction> heading(String label) => PopupMenuItem(
-      enabled: false,
-      height: 32,
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-          color: Theme.of(context).colorScheme.primary,
-        ),
-      ),
-    );
+    final r = w.route(id);
+    final execution = r.current[task?.id];
+    final latest = task == null || execution == null
+        ? null
+        : r.sheet.attempts[task.id]?.last ?? execution;
     return PopupMenuButton<_PlanAction>(
       key: ValueKey(('sample-menu', task?.id ?? stage.id)),
-      tooltip: '调整本片${module ? "阶段" : "步骤"}：${task?.name ?? stage.name}',
+      tooltip: '调整本片${task == null ? "模块" : "步骤"}：${task?.name ?? stage.name}',
       icon: const Icon(Icons.more_vert),
+      padding: EdgeInsets.zero,
       onSelected: (value) => _guard(() async {
-        if (value == _PlanAction.correct && execution != null) {
-          await _correct(execution);
-        } else if (value == _PlanAction.redo && execution != null) {
-          await _redo(w, execution);
-        } else if (value == _PlanAction.supplement && execution != null) {
-          await _supplement(w, execution);
-        } else if (value == _PlanAction.remove) {
-          await _removePlanItem(w, stage, task);
-        } else if (task == null) {
-          await _module(
-            w,
-            stage,
-            index,
-            after: value == _PlanAction.edit
-                ? null
-                : value == _PlanAction.after,
-          );
-        } else if (value == _PlanAction.skip) {
-          var reason = '';
-          final saved = await showProjectForm(
-            context,
-            title: '跳过「${task.name}」？',
-            submit: '确认跳过',
-            fields: (_) => [
-              const Text('只标记本片。跳过的步骤计入已处理，不生成实验记录。可随时恢复。'),
-              TextField(
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: '跳过原因（选填）',
-                  hintText: '例如 对照组省略此步',
+        switch (value) {
+          case _PlanAction.edit:
+            await _renameModule(w, stage);
+          case _PlanAction.redo:
+            await _redo(w, execution!);
+          case _PlanAction.mark:
+            await _mark(w, task!, latest);
+          case _PlanAction.capture:
+            await _capture(w, eventKey: execution!.key);
+          case _PlanAction.remove:
+            await _removePlanItem(w, stage, task);
+          case _PlanAction.skip:
+            if (task == null) return;
+            if (r.state.skipped.containsKey(task.id)) {
+              await w.setSkipped(id, task.id, null);
+              return;
+            }
+            var reason = '';
+            await showProjectForm(
+              context,
+              title: '跳过「${task.name}」？',
+              submit: '确认跳过',
+              fields: (_) => [
+                const Text('仅标记本片，保留计划，可恢复为待做。'),
+                TextField(
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: '跳过原因（选填）'),
+                  onChanged: (v) => reason = v,
                 ),
-                onChanged: (v) => reason = v,
-              ),
-            ],
-            save: () => w.setSkipped(id, task.id, reason),
-          );
-          if (saved && mounted)
-            setState(() {
-              expanded[stage.id] = true;
-              _expandedRecipes.remove(task.id);
-            });
-        } else if (value == _PlanAction.addRecipe) {
-          await _insertRecipe(w, task);
-        } else if (value == _PlanAction.edit) {
-          await _addTask(
-            w,
-            stage,
-            index,
-            selected: task,
-            at: stage.tasks.indexOf(task),
-            editing: true,
-          );
-        } else {
-          final after = value == _PlanAction.after;
-          await _insertStep(
-            w,
-            stage,
-            index,
-            stage.tasks.indexOf(task) + (after ? 1 : 0),
-          );
+              ],
+              save: () => w.setSkipped(id, task.id, reason),
+            );
         }
       }),
       itemBuilder: (_) => [
-        if (execution != null && route.active.contains(execution)) ...[
-          heading('处理已做记录'),
-          if (!execution.step.inherited && execution.step.instrument == null)
+        if (task == null)
+          const PopupMenuItem(value: _PlanAction.edit, child: Text('编辑模块'))
+        else ...[
+          if (execution != null)
+            const PopupMenuItem(value: _PlanAction.redo, child: Text('再做一次')),
+          if (!r.state.skipped.containsKey(task.id))
+            const PopupMenuItem(value: _PlanAction.mark, child: Text('标记异常')),
+          if (execution == null && r.status == '进行中')
+            PopupMenuItem(
+              value: _PlanAction.skip,
+              child: Text(
+                r.state.skipped.containsKey(task.id) ? '恢复待做' : '跳过此步',
+              ),
+            ),
+          if (execution != null)
             const PopupMenuItem(
-              value: _PlanAction.correct,
-              child: Text('更正记录'),
+              value: _PlanAction.capture,
+              child: Text('存回 Flow 库'),
             ),
-          if (_canAdd(w, execution))
-            const PopupMenuItem(
-              value: _PlanAction.supplement,
-              child: Text('补做一次（累加）'),
-            ),
-          const PopupMenuItem(value: _PlanAction.redo, child: Text('从这步返工')),
-          const PopupMenuDivider(),
-        ] else if (tab == 0 &&
-            task != null &&
-            route.status == '进行中' &&
-            _inline != task.id &&
-            route.pendingTask(task.id) != null) ...[
-          const PopupMenuItem(value: _PlanAction.skip, child: Text('跳过此步')),
-          const PopupMenuDivider(),
         ],
-        heading('调整计划'),
         PopupMenuItem(
-          value: _PlanAction.edit,
-          child: Text(module ? '编辑本片 Module' : '编辑 Step / Recipe'),
-        ),
-        PopupMenuItem(
-          value: _PlanAction.before,
-          child: Text(module ? '在前面插入 Module' : '在前面插入 Step'),
-        ),
-        PopupMenuItem(
-          value: _PlanAction.after,
-          child: Text(module ? '在后面插入 Module' : '在后面插入 Step'),
-        ),
-        if (!module) ...const [
-          PopupMenuDivider(),
-          PopupMenuItem(
-            value: _PlanAction.addRecipe,
-            child: Text('添加候选 Recipe'),
+          value: _PlanAction.remove,
+          child: Text(
+            task == null ? '删除模块' : '删除',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
-        ],
-        if (LabPlatform.current.desktop) ...[
-          const PopupMenuDivider(),
-          PopupMenuItem(
-            value: _PlanAction.remove,
-            child: Text(
-              module ? '删除 Module' : '删除 Step',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
+        ),
       ],
     );
   }
-
-  Future<void> _import(FlowWorkspace w) => _guard(() async {
-    final appendTemporary =
-        LabPlatform.current.desktop && w.route(id).status == '进行中';
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('添加工艺步骤'),
-        children: [
-          for (final k in [FlowKind.flow, FlowKind.module, FlowKind.step])
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, k.name),
-              child: Text('从库中添加 ${k.label} · ${k.description}'),
-            ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'temp'),
-            child: Text(appendTemporary ? '新建临时步骤（追加到末尾）' : '新建临时步骤'),
-          ),
-        ],
-      ),
-    );
-    if (choice == null || !mounted) return;
-    if (choice == 'temp' && appendTemporary) {
-      await _compose(w);
-      return;
-    }
-    final p = w.route(id).plan, stages = p?.stages ?? <FlowStage>[];
-    FlowPlan? added;
-    if (choice != 'temp') {
-      final items = await chooseLibraryItems(
-        context,
-        store,
-        FlowKind.values.byName(choice),
-      );
-      if (items == null || !mounted) return;
-      added = await _libraryPlan(items.single);
-      if (added == null || !mounted) return;
-    }
-    final single = choice == 'temp' || choice == 'step';
-    var pos = stages.length;
-    if (single && stages.isNotEmpty) {
-      final index = await showDialog<int>(
-        context: context,
-        builder: (c) => SimpleDialog(
-          title: const Text('添加到哪个阶段？'),
-          children: [
-            for (final (i, s) in stages.indexed)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(c, i),
-                child: Text('${i + 1}　${s.name}'),
-              ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(c, stages.length),
-              child: const Text('新建阶段'),
-            ),
-          ],
-        ),
-      );
-      if (index == null || !mounted) return;
-      if (index < stages.length) {
-        await _addTask(
-          w,
-          stages[index],
-          index + 1,
-          selected: added?.tasks.single,
-        );
-        return;
-      }
-    }
-    var stageName = '补充工艺', stepName = '';
-    late FlowStage first;
-    final ok = await showProjectForm(
-      context,
-      title: added?.name ?? '新建临时步骤',
-      submit: '加入本片',
-      fields: (change) => [
-        if (single)
-          TextFormField(
-            initialValue: stageName,
-            decoration: const InputDecoration(labelText: '阶段名称'),
-            onChanged: (v) => stageName = v.trim(),
-          ),
-        if (added == null)
-          TextField(
-            decoration: const InputDecoration(labelText: '步骤名称'),
-            onChanged: (v) => stepName = v.trim(),
-          )
-        else
-          Text(
-            added.stages
-                .map(
-                  (s) =>
-                      s.name + ' · ' + s.tasks.map((t) => t.name).join(' → '),
-                )
-                .join('\n'),
-          ),
-        if (stages.isNotEmpty)
-          DropdownButtonFormField<int>(
-            isExpanded: true,
-            initialValue: pos,
-            decoration: const InputDecoration(labelText: '插入位置'),
-            items: [
-              const DropdownMenuItem(value: 0, child: Text('最前面')),
-              for (final (i, s) in stages.indexed)
-                DropdownMenuItem(
-                  value: i + 1,
-                  child: Text(
-                    '在 ${i + 1} ${s.name} 后',
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
-            onChanged: (i) {
-              if (i != null) change(() => pos = i);
-            },
-          ),
-        const Text('仅修改这片样品，之后可以在方案中调整顺序。'),
-      ],
-      save: () async {
-        final extra = single
-            ? [
-                FlowStage(
-                  name: stageName,
-                  tasks: [added?.tasks.single ?? FlowTask(name: stepName)],
-                ),
-              ]
-            : added!.stages;
-        first = extra.first;
-        await w.customize(
-          id,
-          FlowPlan(
-            name: p?.name ?? added?.name ?? '本片工艺',
-            sourceFlowId: p == null ? added?.sourceFlowId : p.sourceFlowId,
-            stages: [...stages]..insertAll(pos, extra),
-          ),
-        );
-      },
-    );
-    if (ok && mounted)
-      setState(() {
-        tab = 0;
-        expanded[first.id] = true;
-        _insertedTaskId = first.tasks.first.id;
-      });
-  });
 
   Future<void> _addTask(
     FlowWorkspace w,
@@ -1006,7 +796,7 @@ class _FlowDetailState extends State<FlowDetail> {
     bool editing = false,
   }) async {
     final route = w.route(id);
-    final plan = route.plan!;
+    final plan = route.plan;
     final label = w.samples.firstWhere((s) => s.id == id).label;
     final tasks = stage.tasks;
     final lastDone = tasks.lastIndexWhere(
@@ -1029,17 +819,15 @@ class _FlowDetailState extends State<FlowDetail> {
     late FlowTask inserted;
     final added = await showProjectForm(
       context,
-      title: editing ? '编辑 Step / Recipe' : '添加步骤',
+      title: editing ? '编辑步骤' : '添加步骤',
       submit: editing ? '保存到本片' : '确认添加',
       fields: (change) => [
         Text('$label · ${stage.name}'),
         if (editing) ...[
           Text('仅修改本片 $index.${position + 1} 的计划。原始记录、其他样品和 Flow 库保持不变。'),
-          if (LabPlatform.current.desktop &&
-              tasks.length > 1 &&
-              !route.locked.contains(draft.id))
+          if (tasks.length > 1 && !route.locked.contains(draft.id))
             DropdownButtonFormField<int>(
-              decoration: const InputDecoration(labelText: '在本阶段的位置'),
+              decoration: const InputDecoration(labelText: '在本模块的位置'),
               initialValue: position,
               isExpanded: true,
               menuMaxHeight: 360,
@@ -1061,7 +849,7 @@ class _FlowDetailState extends State<FlowDetail> {
             menuMaxHeight: 360,
             initialValue: position,
             items: [
-              const DropdownMenuItem(value: 0, child: Text('放在阶段最前面')),
+              const DropdownMenuItem(value: 0, child: Text('放在模块最前面')),
               for (final (i, task) in tasks.indexed)
                 DropdownMenuItem(
                   value: i + 1,
@@ -1078,12 +866,13 @@ class _FlowDetailState extends State<FlowDetail> {
           Text(
             '新增为 $index.${position + 1}' +
                 (position == tasks.length
-                    ? '，位于阶段末尾'
+                    ? '，位于模块末尾'
                     : '，「${tasks[position].name}」顺延为 $index.${position + 2}'),
             style: TextStyle(color: Theme.of(context).colorScheme.primary),
           ),
         ],
         TextFormField(
+          key: ValueKey(draft.id),
           initialValue: name,
           autofocus: !editing && MediaQuery.sizeOf(context).width >= 620,
           decoration: const InputDecoration(
@@ -1093,6 +882,7 @@ class _FlowDetailState extends State<FlowDetail> {
           onChanged: (v) => name = v.trim(),
         ),
         TextFormField(
+          key: ValueKey(('hint', draft.id)),
           initialValue: hint,
           decoration: const InputDecoration(labelText: '记录字段或计划参数（选填）'),
           minLines: 1,
@@ -1107,38 +897,61 @@ class _FlowDetailState extends State<FlowDetail> {
             minLines: 1,
             onChanged: (v) => note = v.trim(),
           ),
-        if (draft.recipes.length > 1)
-          RecipeChoices(
-            draft,
-            (task) => change(() => draft = task),
-            compact: true,
+        if (!editing)
+          TextButton.icon(
+            icon: const Icon(Icons.library_books_outlined),
+            label: const Text('从库里选步骤'),
+            onPressed: () async {
+              final items = await chooseLibraryItems(
+                context,
+                store,
+                FlowKind.step,
+                allowNew: false,
+              );
+              if (!mounted || items == null || items.isEmpty) return;
+              final chosen = store.libraryPlan(items.single).tasks.single;
+              change(() {
+                draft = chosen;
+                name = chosen.name;
+                hint = chosen.hint;
+                note = chosen.note;
+              });
+            },
           ),
-        if (draft.hasRecipe &&
-            (!LabPlatform.current.desktop || draft.recipes.length == 1))
-          Text(
-            [
-              if (draft.recipeName.isNotEmpty) 'Recipe · ${draft.recipeName}',
-              for (final p in draft.preset.entries) '${p.key} ${p.value}',
-              if (draft.recipeNote.isNotEmpty) draft.recipeNote,
-            ].join(' · '),
-          ),
-        Wrap(
-          children: [
-            TextButton(
-              onPressed: () => parameters(change),
-              child: Text(draft.hasRecipe ? '调整计划参数' : '本片新建 Recipe'),
+        if (editing) ...[
+          if (draft.recipes.length > 1)
+            RecipeChoices(
+              draft,
+              (task) => change(() => draft = task),
+              compact: true,
             ),
-            TextButton(
-              onPressed: () => parameters(change, choose: true),
-              child: Text(draft.hasRecipe ? '替换当前 Recipe' : '选择 Recipe'),
+          if (draft.hasRecipe &&
+              (!LabPlatform.current.desktop || draft.recipes.length == 1))
+            Text(
+              [
+                if (draft.recipeName.isNotEmpty) '配方 · ${draft.recipeName}',
+                for (final p in draft.preset.entries) '${p.key} ${p.value}',
+                if (draft.recipeNote.isNotEmpty) draft.recipeNote,
+              ].join(' · '),
             ),
-            if (draft.hasRecipe)
+          Wrap(
+            children: [
               TextButton(
-                onPressed: () => change(() => draft = draft.withRecipe(null)),
-                child: const Text('移除 Recipe'),
+                onPressed: () => parameters(change),
+                child: Text(draft.hasRecipe ? '调整计划参数' : '本片新建配方'),
               ),
-          ],
-        ),
+              TextButton(
+                onPressed: () => parameters(change, choose: true),
+                child: Text(draft.hasRecipe ? '替换当前配方' : '选择配方'),
+              ),
+              if (draft.hasRecipe)
+                TextButton(
+                  onPressed: () => change(() => draft = draft.withRecipe(null)),
+                  child: const Text('移除配方'),
+                ),
+            ],
+          ),
+        ],
         if (editing &&
             store.readDraft(flowDraftKey(w.project, id, draft.id)) != null)
           const Text('这一步已有草稿。如需切换或修改配方，请先保存记录或放弃草稿。'),
@@ -1166,10 +979,14 @@ class _FlowDetailState extends State<FlowDetail> {
               if (!editing || i != at) t,
           ]..insert(position, inserted),
         );
+        if (!editing) {
+          await w.insertTask(id, stage.id, position, inserted);
+          return;
+        }
         await w.customize(
           id,
           FlowPlan(
-            name: plan.name,
+            name: plan!.name,
             stages: [
               for (final s in plan.stages) s.id == stage.id ? updated : s,
             ],
@@ -1185,17 +1002,9 @@ class _FlowDetailState extends State<FlowDetail> {
     setState(() {
       expanded[stage.id] = true;
       _insertedTaskId = inserted.id;
+      _focusModule = null;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final row = _insertedRow.currentContext;
-      if (row != null) {
-        Scrollable.ensureVisible(
-          row,
-          alignment: .5,
-          duration: const Duration(milliseconds: 180),
-        );
-      }
-    });
+    _scrollToTarget();
   }
 
   Future<void> _redo(FlowWorkspace w, FlowEvent event, {FlowStage? stage}) =>
@@ -1206,11 +1015,16 @@ class _FlowDetailState extends State<FlowDetail> {
         final choice = await _chooseRework(
           context,
           sample.label,
-          route.plan,
+          route.sheet.modules,
           rows,
           stage,
+          allowSupplement: _canAdd(w, event),
         );
         if (choice == null || !mounted) return;
+        if (choice.keys.isEmpty) {
+          await _supplement(w, event);
+          return;
+        }
         await w.rework(id, event, choice.reason, selectedKeys: choice.keys);
         if (mounted) {
           final updated = FlowWorkspace(store, widget.project).route(id);
@@ -1220,6 +1034,9 @@ class _FlowDetailState extends State<FlowDetail> {
           setState(() {
             tab = 0;
             expanded.clear();
+            _inline = null;
+            _visibleHistory.clear();
+            _allHistory = false;
             for (final s in updated.plan?.stages ?? const <FlowStage>[]) {
               if (s.tasks.any((t) => tasks.contains(t.id))) {
                 expanded[s.id] = true;
@@ -1432,7 +1249,7 @@ class _FlowDetailState extends State<FlowDetail> {
                 if (e.isProcess || e.link.repair)
                   TextButton(
                     onPressed: () => Navigator.pop(c, 'recipe'),
-                    child: const Text('另存为新 Recipe'),
+                    child: const Text('另存为新配方'),
                   ),
                 if (LabPlatform.current.desktop &&
                     e.isProcess &&
@@ -1442,7 +1259,7 @@ class _FlowDetailState extends State<FlowDetail> {
                     !r.issue(e))
                   TextButton(
                     onPressed: () => Navigator.pop(c, 'step'),
-                    child: const Text('另存为新 Step'),
+                    child: const Text('另存为新步骤'),
                   ),
                 if (e.isProcess || e.link.repair)
                   StepFiles(
@@ -1632,122 +1449,20 @@ class _FlowDetailState extends State<FlowDetail> {
   Future<bool> _correct(FlowEvent e) =>
       editStep(context, store, target: e.record, step: e.step, sampleId: id);
 
-  void _showRecipes(String taskId) {
-    final key = _expandedRecipes[taskId] ?? GlobalKey();
-    setState(() => _expandedRecipes[taskId] = key);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final row = key.currentContext;
-      if (!mounted || row == null || !scrolling.hasClients) return;
-      // Reveal rows below the fold. Keep the Step heading in view for long lists.
-      final fits = row.size!.height <= scrolling.position.viewportDimension;
-      Scrollable.ensureVisible(
-        row,
-        duration: const Duration(milliseconds: 180),
-        alignmentPolicy: fits
-            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
-            : ScrollPositionAlignmentPolicy.explicit,
-      );
-    });
-  }
-
-  Widget _stepTile(
-    FlowWorkspace w, {
-    Key? key,
-    Widget? leading,
-    FlowTask? recipeTask,
-    required Widget title,
-    required Widget subtitle,
-    required Widget trailing,
-    required VoidCallback? onTap,
-    bool inPlan = true,
-  }) {
-    // Leave the whole line available to measurements on a phone.
-    final narrow = inPlan && MediaQuery.sizeOf(context).width < 550;
-    if (recipeTask != null &&
-        recipeTask.hasRecipe &&
-        LabPlatform.current.desktop) {
-      final open = _expandedRecipes.containsKey(recipeTask.id);
-      title = Wrap(
-        spacing: 12,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          title,
-          Semantics(
-            expanded: open,
-            child: Row(
-              key: ValueKey(('recipe-toggle', recipeTask.id)),
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${recipeTask.recipes.length} 套配方',
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-                Icon(
-                  open ? Icons.expand_less : Icons.expand_more,
-                  size: 18,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-      onTap = () {
-        if (open) {
-          setState(() => _expandedRecipes.remove(recipeTask.id));
-        } else {
-          _showRecipes(recipeTask.id);
-        }
-      };
-    }
-    final tile = ListTile(
-      key: key,
-      minVerticalPadding: 10,
-      contentPadding: inPlan
-          ? const EdgeInsets.symmetric(horizontal: 10)
-          : null,
-      leading: narrow ? null : leading,
-      title: narrow
-          ? Row(
-              children: [
-                Expanded(child: title),
-                trailing,
-              ],
-            )
-          : title,
-      subtitle: subtitle,
-      trailing: narrow ? null : trailing,
-      onTap: onTap,
-    );
-    return recipeTask == null ? tile : _withRecipes(w, recipeTask, tile);
-  }
-
   Widget _row(
     FlowWorkspace w,
     FlowEvent e, {
     String number = '',
     bool timeline = false,
-    Widget? planMenu,
   }) {
     final r = w.route(id), s = e.step;
     final colors = Theme.of(context).colorScheme;
     final issue = r.issue(e);
     final historical = r.historical(e);
     final summary = _info(s, id, recipe: e.link.recipe);
-    final task = number.isEmpty
-        ? null
-        : r.plan?.tasks.where((t) => t.id == e.link.task).firstOrNull;
-    final expandable =
-        LabPlatform.current.desktop &&
-        planMenu != null &&
-        task?.hasRecipe == true;
     final gap = _interval(r, e);
     Widget description = Text(
       [
-        if (task != null && task.name != s.title) '方案 · ${task.name}',
-        if (task != null && !historical) '已完成',
         if (r.additions.containsKey(e.key)) r.summaryFor(e).label,
         if (s.inherited) e.record.splitLabel(s),
         _when(s.time),
@@ -1790,13 +1505,7 @@ class _FlowDetailState extends State<FlowDetail> {
             : description,
       );
     }
-    return _stepTile(
-      w,
-      inPlan: planMenu != null,
-      recipeTask: expandable ? task : null,
-      key: planMenu != null && task?.id == _insertedTaskId && task != null
-          ? _insertedRow
-          : null,
+    return ListTile(
       leading: Icon(
         issue
             ? Icons.error_outline
@@ -1829,349 +1538,753 @@ class _FlowDetailState extends State<FlowDetail> {
         ),
       ),
       subtitle: description,
-      trailing: r.active.contains(e)
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (expandable)
-                  TextButton(
-                    key: ValueKey(('step-record', e.link.task)),
-                    onPressed: () => _open(w, e),
-                    child: const Text('查看记录'),
-                  ),
-                if (!timeline &&
-                    !s.inherited &&
-                    (planMenu == null || LabPlatform.current.desktop))
-                  IconButton(
-                    tooltip: '修改记录：${s.title}',
-                    onPressed: () => _correct(e),
-                    icon: const Icon(Icons.edit_outlined),
-                  ),
-                if (planMenu == null)
-                  IconButton(
-                    tooltip: '从这步返工',
-                    onPressed: () => _redo(w, e),
-                    icon: const Icon(Icons.replay_rounded),
-                  ),
-                if (planMenu != null) planMenu,
-              ],
-            )
-          : const Icon(Icons.chevron_right, size: 18),
+      trailing: const Icon(Icons.chevron_right, size: 18),
       onTap: () => _open(w, e),
     );
   }
 
-  Widget _past(FlowWorkspace w, FlowRound round, String number) {
-    final r = w.route(id);
-    final keys = r.state.plannedKeys(round);
-    final start = r.byKey[keys.first];
-    final children = keys
-        .skip(1)
-        .map((k) => r.byKey[k])
-        .whereType<FlowEvent>()
-        .toList();
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      child: Material(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (start != null) _row(w, start, number: number),
-            Padding(
-              padding: const EdgeInsets.only(left: 16, right: 12, bottom: 8),
-              child: Text(
-                '第 ' +
-                    (r.rounds.indexOf(round) + 1).toString() +
-                    ' 次返工 · ' +
-                    (round.reason.isEmpty ? '未填写原因' : round.reason),
-              ),
-            ),
-            if (children.isNotEmpty)
-              ExpansionTile(
-                key: PageStorageKey(('history', round.start)),
-                title: Text(
-                  '返工前 · 折叠的 ' + children.length.toString() + ' 步',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                subtitle: Text(
-                  children.map((e) => e.step.title).join(' → '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                children: [
-                  for (final e in children) _row(w, e, timeline: true),
-                ],
-              ),
-          ],
+  final _visibleHistory = <String>{};
+  bool _allHistory = false;
+  String? _focusModule;
+  final _moduleKey = GlobalKey();
+  void _scrollToTarget() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _focusModule != null
+          ? _moduleKey.currentContext
+          : _insertedRow.currentContext;
+      if (target != null)
+        Scrollable.ensureVisible(
+          target,
+          alignment: .24,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+    });
+  }
+
+  void _toggleHistory(String key, SampleRoute r) {
+    setState(() {
+      if (_allHistory) {
+        _allHistory = false;
+        _visibleHistory.addAll([
+          ...r.sheet.attempts.keys,
+          for (final round in r.rounds) round.start,
+        ]);
+      }
+      if (!_visibleHistory.remove(key)) _visibleHistory.add(key);
+    });
+  }
+
+  Widget _historyLine(
+    FlowWorkspace w,
+    FlowEvent e,
+    String number,
+    String label, {
+    bool failed = false,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final reason = e.link.extra['issueReason'];
+    return Material(
+      color: colors.surfaceContainerLow,
+      child: ListTile(
+        dense: true,
+        leading: Icon(
+          failed ? Icons.cancel : Icons.history,
+          color: failed ? colors.error : colors.outline,
+          size: 20,
         ),
+        title: Text(
+          '$number　${e.step.title} · $label',
+          style: TextStyle(
+            color: failed ? colors.error : null,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        subtitle: Text(
+          [
+            _when(e.step.time),
+            if (reason is String && reason.isNotEmpty) reason,
+            _info(e.step, id, recipe: e.link.recipe),
+          ].where((s) => s.isNotEmpty).join(' · '),
+        ),
+        onTap: () => _open(w, e),
       ),
     );
   }
 
-  Widget _withRecipes(FlowWorkspace w, FlowTask task, Widget step) {
-    final key = _expandedRecipes[task.id];
-    if (key == null || !task.hasRecipe || !LabPlatform.current.desktop)
-      return step;
+  Widget _past(FlowWorkspace w, FlowRound round, FlowPlan plan) {
+    final r = w.route(id);
+    final events = [
+      for (final key in round.keys)
+        if (r.byKey[key] case final e?) e,
+    ];
+    final colors = Theme.of(context).colorScheme;
+    final open = _allHistory || _visibleHistory.contains(round.start);
+    String number(FlowEvent e) {
+      final i = plan.stages.indexWhere(
+        (s) => s.tasks.any((t) => t.id == e.link.task),
+      );
+      if (i < 0) return '原记录';
+      final stage = plan.stages[i];
+      return '${r.sheet.modules.indexOf(stage) + 1}.${stage.tasks.indexWhere((t) => t.id == e.link.task) + 1}';
+    }
+
+    final start = r.byKey[round.start];
+    final later = events.where((e) => e != start).toList();
+    final no = r.rounds.indexOf(round) + 1;
+    return Container(
+      key: ValueKey(('old-round', round.start)),
+      margin: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+      decoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(width: 3, color: colors.error.withValues(alpha: .5)),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (start != null)
+            _historyLine(
+              w,
+              start,
+              number(start),
+              '异常 · 第 $no 轮返工前${round.reason.isEmpty ? "" : " · ${round.reason}"}',
+              failed: true,
+            ),
+          if (later.isNotEmpty)
+            TextButton.icon(
+              key: ValueKey(('fold-round', round.start)),
+              style: TextButton.styleFrom(alignment: Alignment.centerLeft),
+              onPressed: () => _toggleHistory(round.start, r),
+              icon: Icon(open ? Icons.expand_less : Icons.expand_more),
+              label: Text(
+                '返工前已做 · ${later.map(number).join("、")}（${later.length} 步）',
+              ),
+            ),
+          if (open)
+            for (final e in later)
+              _historyLine(
+                w,
+                e,
+                number(e),
+                '第 $no 轮返工前',
+                failed: r.issue(e) || e.link.extra['reportedIssue'] == true,
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _taskRow(
+    FlowWorkspace w,
+    FlowStage stage,
+    int index,
+    int position,
+    FlowTask task,
+  ) {
+    final r = w.route(id),
+        sheet = r.sheet,
+        colors = Theme.of(context).colorScheme;
+    final key = task.id;
+    final current = r.current[key];
+    final attempts = sheet.attempts[key] ?? const <FlowEvent>[];
+    final latest = current == null ? null : attempts.lastOrNull ?? current;
+    final skipped = r.state.skipped[key];
+    final failed =
+        sheet.pendingReason(key).isNotEmpty ||
+        (latest != null && r.issue(latest));
+    final recovered = sheet.recovered(key);
+    final next = r.next?.id == key && r.status == '进行中';
+    final lastRound = r.rounds
+        .where((round) => round.keys.any((k) => r.state.links[k]?.task == key))
+        .lastOrNull;
+    final rework = lastRound != null;
+    final isRoot = rework && r.state.links[lastRound.start]?.task == key;
+    final retained = current == null ? null : sheet.retainedBefore(current);
+    final anchor = retained == null ? null : r.byKey[retained.start];
+    final open = _inline == key;
+    final historyOpen = _allHistory || _visibleHistory.contains(key);
+    final number = '$index.${position + 1}';
+    final canWrite = !w.data.archived && skipped == null;
+    final color = failed
+        ? colors.error
+        : skipped != null || latest == null
+        ? colors.outline
+        : const Color(0xff007965);
+    final icon = failed
+        ? Icons.cancel
+        : skipped != null
+        ? Icons.skip_next_outlined
+        : latest == null
+        ? Icons.radio_button_unchecked
+        : Icons.check_circle;
+    final reasons = [
+      sheet.pendingReason(key),
+      for (final e in attempts.where(r.issue))
+        if (e.link.extra['issueReason'] case final String reason) reason,
+    ].where((s) => s.isNotEmpty).toSet();
+    void toggle() => setState(() {
+      _inline = open ? null : key;
+    });
+    Widget tag(String text, {Color? tint}) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: (tint ?? colors.primary).withValues(alpha: .11),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          color: tint ?? colors.primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
     return Column(
-      key: key,
+      key: key == _insertedTaskId
+          ? _insertedRow
+          : ValueKey(('sheet-step', key)),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        step,
-        if (w.route(id).current.containsKey(task.id))
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Text('计划配方 · 修改选择不会改写已完成的记录'),
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-          child: RecipeChoices(
-            task,
-            (updated) => _guard(() => _setRecipe(w, updated)),
-            menu: (i) => _recipeMenu(w, task, i),
+        Material(
+          color: next
+              ? colors.primaryContainer.withValues(alpha: .23)
+              : colors.surface,
+          child: Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  key: ValueKey(('record-task', key)),
+                  onTap: toggle,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 14, 2, 14),
+                    child: Row(
+                      children: [
+                        Icon(
+                          icon,
+                          color: color,
+                          size: 21,
+                          semanticLabel: failed
+                              ? '异常'
+                              : skipped != null
+                              ? '已跳过'
+                              : latest == null
+                              ? '待做'
+                              : recovered
+                              ? '已恢复'
+                              : '已完成',
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 9,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '$number　${task.name}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (rework && skipped == null)
+                                tag(
+                                  current == null
+                                      ? (isRoot ? '待返工' : '待重做')
+                                      : (isRoot ? '返工' : '已重做'),
+                                ),
+                              if (recovered) tag('已恢复'),
+                              if (sheet.canConfirm(key))
+                                tag('待复查', tint: const Color(0xff96600b)),
+                              if (retained != null)
+                                tag(
+                                  '${anchor?.step.title ?? "上一步"}返工前完成',
+                                  tint: const Color(0xff96600b),
+                                ),
+                              if (latest != null && latest.link.additive)
+                                tag('补做'),
+                              if (skipped != null)
+                                Text(
+                                  skipped.isEmpty ? '已跳过' : '已跳过 · $skipped',
+                                ),
+                              if (next) tag('下一步'),
+                              if (latest != null)
+                                if (r.fileCounts[(
+                                      latest.record.id,
+                                      latest.step.id,
+                                    )]
+                                    case final int count)
+                                  tag('关联 $count 个文件'),
+                              if (latest != null)
+                                Text(
+                                  _when(latest.step.time).substring(5),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              if (current != null && current.step.inherited)
+                                tag(current.record.splitLabel(current.step)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (attempts.length > 1)
+                TextButton(
+                  key: ValueKey(('attempts', key)),
+                  onPressed: () => _toggleHistory(key, r),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    minimumSize: const Size(44, 36),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('${attempts.length} 次'),
+                      Icon(
+                        historyOpen ? Icons.expand_less : Icons.expand_more,
+                        size: 16,
+                      ),
+                    ],
+                  ),
+                ),
+              if (!w.data.archived) _sampleMenu(w, stage, index, task),
+            ],
           ),
         ),
+        if (open) ...[
+          if (failed)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+              child: Text(
+                reasons.isEmpty ? '异常 · 待复查' : reasons.join(' · '),
+                style: TextStyle(color: colors.error),
+              ),
+            ),
+          if (canWrite && sheet.canConfirm(key))
+            TextButton.icon(
+              onPressed: () => _guard(() => w.confirmRecovery(id, key)),
+              icon: const Icon(Icons.verified_outlined),
+              label: const Text('已复查，确认恢复正常'),
+            ),
+          if (latest == null && skipped == null) ...[
+            if (canWrite)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (task.hasRecipe) Text('预设参数 · ${task.recipe!.label}'),
+                    if (task.recipes.length == 1) _recipeMenu(w, task, 0),
+                    if (task.recipes.length > 1)
+                      TextButton(
+                        key: ValueKey(('recipe-toggle', key)),
+                        onPressed: () => setState(() {
+                          if (_expandedRecipes.remove(key) == null)
+                            _expandedRecipes[key] = GlobalKey();
+                        }),
+                        child: const Text('换配方 / 对比'),
+                      ),
+                    TextButton(
+                      onPressed: () => _guard(() => _insertRecipe(w, task)),
+                      child: Text(task.hasRecipe ? '添加配方' : '选择或添加配方'),
+                    ),
+                    TextButton(
+                      onPressed: () => _guard(
+                        () => _addTask(
+                          w,
+                          stage,
+                          index,
+                          selected: task,
+                          at: position,
+                          editing: true,
+                        ),
+                      ),
+                      child: const Text('编辑步骤'),
+                    ),
+                  ],
+                ),
+              ),
+            if (task.recipes.length > 1 && _expandedRecipes.containsKey(key))
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: RecipeChoices(
+                  task,
+                  (v) => _guard(() => _setRecipe(w, v)),
+                  compact: MediaQuery.sizeOf(context).width < 650,
+                  menu: (i) => _recipeMenu(w, task, i),
+                ),
+              ),
+            if (canWrite && r.status == '进行中')
+              inlineFlowEntry(w, id, task, () {
+                if (mounted) setState(() => _inline = null);
+              })
+            else
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Text(task.summary),
+              ),
+          ] else if (latest != null) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    latest.link.additive
+                        ? '本次补做 · ${r.summaryFor(current!).label}'
+                        : '实际记录',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  TextButton(
+                    key: ValueKey(('step-record', key)),
+                    onPressed: () => _open(w, latest),
+                    child: const Text('记录详情与附件'),
+                  ),
+                  if (latest != current && current != null)
+                    TextButton(
+                      onPressed: () => _open(w, current),
+                      child: const Text('原工艺及累计值'),
+                    ),
+                ],
+              ),
+            ),
+            if (canWrite &&
+                !latest.step.inherited &&
+                latest.step.sampleIds.length == 1 &&
+                latest.step.instrument == null &&
+                latest.step.reading == null)
+              inlineRecordedEntry(w, id, latest)
+            else
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Text(
+                  [
+                    if (latest.step.inherited) '分片前的记录只读',
+                    if (latest.step.sampleIds.length > 1)
+                      '共同记录，请在详情中核对影响范围后更正。',
+                    _info(latest.step, id, recipe: latest.link.recipe),
+                  ].join('\n'),
+                ),
+              ),
+          ],
+        ],
+        if (historyOpen && attempts.length > 1)
+          for (final (i, e) in attempts.indexed.toList().reversed)
+            if ((e != latest || !open) &&
+                (!_allHistory || !r.historical(e) || e.link.additive))
+              _historyLine(
+                w,
+                e,
+                number,
+                '第 ${i + 1} 次 · ${r.historical(e)
+                    ? "返工前"
+                    : e.link.additive
+                    ? "补做"
+                    : e == latest
+                    ? "当前"
+                    : "原工艺"}',
+                failed: r.issue(e) || e.link.extra['reportedIssue'] == true,
+              ),
       ],
     );
   }
 
   Widget _stage(FlowWorkspace w, FlowStage stage, int index) {
     final r = w.route(id);
-    final skipped = stage.tasks
-        .where((t) => r.state.skipped.containsKey(t.id))
-        .length;
-    final count = r.count(stage) + skipped;
-    final total = stage.tasks.length;
-    final pending = stage.tasks
-        .where((t) => r.pendingRework.contains(t.id))
-        .length;
     final now = stage.tasks.contains(r.next);
-    final open =
-        expanded[stage.id] ?? (now || tab == 1 || r.plan!.stages.length == 1);
+    final open = expanded[stage.id] ?? (now || r.sheet.modules.length == 1);
+    final count = stage.tasks.where((t) => r.handled(t.id)).length;
+    final errors = stage.tasks.where((t) => r.sheet.abnormal(t.id)).length;
     final colors = Theme.of(context).colorScheme;
-    final first = stage.tasks
-        .map((t) => r.current[t.id])
-        .whereType<FlowEvent>()
-        .firstOrNull;
     return Card(
+      key: _focusModule == stage.id
+          ? _moduleKey
+          : ValueKey(('sheet-module', stage.id)),
       elevation: 0,
-      color: colors.surface,
       margin: const EdgeInsets.only(bottom: 12),
+      color: colors.surface,
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         side: BorderSide(color: now ? colors.primary : colors.outlineVariant),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(13),
       ),
-      clipBehavior: Clip.antiAlias,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ListTile(
+            key: ValueKey(('module', stage.id)),
+            dense: true,
             tileColor: now
-                ? colors.primaryContainer.withValues(alpha: .38)
+                ? colors.primaryContainer.withValues(alpha: .45)
                 : colors.surfaceContainerLow,
-            leading: CircleAvatar(
-              radius: 17,
-              backgroundColor: now ? colors.primary : colors.surface,
-              foregroundColor: colors.primary,
-              child: count == total
-                  ? const Icon(Icons.done, size: 18)
-                  : Text(
-                      index.toString().padLeft(2, '0'),
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: now ? colors.onPrimary : colors.primary,
-                      ),
-                    ),
-            ),
+            contentPadding: const EdgeInsets.only(left: 14, right: 10),
+            leading: Text(index.toString().padLeft(2, '0')),
             title: Text(
               stage.name,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
-            subtitle: Text(
-              (now
-                      ? '当前阶段'
-                      : count == total
-                      ? (skipped > 0 ? '已处理完' : '已完成')
-                      : count > 0
-                      ? (skipped > 0 ? '已处理' : '已记录')
-                      : '待进行') +
-                  ' · $count / $total 步' +
-                  (skipped > 0 ? ' · 跳过 $skipped' : '') +
-                  (pending == 0 ? '' : ' · $pending 步待返工'),
-            ),
+            subtitle: !open && errors > 0
+                ? Text('$errors 处异常', style: TextStyle(color: colors.error))
+                : null,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _sampleMenu(w, stage, index),
-                Icon(open ? Icons.expand_less : Icons.expand_more),
+                Text(
+                  stage.tasks.isEmpty
+                      ? '暂无步骤'
+                      : '$count / ${stage.tasks.length} 步',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                if (!w.data.archived) _sampleMenu(w, stage, index),
+                Icon(open ? Icons.expand_less : Icons.expand_more, size: 18),
               ],
             ),
             onTap: () => setState(() => expanded[stage.id] = !open),
           ),
           if (open) ...[
             for (final (i, t) in stage.tasks.indexed) ...[
-              if (i > 0) const Divider(height: 1, indent: 18, endIndent: 18),
-              if (tab == 0)
-                for (final round in r.rounds.where(
-                  (v) =>
-                      r.state.links[r.state.plannedKeys(v).firstOrNull]?.task ==
-                      t.id,
-                ))
-                  _past(w, round, '$index.' + (i + 1).toString()),
-              if (r.state.skipped[t.id] case final reason?)
-                _stepTile(
-                  w,
-                  leading: const Icon(Icons.skip_next_outlined),
-                  title: Text('$index.${i + 1}　${t.name}'),
-                  subtitle: Text(reason.isEmpty ? '已跳过' : '已跳过 · $reason'),
-                  trailing: r.status == '进行中'
-                      ? TextButton(
-                          onPressed: () =>
-                              _guard(() => w.setSkipped(id, t.id, null)),
-                          child: Text(
-                            r.state.history.keys.any(
-                                  (key) => r.state.links[key]?.task == t.id,
-                                )
-                                ? '恢复待返工'
-                                : '恢复待做',
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                  onTap: null,
-                )
-              else if (tab == 0 && r.current[t.id] != null)
-                _row(
-                  w,
-                  r.current[t.id]!,
-                  number: '$index.' + (i + 1).toString(),
-                  planMenu: _sampleMenu(w, stage, index, t),
-                )
-              else
-                _stepTile(
-                  w,
-                  key: t.id == _insertedTaskId ? _insertedRow : null,
-                  recipeTask: t,
-                  title: Text(
-                    '$index.' + (i + 1).toString() + '　' + t.name,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: r.next == t
-                          ? FontWeight.bold
-                          : FontWeight.normal,
-                    ),
-                  ),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (t.hasRecipe && LabPlatform.current.desktop) ...[
-                        if (t.hint.isNotEmpty || t.note.isNotEmpty)
-                          Text(
-                            [
-                              t.hint,
-                              t.note,
-                            ].where((s) => s.isNotEmpty).join(' · '),
-                          ),
-                        if (!_expandedRecipes.containsKey(t.id))
-                          Text(
-                            '已选 · ${t.recipe!.label}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                      ] else if (t.summary.isNotEmpty)
-                        Text(
-                          t.summary,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      if (tab == 0)
-                        Text(
-                          r.pendingRework.contains(t.id) ? '待返工' : '待做',
-                          style: TextStyle(
-                            color: r.pendingRework.contains(t.id)
-                                ? colors.error
-                                : colors.primary,
-                          ),
-                        ),
-                    ],
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (tab == 0 && r.status == '进行中') ...[
-                        TextButton(
-                          key: ValueKey(('record-task', t.id)),
-                          onPressed: () => setState(
-                            () => _inline = _inline == t.id ? null : t.id,
-                          ),
-                          child: Text(_inline == t.id ? '收起' : '记录'),
-                        ),
-                        if (_inline != t.id)
-                          Tooltip(
-                            message: '按计划参数完成，自动记录当前时间',
-                            child: FilledButton.tonal(
-                              key: ValueKey(('finish-task', t.id)),
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                minimumSize: const Size(48, 36),
-                              ),
-                              onPressed: () => _complete(w, t),
-                              child: const Text('完成'),
-                            ),
-                          ),
-                      ],
-                      _sampleMenu(w, stage, index, t),
-                    ],
-                  ),
-                  onTap: tab == 1
-                      ? () => _edit(w, t)
-                      : r.status == '进行中'
-                      ? () {
-                          if (_inline == t.id) {
-                            setState(() => _inline = null);
-                          } else {
-                            _compose(w, task: t);
-                          }
-                        }
-                      : null,
-                ),
-              if (tab == 0 &&
-                  _inline == t.id &&
-                  !r.handled(t.id) &&
-                  r.status == '进行中')
-                SizedBox(
-                  height: 480,
-                  child: inlineFlowEntry(w, id, t, () {
-                    if (mounted) setState(() => _inline = null);
-                  }),
-                ),
+              const Divider(height: 1),
+              for (final round in r.rounds.where(
+                (v) =>
+                    r.state.links[r.state.plannedKeys(v).firstOrNull]?.task ==
+                    t.id,
+              ))
+                _past(w, round, r.plan!),
+              _taskRow(w, stage, index, i, t),
             ],
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: SizedBox(
-                width: double.infinity,
+            if (!w.data.archived) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: Wrap(
                   alignment: WrapAlignment.spaceBetween,
                   children: [
                     TextButton.icon(
-                      onPressed: () => _addTask(w, stage, index),
+                      key: ValueKey(('add-step', stage.id)),
+                      onPressed: () => _guard(() => _addTask(w, stage, index)),
                       icon: const Icon(Icons.add, size: 18),
                       label: const Text('添加步骤'),
                     ),
-                    if (first != null && tab == 0)
+                    if (stage.tasks.length > 1)
                       TextButton.icon(
-                        onPressed: () => _redo(w, first, stage: stage),
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: const Text('整段返工'),
+                        key: ValueKey(('order-steps', stage.id)),
+                        onPressed: () => _order(w, stage),
+                        icon: const Icon(Icons.swap_vert, size: 18),
+                        label: const Text('调整步骤顺序'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _options(FlowWorkspace w) {
+    final r = w.route(id);
+    final sample = w.samples.firstWhere((s) => s.id == id);
+    return PopupMenuButton<String>(
+      tooltip: '更多',
+      child: const Padding(
+        padding: EdgeInsets.all(9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [Text('更多'), Icon(Icons.expand_more, size: 17)],
+        ),
+      ),
+      itemBuilder: (_) => [
+        PopupMenuItem(value: 'time', child: Text(tab == 2 ? '按流程' : '按时间')),
+        PopupMenuItem(
+          value: 'history',
+          child: Text(_allHistory ? '仅看最新' : '展开全部'),
+        ),
+        if (r.plan != null || r.active.isNotEmpty)
+          const PopupMenuItem(value: 'save', child: Text('存回 Flow 库')),
+        if (!w.data.archived) ...[
+          const PopupMenuItem(value: 'note', child: Text('随记')),
+          if (r.rounds.isNotEmpty && r.status == '进行中')
+            const PopupMenuItem(value: 'repair', child: Text('添加补救工艺')),
+          if (r.canUndo)
+            const PopupMenuItem(value: 'undo', child: Text('撤销本次返工')),
+          const PopupMenuItem(value: 'edit', child: Text('编辑样品')),
+          if (LabPlatform.current.desktop)
+            const PopupMenuItem(value: 'split', child: Text('从当前进度分片')),
+        ],
+      ],
+      onSelected: (v) => _guard(() async {
+        switch (v) {
+          case 'time':
+            setState(() {
+              tab = tab == 2 ? 0 : 2;
+              query = '';
+              _inline = null;
+            });
+          case 'history':
+            setState(() {
+              tab = 0;
+              _allHistory = !_allHistory;
+              _visibleHistory.clear();
+              expanded.clear();
+              if (_allHistory)
+                for (final s in r.sheet.modules) expanded[s.id] = true;
+            });
+          case 'save':
+            await _capture(w);
+          case 'note':
+            await _compose(w, note: true);
+          case 'repair':
+            await _compose(w, repair: true);
+          case 'undo':
+            await w.undo(id);
+          case 'edit':
+          case 'split':
+            await manageSample(
+              context,
+              w,
+              sample,
+              v == 'edit' ? SampleAction.edit : SampleAction.split,
+            );
+        }
+      }),
+    );
+  }
+
+  Widget _heading(FlowWorkspace w) {
+    final modules = w.route(id).sheet.modules;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: [
+          if (MediaQuery.sizeOf(context).width > 520)
+            Text(
+              tab == 2 ? '工艺记录 · 按时间' : '工艺记录',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!w.data.archived && tab == 0) ...[
+                TextButton.icon(
+                  onPressed: () => _newModule(w),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('添加模块'),
+                ),
+                if (modules.length > 1)
+                  TextButton(
+                    onPressed: () => _order(w),
+                    child: const Text('调整模块顺序'),
+                  ),
+              ],
+              if (tab == 2)
+                TextButton(
+                  onPressed: () => setState(() => tab = 0),
+                  child: const Text('按流程'),
+                ),
+              _options(w),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cover(FlowWorkspace w, LabSample sample) {
+    final r = w.route(id), modules = r.sheet.modules;
+    final next = r.next;
+    final m = modules.indexWhere((s) => s.tasks.contains(next));
+    final colors = Theme.of(context).colorScheme;
+    final compact = MediaQuery.sizeOf(context).width < 580;
+    final image = store.sampleCover(id);
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: colors.primaryContainer.withValues(alpha: .32),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: compact ? 84 : 180,
+              height: compact ? 102 : 112,
+              child: SampleCover(
+                image: image,
+                position: w.samples.indexOf(sample),
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.all(compact ? 10 : 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  spacing: 5,
+                  children: [
+                    Wrap(
+                      spacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          sample.label,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          '共 ${modules.length} 个模块 · 已完成 ${r.stageCount} 个',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                    if (m >= 0)
+                      Text(
+                        '当前第 ${m + 1} 个模块 · ${modules[m].name}',
+                        style: TextStyle(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    if (r.plan != null)
+                      LinearProgressIndicator(
+                        value: r.handledCount / r.plan!.tasks.length,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    Text(
+                      [
+                        if (r.plan != null)
+                          r.state.skipped.isEmpty
+                              ? '已做 ${r.doneCount} / ${r.plan!.tasks.length} 步'
+                              : r.progressLabel,
+                        if (next != null && m >= 0 && r.status == '进行中')
+                          '下一步　${m + 1}.${modules[m].tasks.indexOf(next) + 1} ${next.name}'
+                        else if (r.status != '进行中')
+                          r.status
+                        else if (r.plan == null)
+                          '从添加模块开始'
+                        else
+                          '已处理完',
+                      ].join('　'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (r.state.split case final split?)
+                      Text(
+                        '分片来源 · ${split.project} / ${split.label}',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                   ],
                 ),
               ),
             ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -2222,62 +2335,7 @@ class _FlowDetailState extends State<FlowDetail> {
           !r.attachedFiles.contains(e.key),
     );
     return [
-      Wrap(
-        spacing: 8,
-        children: [
-          if (LabPlatform.current.desktop && r.status == '进行中')
-            TextButton.icon(
-              onPressed: () => _compose(w),
-              icon: const Icon(Icons.add),
-              label: const Text('临时 Step（追加到末尾）'),
-            ),
-          TextButton.icon(
-            onPressed: () => _import(w),
-            icon: const Icon(Icons.playlist_add),
-            label: const Text('添加工艺步骤'),
-          ),
-        ],
-      ),
-      if (tab == 1 || plan == null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                plan == null ? '可直接记工艺，也可以先选器件方案。' : '改动只应用到本片。已执行过的小步骤保留原记录。',
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () => _edit(w),
-                icon: const Icon(Icons.account_tree_outlined),
-                label: Text(plan == null ? '选择或新建方案' : '调整本片方案'),
-              ),
-              if (tab == 1 && plan == null)
-                for (final p in w.plans)
-                  ListTile(
-                    title: Text(p.name),
-                    subtitle: Text(p.stages.map((s) => s.name).join(' → ')),
-                    trailing: const Icon(Icons.add),
-                    onTap: () => _guard(() async {
-                      await w.apply(p, {id});
-                      if (mounted) setState(() => tab = 0);
-                    }),
-                  ),
-            ],
-          ),
-        ),
-      if (plan != null && tab == 0 && r.status == '进行中' && r.next != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Text(
-            LabPlatform.current.desktop
-                ? '点「记录」或「完成」记下工艺。点步骤可查看候选配方，右侧三点菜单可跳过或插入步骤。'
-                : '点「记录」填实测，点「完成」按计划保存。点已做步骤查看详情，右侧 ⋮ 可跳过、补做或调整计划。',
-          ),
-        ),
-      if (plan != null)
-        for (final (i, stage) in plan.stages.indexed) _stage(w, stage, i + 1),
+      for (final (i, stage) in r.sheet.modules.indexed) _stage(w, stage, i + 1),
       if (tab == 0 && free.isNotEmpty) ...[
         if (plan != null)
           Text('方案外记录', style: Theme.of(context).textTheme.titleMedium),
@@ -2298,15 +2356,14 @@ class _FlowDetailState extends State<FlowDetail> {
           body: const Center(child: Text('样品已移出项目，请返回样品库。')),
         );
       final r = w.route(id);
-      final colors = Theme.of(context).colorScheme;
-      final plan = r.plan;
+
       final mobile = MediaQuery.sizeOf(context).width < 620;
       final profile = SampleProfile(
         sample,
         w.records.where((v) => v.participants.any((s) => s.id == id)).toList(),
         widget.project,
       );
-      final count = r.events.where(r.issue).length;
+
       return Scaffold(
         appBar: AppBar(
           title: mobile
@@ -2340,20 +2397,6 @@ class _FlowDetailState extends State<FlowDetail> {
                 ).compare(context);
               },
             ),
-            if (LabPlatform.current.desktop &&
-                (plan != null || r.active.isNotEmpty))
-              if (mobile)
-                IconButton(
-                  tooltip: '回存到 Flow 库',
-                  onPressed: () => _capture(w),
-                  icon: const Icon(Icons.library_add_outlined),
-                )
-              else
-                TextButton.icon(
-                  onPressed: () => _capture(w),
-                  icon: const Icon(Icons.library_add_outlined),
-                  label: const Text('回存到 Flow 库'),
-                ),
             if (profile.hasExport ||
                 r.rounds.isNotEmpty ||
                 r.events.any((e) => e.link.removed))
@@ -2365,173 +2408,18 @@ class _FlowDetailState extends State<FlowDetail> {
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1050),
-              child: ListView(
+              child: SingleChildScrollView(
                 controller: scrolling,
                 padding: EdgeInsets.all(mobile ? 12 : 24),
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer.withValues(alpha: .42),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                [
-                                  sample.label,
-                                  sample.material,
-                                  sample.batch,
-                                ].where((s) => s.isNotEmpty).join(' · '),
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                            ),
-                            if (LabPlatform.current.desktop && !w.data.archived)
-                              IconButton(
-                                tooltip: '从当前进度分片',
-                                onPressed: () => manageSample(
-                                  context,
-                                  w,
-                                  sample,
-                                  SampleAction.split,
-                                ),
-                                icon: const Icon(Icons.call_split, size: 20),
-                              ),
-                            IconButton(
-                              tooltip: '编辑样品',
-                              onPressed: () => manageSample(
-                                context,
-                                w,
-                                sample,
-                                SampleAction.edit,
-                              ),
-                              icon: const Icon(Icons.edit_outlined, size: 19),
-                            ),
-                          ],
-                        ),
-                        if (r.state.split case final split?)
-                          Text(
-                            '分片来源 · ${split.project} / ${split.label} · ${_when(split.time)} · 继承 ${r.events.where((e) => e.step.inherited).length} 条记录',
-                          ),
-                        if (sample.location.isNotEmpty)
-                          Text('位置 · ${sample.location}'),
-                        if (r.keyResults.isNotEmpty)
-                          Wrap(
-                            spacing: 12,
-                            children: [
-                              for (final f in r.keyResults.entries)
-                                Text(
-                                  '★ ${f.key}  ${f.value}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        if (r.state.statusNote.isNotEmpty)
-                          Text(r.state.statusNote),
-                        if (sample.notes.isNotEmpty) Text(sample.notes),
-                        if (r.state.split == null)
-                          Text(
-                            '添加于 ${_when(w.addedAt(sample))}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        const SizedBox(height: 8),
-                        if (plan != null) ...[
-                          Text(
-                            plan.name +
-                                '　阶段 ' +
-                                r.stageCount.toString() +
-                                ' / ' +
-                                plan.stages.length.toString() +
-                                (r.state.skipped.isEmpty
-                                    ? '　已做 ${r.doneCount} / ${plan.tasks.length} 步'
-                                    : '　${r.progressLabel}'),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            child: LinearProgressIndicator(
-                              value: r.handledCount / plan.tasks.length,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                          ),
-                        ],
-                        Text(
-                          (r.next == null || r.status != '进行中'
-                                  ? ''
-                                  : '下一步 · ') +
-                              r.nextLabel,
-                          style: TextStyle(
-                            color: colors.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            if (r.status == '进行中')
-                              FilledButton.icon(
-                                onPressed: () => _compose(w, task: r.next),
-                                icon: const Icon(Icons.add, size: 18),
-                                label: Text(r.next == null ? '记录工艺' : '记录下一步'),
-                              ),
-                            TextButton.icon(
-                              onPressed: () => _compose(w, note: true),
-                              icon: const Icon(Icons.edit_note),
-                              label: const Text('随记'),
-                            ),
-                            if (r.rounds.any(
-                                  (round) =>
-                                      r.state.plannedKeys(round).isNotEmpty,
-                                ) &&
-                                r.status == '进行中')
-                              TextButton(
-                                onPressed: () => _compose(w, repair: true),
-                                child: const Text('添加补救工艺'),
-                              ),
-                            if (r.canUndo)
-                              TextButton(
-                                onPressed: () => _guard(() => w.undo(id)),
-                                child: const Text('撤销本次返工'),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Wrap(
-                      spacing: 4,
-                      children: [
-                        for (final (i, name) in [
-                          '工艺履历',
-                          '方案与模板',
-                          '时间线',
-                          count > 0 ? '异常 $count' : '异常',
-                        ].indexed)
-                          ChoiceChip(
-                            showCheckmark: false,
-                            label: Text(name),
-                            selected: i == tab,
-                            onSelected: (_) => setState(() {
-                              tab = i;
-                              expanded.clear();
-                              query = '';
-                            }),
-                          ),
-                      ],
-                    ),
-                  ),
-                  ..._body(w),
-                  const SizedBox(height: 54),
-                ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _cover(w, sample),
+                    _heading(w),
+                    ..._body(w),
+                    const SizedBox(height: 54),
+                  ],
+                ),
               ),
             ),
           ),

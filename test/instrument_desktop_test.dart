@@ -122,7 +122,8 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    await pressNav(t, find.text('1.1 · 结果检查'));
+    await pressNav(t, find.byKey(ValueKey(('record-task', task.id))));
+    await pressNav(t, find.text('记录详情与附件'));
     expect(accepting, isTrue);
     expect(find.text('关联文件夹'), findsOneWidget);
     picker.files.removeLast();
@@ -173,10 +174,11 @@ void main() {
     final next = LabStep(title: task.name, kind: 'process', sampleIds: [a.id]);
     await w().append(a.id, [next], task: task);
     await t.pumpAndSettle();
-    await pressNav(t, find.text('1.1 · 结果检查'));
+    await pressNav(t, find.byKey(ValueKey(('record-task', task.id))));
+    await pressNav(t, find.text('记录详情与附件'));
     expect(find.text('01.csv'), findsNothing);
     await pressNav(t, find.text('关闭'));
-    await pressNav(t, find.textContaining('结果检查 · 异常 · 历史'));
+    await pressNav(t, find.textContaining('结果检查 · 异常 · 第 1 轮返工前'));
     expect(find.text('01.csv'), findsOneWidget);
     await t.runAsync(() async {
       await File(picker.files.first.path).writeAsString('changed');

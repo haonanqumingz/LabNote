@@ -72,7 +72,7 @@ void main() {
       );
       await t.pumpWidget(MaterialApp(home: FlowLibraryPage(store)));
       await t.pumpAndSettle();
-      await pressNav(t, find.text('Module'));
+      await pressNav(t, find.text('模块'));
       await pressNav(t, find.text('模块甲'));
       final handles = find.byIcon(Icons.drag_handle);
       await t.ensureVisible(handles.last);
@@ -84,7 +84,7 @@ void main() {
         const Duration(milliseconds: 600),
       );
       await t.pumpAndSettle();
-      await pressNav(t, find.text('保存 Module'));
+      await pressNav(t, find.text('保存 模块'));
       final module = store.library(FlowKind.module).single;
       expect(module.children, ids.reversed.toList());
       expect(store.libraryPlan(module).tasks.first.name, '检查');
@@ -163,60 +163,65 @@ void main() {
       final stageId = plan.stages.single.id;
       final first = plan.tasks.first.id, last = plan.tasks.last.id;
       FlowStage stage() => route().plan!.stageOf(first);
-      await menu(stageId, '在前面插入 Module');
+      await tap('添加模块');
+      await pressNav(t, find.byType(DropdownButtonFormField<int>));
+      await tap('放在最前面');
+      await tap('从库里选模块');
       await tap('衬底准备');
-      await tap('保存到本片');
+      await tap('确认添加');
       expect(route().plan!.stages.last.id, stageId);
       expect(route().plan!.stages.first.id, isNot(stageId));
-      await menu(stageId, '在后面插入 Module');
-      await tap('本片新建 Module');
-      expect(find.text('3.1'), findsOneWidget);
-      await t.enterText(find.byType(TextFormField).first, '复检');
-      await t.enterText(find.byType(TextFormField).at(1), '外观检查');
-      await tap('保存到本片');
+      await tap('添加模块');
+      await t.enterText(find.byType(TextField).first, '复检');
+      await tap('确认添加');
+      expect(route().sheet.modules.last.tasks, isEmpty);
+      await pressNav(
+        t,
+        find.byKey(ValueKey(('add-step', route().sheet.modules.last.id))),
+      );
+      await t.enterText(find.byType(TextField).first, '外观检查');
+      await tap('确认添加');
       expect(route().plan!.stages.last.name, '复检');
       expect(route().plan!.stages[1].id, stageId);
-      await menu(last, '在前面插入 Step');
+      await pressNav(t, find.byKey(ValueKey(('add-step', stageId))));
+      await tap('从库里选步骤');
       await tap('表面清洗');
       await tap('确认添加');
       expect(stage().tasks[1].sourceStepId, step.id);
       final inserted = stage().tasks[1].id;
-      await menu(inserted, '编辑 Step / Recipe');
-      await tap('替换当前 Recipe');
+      await pressNav(t, find.byKey(ValueKey(('record-task', inserted))));
+      await tap('编辑步骤');
+      await tap('替换当前配方');
       await tap('清洗 B');
       await tap('保存到本片');
       expect(stage().tasks[1].sourceRecipeId, alt.id);
       expect(stage().tasks[1].summary, contains('步骤备注'));
       expect(stage().tasks[1].summary, isNot(contains('配方备注')));
       final originalIds = stage().tasks.map((e) => e.id).toList();
-      await menu(inserted, '添加候选 Recipe');
+      await tap('添加配方');
       await tap('清洗 A');
       await tap('添加到本步');
       expect(stage().tasks.map((e) => e.id), originalIds);
       expect(stage().tasks[1].recipes.map((r) => r.name), ['清洗 B', '清洗 A']);
       expect(stage().tasks[1].sourceRecipeId, alt.id);
       expect(stage().tasks[1].name, '表面清洗');
-      if (!phone) {
-        await pressNav(t, find.byKey(ValueKey(('recipe-choice', inserted, 1))));
-        expect(stage().tasks[1].sourceRecipeId, recipe.id);
-        expect(stage().tasks[1].preset, {'设备': 'R1', '时间 (s)': '10'});
-      }
-      await menu(inserted, '编辑 Step / Recipe');
-      await tap('移除 Recipe');
+
+      await pressNav(t, find.byKey(ValueKey(('recipe-choice', inserted, 1))));
+      expect(stage().tasks[1].sourceRecipeId, recipe.id);
+      expect(stage().tasks[1].preset, {'设备': 'R1', '时间 (s)': '10'});
+      await tap('编辑步骤');
+      await tap('移除配方');
       await tap('取消');
       expect(stage().tasks[1].recipes, hasLength(2));
-      await menu(first, '编辑 Step / Recipe');
-      await tap('调整计划参数');
-      await t.enterText(find.byType(TextFormField).at(3), '42');
-      await tap('应用到步骤');
-      await tap('保存到本片');
-      expect(stage().tasks.first.params.single.value, '42');
+      await pressNav(t, find.byKey(ValueKey(('record-task', first))));
+      expect(find.text('编辑步骤'), findsNothing);
+      expect(find.text('实际记录'), findsOneWidget);
+      expect(stage().tasks.first.params.single.value, '10');
       expect(route().current[first]!.step.fields['时间 (s)'], '12');
       expect(stage().tasks.last.id, last);
-      await menu(stageId, '编辑本片 Module');
-      expect(find.text('2.1'), findsOneWidget);
-      await t.enterText(find.byType(TextFormField).first, '衬底清洗');
-      await tap('保存到本片');
+      await menu(stageId, '编辑模块');
+      await t.enterText(find.widgetWithText(TextFormField, '模块名称'), '衬底清洗');
+      await tap('保存');
       final expectedPlan = route().plan!.toJson();
       await t.pumpWidget(const SizedBox.shrink());
       store.dispose();
@@ -224,7 +229,7 @@ void main() {
       expect(route().plan!.toJson(), expectedPlan);
       expect(stage().name, '衬底清洗');
       expect(stage().tasks[1].recipes.last.note, '配方备注');
-      expect(stage().tasks[1].sourceRecipeId, phone ? alt.id : recipe.id);
+      expect(stage().tasks[1].sourceRecipeId, recipe.id);
       expect(route().current[first]!.link.stage, '衬底准备');
       expect(route().pendingRework, contains(last));
       expect(route().doneCount, 1);
@@ -249,13 +254,13 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      await tap('新建 Flow');
+      await tap('新建 流程');
       await write(0, '器件流程');
-      await tap('新建 Module');
+      await tap('新建 模块');
       await write(0, '图形转移');
-      await tap('新建 Step');
+      await tap('新建 步骤');
       await write(0, '刻蚀');
-      await tap('新建 Recipe');
+      await tap('新建 配方');
       await write(0, '方案 A');
       await write(1, '设备 A');
       await write(2, '刻蚀类');
@@ -263,7 +268,7 @@ void main() {
       await write(3, '时间');
       await write(4, '2.00');
       await write(5, 'min');
-      for (final k in ['Recipe', 'Step', 'Module', 'Flow']) {
+      for (final k in ['配方', '步骤', '模块', '流程']) {
         await tap('保存 $k');
       }
       final task = store
@@ -272,7 +277,7 @@ void main() {
           .single;
       expect(task.preset, {'设备': '设备 A', '时间 (min)': '2.00'});
       expect(find.text('器件流程'), findsOneWidget);
-      await tap('Recipe');
+      await tap('配方');
       expect(find.text('方案 A'), findsOneWidget);
       await tap('全部设备');
       await pressNav(t, find.text('设备 A').last);
@@ -306,13 +311,14 @@ void main() {
       );
       await t.pumpAndSettle();
       Future<void> tap(String s) => pressNav(t, find.text(s));
-      await tap('添加工艺步骤');
-      await pressNav(t, find.textContaining('从库中添加 Module'));
+      await tap('添加模块');
+      await tap('从库里选模块');
       await tap('光刻模块');
-      await tap('加入本片');
+      await tap('确认添加');
       SampleRoute route() => w().route(a.id);
       final tasks = route().plan!.tasks;
-      await pressNav(t, find.byKey(ValueKey(('finish-task', tasks.last.id))));
+      await pressNav(t, find.byKey(ValueKey(('record-task', tasks.last.id))));
+      await tap('完成');
       expect(route().doneCount, 1);
       expect(route().current[tasks.last.id]!.step.fields['时长 (s)'], '7');
       await pressNav(t, find.byKey(ValueKey(('record-task', tasks.first.id))));
@@ -322,23 +328,20 @@ void main() {
       await t.enterText(find.byKey(const ValueKey('flow-note')), '观察 A');
       await t.pumpAndSettle();
       expect(find.text('粘贴图片'), findsOneWidget);
-      await tap('收起');
-      await pressNav(t, find.byKey(ValueKey(('finish-task', tasks.first.id))));
+      await tap('1.1　开窗');
+      expect(store.drafts, hasLength(1));
+      await tap('1.1　开窗');
       expect(route().doneCount, 1);
       expect(find.text('观察 A'), findsOneWidget);
-      await tap('保存记录');
+      await tap('完成');
       expect(route().doneCount, 2);
       expect(route().current[tasks.first.id]!.step.fields['时长 (s)'], '8');
       expect(w().route(b.id).doneCount, 0);
       expect(store.drafts, isEmpty);
-      await pressNav(
-        t,
-        phone
-            ? find.textContaining('1.1 · 开窗')
-            : find.byKey(ValueKey(('step-record', tasks.first.id))),
-      );
-      await tap('另存为新 Recipe');
-      await tap('保存 Recipe');
+      await tap('1.1　开窗');
+      await tap('记录详情与附件');
+      await tap('另存为新配方');
+      await tap('保存 配方');
       expect(
         store
             .library(FlowKind.recipe)
@@ -360,6 +363,46 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+  testWidgets('配方同步建步骤、按配方组模块、步骤直接填参数', (t) async {
+    LabPlatform.debugOverride = LabPlatform.windows;
+    t.view.physicalSize = const Size(1200, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(home: FlowLibraryPage(store)));
+    await t.pumpAndSettle();
+    Future<void> tap(String s) => pressNav(t, find.text(s).last);
+    await tap('配方');
+    await tap('新建 配方');
+    await t.enterText(find.byType(TextFormField).first, '清洗 A');
+    await tap('同时创建同名步骤');
+    await tap('保存 配方');
+    final recipe = store.library(FlowKind.recipe).single;
+    expect(store.library(FlowKind.step).single.defaultRecipeId, recipe.id);
+    await tap('模块');
+    await tap('新建 模块');
+    await t.enterText(find.byType(TextFormField).first, '准备');
+    await tap('直接选配方');
+    await tap('清洗 A');
+    await tap('添加 (1)');
+    await tap('保存 模块');
+    final prepared = store.libraryPlan(store.library(FlowKind.module).single);
+    expect(prepared.tasks.single.sourceRecipeId, recipe.id);
+    expect(store.library(FlowKind.step), hasLength(1));
+    await tap('步骤');
+    await tap('新建 步骤');
+    await t.enterText(find.byType(TextFormField).first, '甩干');
+    await tap('直接填写参数');
+    await t.enterText(find.byType(TextFormField).at(3), '时间');
+    await t.enterText(find.byType(TextFormField).at(4), '40');
+    await t.enterText(find.byType(TextFormField).at(5), 's');
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    expect(find.byTooltip('移除参数'), findsNWidgets(2));
+    await tap('保存 步骤');
+    final dry = store.library(FlowKind.step).singleWhere((s) => s.name == '甩干');
+    expect(store.libraryItem(dry.defaultRecipeId)!.params.single.value, '40');
+    expect(t.takeException(), isNull);
+  });
   testWidgets('Windows 复制时依次建议副本名称，手动改回重名时保留表单', (t) async {
     LabPlatform.debugOverride = LabPlatform.windows;
     final recipe = store.saveLibraryItem(
@@ -368,7 +411,7 @@ void main() {
     await t.pumpWidget(MaterialApp(home: FlowLibraryPage(store)));
     await t.pumpAndSettle();
     Future<void> tap(String s) => pressNav(t, find.text(s));
-    await tap('Recipe');
+    await tap('配方');
     for (final title in ['匀胶（副本）', '匀胶（副本 2）']) {
       await pressNav(t, find.byTooltip('管理 匀胶'));
       await tap('复制为新条目');
@@ -376,10 +419,10 @@ void main() {
       final name = find.byType(TextFormField).first;
       await t.enterText(name, ' 匀胶 ');
       await tap('保存');
-      expect(find.textContaining('同名'), findsOneWidget);
+      expect(find.textContaining('已有同名条目'), findsOneWidget);
       expect(find.text('匀胶机 A'), findsOneWidget);
       await t.enterText(name, title);
-      await tap('保存 Recipe');
+      await tap('保存 配方');
       final saved = store
           .library(FlowKind.recipe)
           .singleWhere((r) => r.name == title);
@@ -430,7 +473,11 @@ void main() {
     Finder choice(int i) => find.byKey(ValueKey(('recipe-choice', task.id, i)));
     expect(choice(0), findsNothing);
     await pressNav(t, header);
-    expect(header.hitTestable(), findsOneWidget);
+    await pressNav(t, find.text('换配方 / 对比'));
+    expect(header, findsOneWidget);
+    expect(choice(2), findsOneWidget);
+    await t.ensureVisible(choice(2));
+    await t.pumpAndSettle();
     expect(choice(2).hitTestable(), findsOneWidget);
     for (final (i, recipe) in task.recipes.indexed) {
       expect(choice(i), findsOneWidget);
@@ -500,6 +547,7 @@ void main() {
     await t.pumpAndSettle();
     Future<void> choose(FlowTask task, int i) =>
         pressNav(t, find.byKey(ValueKey(('recipe-choice', task.id, i))));
+    await pressNav(t, find.text('1.2　复涂'));
     await pressNav(t, find.byKey(ValueKey(('recipe-toggle', tasks.last.id))));
     await choose(tasks.last, 1);
     await pressNav(t, find.byKey(ValueKey(('finish-task', tasks.last.id))));
@@ -507,9 +555,9 @@ void main() {
     final quick = route().current[tasks.last.id]!;
     expect(quick.link.recipe!.name, '配方乙');
     expect(quick.step.fields, {'设备': '设备乙', '时间 (s)': '40'});
-    await choose(tasks.last, 0);
+    await pressNav(t, find.text('1.2　复涂'));
+    expect(find.text('换配方 / 对比'), findsNothing);
     expect(route().current[tasks.last.id]!.link.recipe!.name, '配方乙');
-    await pressNav(t, find.text('1.2 · 复涂'));
     expect(
       find.byKey(ValueKey(('recipe-choice', tasks.last.id, 0))),
       findsNothing,
@@ -534,7 +582,7 @@ void main() {
     expect(find.textContaining('这一步有未保存的草稿'), findsOneWidget);
     expect(route().next!.recipeName, '配方乙');
     expect(find.text('47'), findsOneWidget);
-    await pressNav(t, find.text('保存记录'));
+    await pressNav(t, find.text('完成'));
     expect(route().doneCount, 2);
     final entry = route().current[tasks.first.id]!;
     expect(entry.link.recipe!.name, '配方乙');

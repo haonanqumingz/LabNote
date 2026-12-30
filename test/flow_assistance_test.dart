@@ -255,8 +255,8 @@ void main() {
   testWidgets('Flow 库编辑配方时能选历史词，手写字段保持原样', (t) async {
     await seed();
     await t.pumpWidget(MaterialApp(home: FlowLibraryPage(store)));
-    await pressNav(t, find.text('Recipe'));
-    await pressNav(t, find.text('新建 Recipe'));
+    await pressNav(t, find.text('配方'));
+    await pressNav(t, find.text('新建 配方'));
     Future<void> type(int i, String v) async {
       await t.enterText(find.byType(TextFormField).at(i), v);
       await t.pumpAndSettle();
@@ -269,7 +269,7 @@ void main() {
     await type(3, '时间差');
     await type(4, '5');
     await type(5, 'ms');
-    await pressNav(t, find.text('保存 Recipe'));
+    await pressNav(t, find.text('保存 配方'));
     final item = store
         .library(FlowKind.recipe)
         .singleWhere((i) => i.name == '新方案');

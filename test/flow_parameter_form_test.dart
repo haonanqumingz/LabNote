@@ -95,7 +95,7 @@ void main() {
       await enter(t, field('参数名', 2), '设备');
       await enter(t, field('参数名', 3), ' 时间 ');
       await enter(t, field('单位', 3), ' s ');
-      await pressNav(t, find.text('保存 Recipe'));
+      await pressNav(t, find.text('保存 配方'));
       expect(store.library(FlowKind.recipe), isEmpty);
       String? error(int i) =>
           t.widget<TextField>(field('参数名', i)).decoration!.errorText;
@@ -113,7 +113,7 @@ void main() {
       expect(error(2), contains('第 1 行'));
       await enter(t, field('单位', 2), 'min');
       expect(error(2), isNull);
-      await pressNav(t, find.text('保存 Recipe'));
+      await pressNav(t, find.text('保存 配方'));
       final saved = store.library(FlowKind.recipe).single;
       expect(saved.params.map((p) => p.label), ['时间 (s)', '功率', '时间 (min)']);
       expect(saved.params[1].value, '15');

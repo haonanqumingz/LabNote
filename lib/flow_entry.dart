@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
 
@@ -30,7 +32,8 @@ Widget inlineFlowEntry(
     project: w.project,
     stage: route.plan!.stageOf(task.id).name,
     task: task.name,
-    hint: task.summary,
+    taskId: task.id,
+    hint: [task.hint, task.notes].where((v) => v.isNotEmpty).join(' · '),
     preset: task.preset,
     noteOnly: false,
     repair: false,
@@ -46,6 +49,28 @@ Widget inlineFlowEntry(
       }
       close();
     },
+  );
+}
+
+Widget inlineRecordedEntry(FlowWorkspace w, String sampleId, FlowEvent event) {
+  final step = event.step;
+  return _Entry(
+    key: ValueKey(('actual', sampleId, step.id)),
+    store: w.store,
+    samples: [w.samples.firstWhere((s) => s.id == sampleId)],
+    sampleId: sampleId,
+    project: w.project,
+    stage: event.link.stage,
+    task: step.title,
+    hint: '',
+    preset: {...step.fields}
+      ..remove('实际参数')
+      ..remove('异常'),
+    noteOnly: false,
+    repair: false,
+    previous: null,
+    draftKey: flowDraftKey(w.project, sampleId, 'actual:' + event.key),
+    existing: event,
   );
 }
 
@@ -145,6 +170,8 @@ void clearFlowEntryDraft(LabStore store, String stepId) {
 }
 
 class _Entry extends StatefulWidget {
+  final FlowEvent? existing;
+  final String taskId;
   final AdditionEntry? addition;
   final ExploreStep? explore;
   final Future<void> Function(List<LabStep>?)? inlineDone;
@@ -157,6 +184,8 @@ class _Entry extends StatefulWidget {
   const _Entry({
     super.key,
     this.inlineDone,
+    this.existing,
+    this.taskId = '',
     this.addition,
     this.explore,
     required this.store,
@@ -178,6 +207,98 @@ class _Entry extends StatefulWidget {
 }
 
 class _EntryState extends State<_Entry> with WindowsFileDrop {
+  bool get _inline => widget.inlineDone != null || widget.existing != null;
+  LabStep? _base;
+  Timer? _timer;
+  bool _dirty = false;
+  String? _conflict;
+  bool _saving = false;
+  void _schedule() {
+    if (widget.existing == null || _conflict != null || _draftError != null)
+      return;
+    _dirty = true;
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 450), _flush);
+  }
+
+  Future<void> _flush({bool closing = false}) async {
+    if (!mounted ||
+        !_dirty ||
+        _saving ||
+        _busy ||
+        _conflict != null ||
+        _draftError != null ||
+        _recording != null)
+      return;
+    if (_time != null && _time!.isAfter(DateTime.now())) {
+      if (!closing) setState(() => _error = '实际时间不能晚于现在。');
+      return;
+    }
+    _timer?.cancel();
+    final base = _base!;
+    final store = widget.store;
+    final draft = widget.draftKey;
+    final event = widget.existing!;
+    final rec = store.records.where((r) => r.id == event.record.id).firstOrNull;
+    final step = rec?.steps.where((s) => s.id == base.id).firstOrNull;
+    if (rec == null ||
+        step == null ||
+        step.inherited ||
+        step.sampleIds.length != 1 ||
+        !step.sampleIds.contains(widget.sampleId) ||
+        jsonEncode(step.toJson()) != jsonEncode(base.toJson())) {
+      if (!closing) setState(() => _conflict = '原记录已变化，未覆盖新数据，本机输入已保留。');
+      return;
+    }
+    final next = LabStep.fromJson({
+      ...base.toJson(),
+      'note': _field('note').text,
+      'time': (_time ?? base.time).toUtc().toIso8601String(),
+      'fields': {
+        ...base.fields,
+        for (final f in _fields.entries)
+          if (f.key.startsWith('preset:') &&
+              (base.fields.containsKey(f.key.substring(7)) ||
+                  f.value.text.isNotEmpty))
+            f.key.substring(7): f.value.text,
+        if (base.fields.containsKey('实际参数') || _value('actual').isNotEmpty)
+          '实际参数': _field('actual').text,
+      },
+      'files': _files.toList(),
+      'fileNotes': {for (final file in _files) file: _value('caption:$file')},
+    });
+    _dirty = false;
+    _saving = true;
+    try {
+      final before = store.readDraft(draft);
+      // A card may be collapsed while Flutter is rebuilding the sheet.
+      if (closing) await Future<void>.microtask(() {});
+      if (jsonEncode(base.toJson()) != jsonEncode(next.toJson())) {
+        await store.save(
+          rec.edit(
+            steps: [for (final s in rec.allSteps) s.id == next.id ? next : s],
+          ),
+        );
+        _base = next;
+      }
+      if (!_dirty && store.readDraft(draft) == before)
+        store.writeDraft(draft, null);
+      if (mounted)
+        setState(() {
+          _hasDraft = _dirty;
+          _error = null;
+        });
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          _dirty = true;
+          _error = '未保存更正，已保留本机输入。$e';
+        });
+    } finally {
+      _saving = false;
+    }
+  }
+
   static final _manualDay = Expando<DateTime>();
   final _photoTimes = <String, DateTime>{};
   final _paramRows = <int>[0];
@@ -231,6 +352,17 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
     _chosen.add(widget.sampleId);
     _sum.addAll(widget.addition?.summary.defaults ?? const <String>{});
     final raw = widget.store.readDraft(widget.draftKey);
+    _base = widget.existing?.step;
+    if (_base case final base?) {
+      if (raw == null) {
+        _time = base.time;
+        _files.addAll(base.files);
+        for (final f in base.files)
+          _field('caption:$f').text = base.fileNotes[f] ?? '';
+        _field('note').text = base.note;
+        _field('actual').text = base.fields['实际参数'] ?? '';
+      }
+    }
     if (raw == null) {
       for (final e in widget.preset.entries) {
         _field('preset:' + e.key).text = e.value;
@@ -246,6 +378,10 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
             (r) => r.allSteps.any((s) => s.id == submitted),
           )) {
         widget.store.writeDraft(widget.draftKey, null);
+        return;
+      }
+      if (_base != null && draft['original'] != jsonEncode(_base!.toJson())) {
+        _conflict = '这条记录在其他地方修改过，已保留未提交的本机输入。';
         return;
       }
       final data = Map<String, String>.from(draft['text']);
@@ -286,6 +422,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
       }
       _readingsOpen = _hasReading;
       _hasDraft = _restored = true;
+      _schedule();
     } catch (_) {
       _draftError = '原草稿无法读取，已保留原文。';
     }
@@ -293,6 +430,8 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
 
   @override
   void dispose() {
+    _timer?.cancel();
+    if (_dirty) unawaited(_flush(closing: true));
     for (final node in _focus.values) {
       node.dispose();
     }
@@ -303,13 +442,14 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
   }
 
   void _draft([String? submitted]) {
-    if (_draftError != null && !_hasDraft) return;
+    if (_conflict != null || (_draftError != null && !_hasDraft)) return;
     _hasDraft = true;
     try {
       widget.store.writeDraft(
         widget.draftKey,
         jsonEncode({
           'origin': _origin,
+          if (_base != null) 'original': jsonEncode(_base!.toJson()),
           if (widget.addition != null) 'sumFields': _sum.toList(),
           if (widget.explore != null) 'paramRows': _paramRows,
           'labels': {for (final s in _samples) s.id: s.label},
@@ -336,6 +476,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
     _error = null;
     mutation();
     _draft();
+    _schedule();
   });
 
   Future<void> _discard() async {
@@ -442,14 +583,17 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         onAdded: _onPhoto,
         dropped: dropped,
       );
-      if (android && mounted && empty && _files.isEmpty) {
+      if (android && mounted && !_dirty && empty && _files.isEmpty) {
         widget.store.writeDraft(widget.draftKey, null);
         _hasDraft = false;
       }
     } catch (e) {
       if (mounted) setState(() => _error = '无法添加照片，请检查文件和访问权限。$e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_dirty) _schedule();
+      }
     }
   }
 
@@ -464,12 +608,17 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
           () => _error = e is FormatException ? e.message : '粘贴失败，请使用添加照片。',
         );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_dirty) _schedule();
+      }
     }
   }
 
   Future<void> _record() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
+    _timer?.cancel();
     final empty = !_hasDraft;
     try {
       setState(_draft);
@@ -502,9 +651,12 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         _files.addAll(files);
         _hasDraft = !clear;
         _error = null;
+        if (!clear && widget.existing != null) _dirty = true;
       });
     } catch (e) {
       if (mounted) setState(() => _error = '录音未添加，请检查草稿。$e');
+    } finally {
+      if (mounted && _dirty) _schedule();
     }
   }
 
@@ -644,7 +796,8 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         throw const FormatException('附加读数需随工艺保存，请先清空读数再改存为随记。');
       }
       final readings = note ? <LabStep>[] : _readings(time);
-      if ((temporary == null || note) &&
+      if ((!_inline || note) &&
+          (temporary == null || note) &&
           !values.values.any((v) => v.isNotEmpty) &&
           actual.isEmpty &&
           text.isEmpty &&
@@ -948,6 +1101,184 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
     ],
   );
 
+  Widget _cardFields(List<String> photos) {
+    final actual = widget.existing != null;
+    final error = _conflict ?? _draftError ?? _error;
+    final keys = {
+      ...widget.preset.keys,
+      ..._fields.keys
+          .where((k) => k.startsWith('preset:'))
+          .map((k) => k.substring(7)),
+    }..remove('设备');
+    final wide = MediaQuery.sizeOf(context).width >= 680;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
+          if (actual) {
+            _flush();
+          } else {
+            _change(() {});
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+          if (actual) {
+            _flush();
+          } else {
+            _change(() {});
+          }
+        },
+        if (LabPlatform.current.desktop)
+          const SingleActivator(
+            LogicalKeyboardKey.keyV,
+            control: true,
+          ): () async {
+            final text = await Clipboard.getData(Clipboard.kTextPlain);
+            if (!mounted) return;
+            if (text?.text?.isNotEmpty == true) {
+              final focus = FocusManager.instance.primaryFocus?.context;
+              if (focus != null)
+                Actions.maybeInvoke(
+                  focus,
+                  const PasteTextIntent(SelectionChangedCause.keyboard),
+                );
+            } else if (!_busy) {
+              await _paste();
+            }
+          },
+      },
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [
+            if (_conflict == null) ...[
+              if (!actual && widget.samples.length > 1)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text('适用样品 · ${_chosen.length} 片'),
+                  children: [_owners()],
+                ),
+              if (!actual && widget.hint.isNotEmpty) Text(widget.hint),
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _input(
+                        'preset:设备',
+                        '设备',
+                        suggest: SuggestionKind.equipment,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: _input('actual', '实际参数或完成情况')),
+                  ],
+                )
+              else ...[
+                _input('preset:设备', '设备', suggest: SuggestionKind.equipment),
+                _input('actual', '实际参数或完成情况', lines: 2),
+              ],
+              for (final key in keys) _input('preset:$key', key),
+              _input(
+                'note',
+                _chosen.length > 1 ? '共同备注（选填）' : '备注（选填）',
+                lines: 2,
+              ),
+              if (!actual && _chosen.length > 1)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('单片备注（选填）'),
+                  children: [
+                    for (final s in _samples)
+                      KeyedSubtree(
+                        key: ValueKey(('sample-note', s.id)),
+                        child: _input(
+                          'sample-note:${s.id}',
+                          '${s.label} · 单片备注',
+                          lines: 2,
+                        ),
+                      ),
+                  ],
+                ),
+              _attachments(photos),
+              if (LabPlatform.current.desktop)
+                for (final (i, file) in photos.indexed)
+                  _input('caption:$file', '图 ${i + 1} 图注（选填）'),
+              if (!actual) _readingFields(),
+              if (!actual && _warning)
+                CheckboxListTile(
+                  title: const Text('发现异常，稍后处理'),
+                  value: _warning,
+                  onChanged: (v) => _change(() => _warning = v == true),
+                ),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  TextButton.icon(
+                    onPressed: _pickTime,
+                    icon: const Icon(Icons.schedule, size: 17),
+                    label: Text(
+                      _time == null
+                          ? '完成时记下时间'
+                          : _time.toString().substring(0, 16),
+                    ),
+                  ),
+                  for (final t in _photoTimes.values)
+                    ActionChip(
+                      label: Text('采用照片时间 ${t.toString().substring(0, 16)}'),
+                      onPressed: () => _change(() => _time = t),
+                    ),
+                  if (!actual)
+                    if (_manualDay[widget.store] case final last?)
+                      ActionChip(
+                        label: const Text('沿用上次日期'),
+                        onPressed: () => _pickTime(reuse: last),
+                      ),
+                  if (!actual && _hasDraft)
+                    IconButton(
+                      tooltip: '放弃草稿',
+                      onPressed: _discard,
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                ],
+              ),
+            ],
+            if (error != null)
+              Text(
+                error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            if (_busy) const LinearProgressIndicator(),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    error != null
+                        ? ''
+                        : actual
+                        ? (_dirty ? '保存中…' : '已自动保存')
+                        : _hasDraft
+                        ? '已自动保存到本机，完成后同步'
+                        : '',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                if (!actual)
+                  FilledButton(
+                    key: ValueKey(('finish-task', widget.taskId)),
+                    onPressed: _busy || _draftError != null ? null : _save,
+                    child: const Text('完成'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final previous = widget.previous?.fields['实际参数'] ?? '';
@@ -961,6 +1292,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         ? null
         : lastDay;
     final photos = _files.where((file) => !isAudioFile(file)).toList();
+    if (_inline) return _cardFields(photos);
     final issues = _showParamIssues
         ? FlowParam.nameErrors(_exploreParams, ignoreBlank: true)
         : const <int, String>{};

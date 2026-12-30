@@ -1,3 +1,6 @@
+import 'sample_cover.dart';
+import 'sample_lineage.dart';
+import 'sample_process_view.dart';
 import 'package:flutter/material.dart';
 
 import 'actions.dart';
@@ -66,6 +69,7 @@ class NotebookHome extends StatefulWidget {
 
 class _NotebookHomeState extends State<NotebookHome> {
   final query = TextEditingController();
+  final _openCards = <(String, String)>{};
   @override
   void dispose() {
     query.dispose();
@@ -146,7 +150,9 @@ class _NotebookHomeState extends State<NotebookHome> {
     final shown = searching
         ? recent
         : recent.take(widget.mobile ? 3 : 6).toList();
-    final pending = recent.where((v) => v.$3.events.any(v.$3.issue)).toList();
+    final pending = recent
+        .where((v) => v.$3.sheet.unresolved.isNotEmpty)
+        .toList();
     void detail(
       FlowWorkspace w,
       LabSample s, {
@@ -174,7 +180,9 @@ class _NotebookHomeState extends State<NotebookHome> {
     );
     Widget sampleTile((FlowWorkspace, LabSample, SampleRoute, DateTime) item) {
       final (w, s, r, _) = item;
-      final issues = r.events.where(r.issue).length;
+      final issues = r.sheet.unresolved.length;
+      final token = (w.project, s.id);
+      final peek = _openCards.contains(token);
       final plan = r.plan;
       final done = r.handledCount;
       final total = plan?.tasks.length ?? 0;
@@ -186,84 +194,159 @@ class _NotebookHomeState extends State<NotebookHome> {
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(color: colors.outlineVariant),
         ),
-        color: colors.surface,
+        color: colors.surfaceContainerLow,
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => detail(w, s),
-          child: Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              onTap: () => detail(w, s),
+              child: SizedBox(
+                height: 104,
+                child: Stack(
+                  fit: StackFit.expand,
                   children: [
-                    Expanded(
-                      child: Text(
-                        s.label,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
+                    SampleCover(
+                      image: store.sampleCover(s.id),
+                      position: w.samples.indexOf(s),
+                    ),
+                    Positioned(
+                      left: 10,
+                      top: 9,
+                      right: 10,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 3,
+                            horizontal: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black45,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            w.project,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white),
+                          ),
                         ),
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        w.project.isEmpty ? '未分组' : w.project,
-                        style: theme.textTheme.bodySmall,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right, size: 18),
                   ],
                 ),
-                const SizedBox(height: 6),
-                if (total > 0) ...[
-                  Text(
-                    plan!.name +
-                        (r.state.skipped.isEmpty
-                            ? '   $done / $total 步'
-                            : ' · ${r.progressLabel}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 9),
-                    child: LinearProgressIndicator(
-                      value: done / total,
-                      borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+            InkWell(
+              onTap: () => detail(w, s),
+              child: Padding(
+                padding: const EdgeInsets.all(15),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            s.label,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (w.data.routes.containsKey(s.id))
+                          Flexible(
+                            child: Text(
+                              status,
+                              style: theme.textTheme.bodySmall,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        const Icon(Icons.chevron_right, size: 18),
+                      ],
                     ),
+                    const SizedBox(height: 6),
+                    if (total > 0) ...[
+                      Text(
+                        plan!.name +
+                            (r.state.skipped.isEmpty
+                                ? '   $done / $total 步'
+                                : ' · ${r.progressLabel}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        child: LinearProgressIndicator(
+                          value: done / total,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                    ],
+                    if (s.location.isNotEmpty) Text('位置 · ${s.location}'),
+                    if (r.state.statusNote.isNotEmpty) Text(r.state.statusNote),
+                    Text(
+                      (r.next != null && status == '进行中' ? '下一步 · ' : '') +
+                          r.nextLabel,
+                      style: TextStyle(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (issues > 0)
+                      TextButton.icon(
+                        onPressed: () => detail(w, s, issues: true),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colors.error,
+                        ),
+                        icon: const Icon(Icons.error_outline, size: 17),
+                        label: Text('$issues 项异常待处理'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  if (status == '进行中')
+                    FilledButton.tonalIcon(
+                      onPressed: () => detail(w, s, quick: r.next != null),
+                      icon: const Icon(Icons.add, size: 17),
+                      label: Text(r.next != null ? '记录下一步' : '查看工艺单'),
+                    ),
+                  TextButton.icon(
+                    onPressed: () => setState(() {
+                      if (!_openCards.remove(token)) _openCards.add(token);
+                    }),
+                    iconAlignment: IconAlignment.end,
+                    icon: Icon(peek ? Icons.expand_less : Icons.expand_more),
+                    label: Text(peek ? '收起工艺' : '展开工艺'),
                   ),
                 ],
-                if (s.location.isNotEmpty) Text('位置 · ${s.location}'),
-                if (r.state.statusNote.isNotEmpty) Text(r.state.statusNote),
-                Text(
-                  (r.next != null && status == '进行中' ? '下一步 · ' : '') +
-                      r.nextLabel,
-                  style: TextStyle(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (issues > 0)
-                  TextButton.icon(
-                    onPressed: () => detail(w, s, issues: true),
-                    style: TextButton.styleFrom(foregroundColor: colors.error),
-                    icon: const Icon(Icons.error_outline, size: 17),
-                    label: Text('$issues 项异常待处理'),
-                  ),
-                if (status == '进行中')
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.tonalIcon(
-                      onPressed: () => detail(w, s, quick: true),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: Text(r.next == null ? '记录工艺' : '记录下一步'),
-                    ),
-                  ),
-              ],
+              ),
             ),
-          ),
+            if (peek)
+              ProcessSummary(
+                store: store,
+                profile: SampleProfile(
+                  s,
+                  w.records
+                      .where((e) => e.participants.any((p) => p.id == s.id))
+                      .toList(),
+                  w.project,
+                ),
+                profiles: SampleProfile.list(store, RecordSearch('')),
+                expanded: {for (final k in _openCards) k.$2},
+                mobile: widget.mobile,
+              ),
+          ],
         ),
       );
     }
@@ -366,7 +449,12 @@ class _NotebookHomeState extends State<NotebookHome> {
                     leading: Icon(Icons.error_outline, color: colors.error),
                     title: Text(item.$2.label + ' · ' + item.$1.project),
                     subtitle: Text(
-                      item.$3.events.where(item.$3.issue).last.step.title,
+                      item.$3.events
+                              .where(item.$3.issue)
+                              .lastOrNull
+                              ?.step
+                              .title ??
+                          "待复查",
                     ),
                     onTap: () => detail(item.$1, item.$2, issues: true),
                   ),

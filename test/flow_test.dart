@@ -1,6 +1,6 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:labnote/model.dart';
@@ -87,6 +87,9 @@ void main() {
     expect(partial.pendingRework, {start.link.task, repeat.link.task});
     expect(partial.current[keep.link.task]!.key, keep.key);
     expect(partial.doneCount, 3);
+    final json = partial.state.toJson();
+    expect((json['rounds'] as List).single, isNot(contains('retained')));
+    expect(FlowState.fromJson(json).rounds.single.retained, contains(keep.key));
     expect(
       partial.events
           .where((e) => e.step.reading != null)
@@ -450,13 +453,13 @@ void main() {
     await pressNav(t, find.byKey(ValueKey(('record-task', fourth.id))));
     await t.enterText(find.byKey(const ValueKey('flow-actual')), '42');
     await t.pumpAndSettle();
-    await pressNav(t, find.text('保留草稿'));
+    expect(store.drafts, hasLength(1));
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
     await pressNav(t, find.text('有 1 条记录未保存'));
     await pressNav(t, find.text('样品记录草稿'));
     expect(find.text('42'), findsOneWidget);
-    await pressNav(t, find.text('保存记录'));
+    await pressNav(t, find.text('完成'));
     expect(route().current.keys, [fourth.id]);
     expect(route().next!.name, '清洗');
     expect(store.drafts, isEmpty);
@@ -521,7 +524,7 @@ void main() {
     );
     await t.pumpAndSettle();
     for (final (position, name) in [
-      ('放在阶段最前面', '清洗前检查'),
+      ('放在模块最前面', '清洗前检查'),
       ('在 1.1 清洗前检查后', '补充观察'),
     ]) {
       await pressNav(t, find.text('添加步骤'));
@@ -529,7 +532,7 @@ void main() {
       await pressNav(t, find.text(position).last);
       await t.enterText(find.byType(TextField).first, name);
       await pressNav(t, find.text('确认添加'));
-      expect(find.textContaining(name).hitTestable(), findsOneWidget);
+      expect(find.textContaining('　$name').hitTestable(), findsOneWidget);
     }
     expect(route().plan!.tasks.take(2).map((t) => t.name), ['清洗前检查', '补充观察']);
     expect(
@@ -543,7 +546,135 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('电脑快捷搜索能从首页打开样品，再从样品搜索配方', (t) async {
+    t.view.physicalSize = const Size(1280, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    store.saveLibraryItem(FlowItem(kind: FlowKind.recipe, name: '参考配方'));
+    await t.pumpWidget(MaterialApp(home: DesktopShell(store: store)));
+    Future<void> go(String query) async {
+      await t.pumpAndSettle();
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).last, query);
+      await t.pumpAndSettle();
+      await pressNav(
+        t,
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(ListTile, query),
+        ),
+      );
+    }
+
+    await go('S01');
+    expect(find.text('器件  /  S01'), findsOneWidget);
+    await go('参考配方');
+    expect(find.text('编辑 配方'), findsOneWidget);
+  });
+
+  test('空模块和未做步骤异常保留在快照，批量修改不改工艺', () async {
+    final empty = FlowStage(name: '预留', tasks: []);
+    await w().insertModule(a.id, 0, empty);
+    final task = plan.tasks.first;
+    await w().markPending(a.id, task.id, '需重新检查');
+    final ids = {a.id, b.id};
+    store.batchLocation(w(), ids, 'A3');
+    await w().batchStatus(ids, '外发中', '待测');
+    await w().setStatus(a.id, '进行中');
+    await save();
+    final copy = await LabStore.open(Directory('${base.path}/copy'));
+    try {
+      await copy.mergeSnapshot(await store.snapshot());
+      final replica = FlowWorkspace(copy, '器件');
+      expect(replica.samples.every((s) => s.location == 'A3'), isTrue);
+      expect(replica.route(b.id).status, '外发中');
+      final r = replica.route(a.id);
+      expect(r.sheet.modules.first.id, empty.id);
+      expect(r.sheet.abnormal(task.id), isTrue);
+      expect(r.events.first.link.extra['issueReason'], '需重新检查');
+      expect(r.sheet.pendingReason(task.id), isEmpty);
+    } finally {
+      copy.dispose();
+    }
+  });
   for (final width in [320.0, 1366.0]) {
+    testWidgets('同一起点连续返工两轮，各轮分别折叠，调整模块和步骤不串历史 · $width', (t) async {
+      LabPlatform.debugOverride = width < 600
+          ? LabPlatform.android
+          : LabPlatform.windows;
+      addTearDown(() => LabPlatform.debugOverride = null);
+      t.view.physicalSize = Size(width, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final stage = plan.stages.first;
+      final other = FlowStage(
+        name: '测试',
+        tasks: [FlowTask(name: '电学测试')],
+      );
+      await w().insertModule(a.id, 1, other);
+      for (var round = 0; round < 2; round++) {
+        while (route().next != other.tasks.single) {
+          await save();
+        }
+        await redo();
+      }
+      expect(route().doneCount, 1);
+      final originals = route().events.map((e) => e.step.toJson()).toList();
+      expect(originals, hasLength(9));
+      final rounds = route().rounds;
+      await t.pumpWidget(
+        MaterialApp(
+          home: FlowDetail(store: store, project: '器件', sampleId: a.id),
+        ),
+      );
+      await t.pumpAndSettle();
+      final old = find.textContaining('1.2　匀胶 · 异常');
+      final folds = find.text('返工前已做 · 1.3、1.4、1.5（3 步）');
+      expect(old, findsNWidgets(2));
+      expect(folds, findsNWidgets(2));
+      final order = [
+        old.first,
+        folds.first,
+        old.last,
+        folds.last,
+        find.text('1.2　匀胶'),
+        find.text('1.3　前烘'),
+        find.text('1.4　曝光'),
+        find.text('1.5　显影'),
+      ];
+      for (var i = 1; i < order.length; i++) {
+        expect(
+          t.getTopLeft(order[i]).dy,
+          greaterThan(t.getTopLeft(order[i - 1]).dy),
+        );
+      }
+      final fold = find.byKey(ValueKey(('fold-round', rounds.last.start)));
+      await pressNav(t, fold);
+      expect(find.textContaining('前烘 · 第 1 轮返工前'), findsNothing);
+      expect(find.textContaining('前烘 · 第 2 轮返工前'), findsOneWidget);
+      await pressNav(t, fold);
+      await pressNav(t, find.text('调整模块顺序'));
+      expect(find.byTooltip('上移 测试'), findsOneWidget);
+      expect(find.byTooltip('上移 匀胶'), findsNothing);
+      await pressNav(t, find.byTooltip('上移 测试'));
+      await pressNav(t, find.text('保存顺序'));
+      expect(route().plan!.stages.last.id, stage.id);
+      await pressNav(t, find.byKey(ValueKey(('order-steps', stage.id))));
+      expect(find.byTooltip('上移 测试'), findsNothing);
+      await pressNav(t, find.byTooltip('上移 曝光'));
+      await pressNav(t, find.text('保存顺序'));
+      expect(route().plan!.stages.last.tasks[2].name, '曝光');
+      expect(route().events.map((e) => e.step.toJson()), originals);
+      expect(
+        route().rounds.map((r) => r.toJson()),
+        rounds.map((r) => r.toJson()),
+      );
+      expect(w().route(b.id).plan!.toJson(), plan.toJson());
+      expect(t.takeException(), isNull);
+    });
     testWidgets('整段只选本阶段已执行工艺，自定义允许跨阶段同名步骤 at $width', (t) async {
       t.view.physicalSize = Size(width, 680);
       t.view.devicePixelRatio = 1;
@@ -579,7 +710,11 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      await pressNav(t, find.text('整段返工'));
+      await pressNav(
+        t,
+        find.byKey(ValueKey(('sample-menu', first.tasks.first.id))),
+      );
+      await pressNav(t, find.text('再做一次'));
       expect(find.text('已选 2 步'), findsOneWidget);
       await pressNav(t, find.text('确认返工'));
       expect(route().current.keys, [second.tasks.last.id]);
@@ -587,12 +722,21 @@ void main() {
         first.tasks.first.id,
         first.tasks.last.id,
       });
-      await t.scrollUntilVisible(find.text('撤销本次返工'), -250);
+      await pressNav(t, find.text('更多'));
       await pressNav(t, find.text('撤销本次返工'));
-      await pressNav(t, find.text('整段返工'));
-      await pressNav(t, find.text('从本阶段开始全部返工'));
+      await pressNav(
+        t,
+        find.byKey(ValueKey(('sample-menu', first.tasks.first.id))),
+      );
+      await pressNav(t, find.text('再做一次'));
+      await pressNav(t, find.text('全选后续'));
       expect(find.text('已选 3 步'), findsOneWidget);
-      await pressNav(t, find.text('1.3　检查'));
+      await pressNav(
+        t,
+        find.byKey(
+          ValueKey(('rework', route().current[first.tasks.last.id]!.key)),
+        ),
+      );
       expect(find.text('已选 2 步'), findsOneWidget);
       final reason = find.byKey(const ValueKey('rework-reason'));
       await t.ensureVisible(reason);
@@ -650,7 +794,7 @@ void main() {
       await pressNav(t, record);
       await t.enterText(find.byKey(const ValueKey('flow-actual')), '原检查草稿');
       await t.pumpAndSettle();
-      await pressNav(t, find.text('保留草稿'));
+      await pressNav(t, record);
       final before = w().book!;
       await pressNav(t, find.text('添加步骤'));
       final picker = find.byType(DropdownButtonFormField<int>);
@@ -687,11 +831,11 @@ void main() {
       await pressNav(t, find.text('7.3　补充检查'));
       expect(find.text('原检查草稿'), findsNothing);
       await t.enterText(find.byKey(const ValueKey('flow-actual')), '只记新增步骤');
-      await pressNav(t, find.text('保存记录'));
+      await pressNav(t, find.text('完成'));
       expect(route().current[added.id]!.step.fields['实际参数'], '只记新增步骤');
       await pressNav(t, find.text('7.4　结果检查'));
       expect(find.text('原检查草稿'), findsOneWidget);
-      await pressNav(t, find.text('保存记录'));
+      await pressNav(t, find.text('完成'));
       expect(route().current[original.id]!.step.fields['实际参数'], '原检查草稿');
       expect(store.drafts, isEmpty);
       expect(t.takeException(), isNull);
@@ -751,7 +895,7 @@ void main() {
       expect(find.textContaining('3 / 4 步'), findsOneWidget);
       await pressNav(t, find.text('2.4　显微复检'));
       await t.enterText(find.byKey(const ValueKey('flow-actual')), '边缘正常');
-      await pressNav(t, find.text('保存记录'));
+      await pressNav(t, find.text('完成'));
       expect(route().current[added.id]!.step.fields['实际参数'], '边缘正常');
       expect(route().next, isNull);
       expect(find.textContaining('4 / 4 步'), findsOneWidget);
@@ -783,16 +927,14 @@ void main() {
       await pressNav(t, find.text('复核'));
       await pressNav(t, find.textContaining('2.1　检查'));
       await t.enterText(find.byKey(const ValueKey('flow-note')), '先记现象');
-      await pressNav(t, find.text('保存记录'));
+      await pressNav(t, find.text('完成'));
       expect(route().doneCount, 1);
       expect(route().next!.name, '清洗');
       final before = route().current[later.id]!.step;
-      await pressNav(t, find.byTooltip('修改记录：检查'));
-      final actual = find.byWidgetPredicate(
-        (w) => w is TextField && w.decoration?.labelText == '实际参数',
-      );
+      await pressNav(t, find.byKey(ValueKey(('record-task', later.id))));
+      final actual = find.byKey(const ValueKey('flow-actual'));
       await t.enterText(actual, '补填 25');
-      await pressNav(t, find.text('保存记录'));
+      await pressNav(t, find.byKey(ValueKey(('record-task', later.id))));
       final after = route().current[later.id]!.step;
       expect(after.fields['实际参数'], '补填 25');
       expect(after.note, before.note);
@@ -806,7 +948,7 @@ void main() {
       await t.scrollUntilVisible(find.textContaining('1.2　匀胶'), -240);
       await pressNav(t, find.textContaining('1.2　匀胶'));
       await t.enterText(find.byKey(const ValueKey('flow-actual')), 'A');
-      await pressNav(t, find.text('保存记录'));
+      await pressNav(t, find.text('完成'));
       expect(route().doneCount, 2);
       expect(route().next!.name, '清洗');
       expect(t.takeException(), isNull);
@@ -845,7 +987,10 @@ void main() {
         expect(find.text('工艺方案'), findsOneWidget);
         await t.tap(find.text('S01').first);
         await t.pumpAndSettle();
-        expect(find.text('记录下一步'), findsOneWidget);
+        expect(
+          find.byKey(ValueKey(('record-task', plan.tasks.first.id))),
+          findsOneWidget,
+        );
         expect(t.takeException(), isNull);
       },
     );
@@ -867,7 +1012,8 @@ void main() {
       final original = route().active.map((e) => e.key).toList();
       Future<void> redoSecond() async {
         await pressNav(t, find.byTooltip('调整本片步骤：匀胶'));
-        await pressNav(t, find.text('从这步返工'));
+        await pressNav(t, find.text('再做一次'));
+        await pressNav(t, find.text('仅当前步骤'));
       }
 
       await redoSecond();
@@ -875,24 +1021,23 @@ void main() {
       expect(route().rounds.single.keys, [original[1]]);
       expect(route().doneCount, 4);
       expect(find.text('待返工'), findsOneWidget);
-      await t.scrollUntilVisible(find.text('撤销本次返工'), -260);
+      await pressNav(t, find.text('更多'));
       await pressNav(t, find.text('撤销本次返工'));
       expect(route().doneCount, 5);
-      await pressNav(t, find.text('1.2 · 匀胶'));
-      await pressNav(t, find.text('从这步返工'));
-      await pressNav(t, find.text('自定义返工范围'));
-      await pressNav(t, find.text('1.4　曝光'));
+      await redoSecond();
+      await pressNav(t, find.byKey(ValueKey(('rework', original[3]))));
       await pressNav(t, find.text('取消'));
       expect(route().rounds, isEmpty);
       await redoSecond();
-      await pressNav(t, find.text('自定义返工范围'));
-      await pressNav(t, find.text('1.4　曝光'));
+      await pressNav(t, find.byKey(ValueKey(('rework', original[3]))));
       await pressNav(t, find.text('确认返工'));
       expect(route().rounds.single.keys, [original[1], original[3]]);
       expect(route().doneCount, 3);
-      expect(find.text('待返工'), findsNWidgets(2));
-      expect(find.text('1.3 · 前烘'), findsOneWidget);
-      expect(find.text('1.5 · 显影'), findsOneWidget);
+      expect(find.text('待返工'), findsOneWidget);
+      expect(find.text('待重做'), findsOneWidget);
+      expect(find.text('1.3　前烘'), findsOneWidget);
+      expect(find.text('1.5　显影'), findsOneWidget);
+      expect(find.text('匀胶返工前完成'), findsNWidgets(2));
       expect(w().route(b.id).doneCount, 5);
       expect(t.takeException(), isNull);
     });
@@ -921,18 +1066,30 @@ void main() {
       }
 
       await tap(find.byTooltip('调整本片步骤：匀胶'));
-      await tap(find.text('从这步返工'));
-      await tap(find.text('从当前步骤开始全部返工'));
+      await tap(find.text('再做一次'));
+      expect(find.text('已选 4 步'), findsOneWidget);
       await tap(find.text('确认返工'));
       expect(route().doneCount, 1);
-      await tap(find.textContaining('折叠的 3 步'));
-      expect(find.textContaining('前烘 · 历史'), findsOneWidget);
+      final fold = find.text('返工前已做 · 1.3、1.4、1.5（3 步）');
+      final history = find.textContaining('1.2　匀胶 · 异常');
+      expect(t.getTopLeft(history).dy, lessThan(t.getTopLeft(fold).dy));
+      expect(
+        t.getTopLeft(fold).dy,
+        lessThan(t.getTopLeft(find.text('1.2　匀胶')).dy),
+      );
+      expect(find.textContaining('前烘 · 第 1 轮返工前'), findsNothing);
+      await tap(fold);
+      expect(find.textContaining('前烘 · 第 1 轮返工前'), findsOneWidget);
+      await tap(fold);
       await tap(find.byKey(ValueKey(('record-task', plan.tasks[1].id))));
       await t.enterText(find.byKey(const ValueKey('flow-actual')), '3000 rpm');
-      await tap(find.text('保存记录'));
+      await pressNav(t, find.text('完成'));
       expect(route().doneCount, 2);
       expect(store.drafts, isEmpty);
-      await tap(find.text('1.2 · 匀胶'));
+      await tap(find.text('1.2　匀胶'));
+      await tap(find.text('已复查，确认恢复正常'));
+      expect(find.text('已恢复'), findsOneWidget);
+      await tap(find.text('记录详情与附件'));
       await tap(find.text('历次对比'));
       expect(find.textContaining('3000 rpm'), findsWidgets);
       expect(find.textContaining('初次数据'), findsWidgets);

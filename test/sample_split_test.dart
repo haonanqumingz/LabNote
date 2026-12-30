@@ -433,7 +433,9 @@ void main() {
     expect(find.textContaining('分片来源'), findsOneWidget);
     expect(find.byTooltip('修改记录：清洗'), findsNothing);
     expect(find.textContaining('继承自 S01'), findsOneWidget);
-    await pressNav(t, find.textContaining('1.1 · 清洗'));
+    await pressNav(t, find.text('1.1　清洗'));
+    expect(find.textContaining('分片前的记录只读'), findsOneWidget);
+    await pressNav(t, find.text('记录详情与附件'));
     expect(find.text('更正记录'), findsNothing);
     expect(find.text('移到回收站'), findsNothing);
     expect(find.text('从这步返工'), findsOneWidget);

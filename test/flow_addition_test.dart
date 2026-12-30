@@ -135,12 +135,14 @@ void main() {
     final menu = find.byKey(ValueKey(('sample-menu', task.id)));
     if (menu.evaluate().isEmpty) await tap(find.text('图形').last);
     await tap(menu);
+    await tap(find.text('再做一次'));
     await tap(find.text('补做一次（累加）'));
     await t.enterText(find.byKey(const ValueKey('flow-preset:刻蚀时间 (s)')), '15');
     await t.pumpAndSettle();
     expect(find.text('累计 75'), findsOneWidget);
     await tap(find.text('保存补做'));
     expect(totals(a)['刻蚀时间 (s)'], '75');
-    expect(find.textContaining('含补做 1 次'), findsWidgets);
+    expect(find.text('补做'), findsOneWidget);
+    expect(find.textContaining('2 次'), findsWidgets);
   });
 }

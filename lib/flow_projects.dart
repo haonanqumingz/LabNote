@@ -14,7 +14,7 @@ import 'harmony_media.dart';
 import 'lab_platform.dart';
 import 'management_menu.dart';
 import 'media.dart' show sampleCoverPng;
-import 'mobile_wafer.dart';
+import 'sample_cover.dart';
 import 'model.dart';
 import 'project_form.dart';
 import 'sample_lineage.dart';
@@ -412,6 +412,43 @@ class _FlowProjectsState extends State<FlowProjects>
     );
   }
 
+  Future<void> _batchEdit(FlowWorkspace w, bool location) async {
+    final selected = <String>{};
+    var status = '进行中', value = '';
+    await showProjectForm(
+      context,
+      title: location ? '批量改存放位置' : '批量改状态',
+      submit: '确认修改',
+      fields: (change) => [
+        if (!location)
+          DropdownButtonFormField<String>(
+            initialValue: status,
+            items: [
+              for (final s in _statuses)
+                DropdownMenuItem(value: s, child: Text(s)),
+            ],
+            onChanged: (v) => change(() => status = v ?? status),
+          ),
+        TextField(
+          decoration: InputDecoration(
+            labelText: location ? '存放位置（留空清除）' : '状态说明（选填）',
+          ),
+          onChanged: (v) => value = v.trim(),
+        ),
+        Text('已选 ${selected.length} 片 · 仅修改当前项目'),
+        _choose(w, selected, change),
+      ],
+      save: () async {
+        if (selected.isEmpty) throw const FormatException('请先选择样品。');
+        if (location) {
+          store.batchLocation(w, selected, value);
+        } else {
+          await w.batchStatus(selected, status, value);
+        }
+      },
+    );
+  }
+
   Future<void> _batchAppend(FlowWorkspace w) async {
     final selected = <String>{};
     FlowItem? item;
@@ -439,7 +476,7 @@ class _FlowProjectsState extends State<FlowProjects>
                     recipe = item!.children.firstOrNull;
                   });
                 },
-                child: Text(kind == FlowKind.step ? '选择 Step' : '选择 Module'),
+                child: Text(kind == FlowKind.step ? '选择 步骤' : '选择 模块'),
               ),
           ],
         ),
@@ -469,8 +506,7 @@ class _FlowProjectsState extends State<FlowProjects>
         _choose(w, selected, change, ongoing: true),
       ],
       save: () async {
-        if (item == null)
-          throw const FormatException('请先从 Flow 库选择 Module 或 Step。');
+        if (item == null) throw const FormatException('请先从 Flow 库选择模块或步骤。');
         if (selected.isEmpty) throw const FormatException('请至少选择一片样品。');
         await w.appendLibraryItem(
           item!,
@@ -1041,9 +1077,26 @@ class _FlowProjectsState extends State<FlowProjects>
                           selected: _byMother,
                           onSelected: (v) => setState(() => _byMother = v),
                         ),
-                      if (LabPlatform.current.desktop &&
-                          !w.data.archived &&
-                          statuses.containsValue('进行中'))
+                      if (!w.data.archived)
+                        PopupMenuButton<bool>(
+                          tooltip: '批量修改',
+                          onSelected: (v) => _batchEdit(w, v),
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: true, child: Text('批量改存放位置')),
+                            PopupMenuItem(value: false, child: Text('批量改状态')),
+                          ],
+                          child: const Padding(
+                            padding: EdgeInsets.all(10),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('批量修改'),
+                                Icon(Icons.expand_more, size: 17),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (!w.data.archived && statuses.containsValue('进行中'))
                         TextButton.icon(
                           onPressed: () => _batchAppend(w),
                           icon: const Icon(Icons.playlist_add),
@@ -1432,7 +1485,7 @@ class _Meter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = route.plan;
-    final issues = route.events.where(route.issue).length;
+    final issues = route.sheet.unresolved.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1440,7 +1493,7 @@ class _Meter extends StatelessWidget {
       children: [
         if (p != null) ...[
           Text(
-            '${p.name} · 阶段 ${route.stageCount}/${p.stages.length} · ${route.progressLabel}',
+            '${p.name} · 模块 ${route.stageCount}/${route.sheet.modules.length} · ${route.progressLabel}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           LinearProgressIndicator(
@@ -1544,24 +1597,10 @@ class _SampleCardState extends State<_SampleCard> {
 
   @override
   Widget build(BuildContext context) {
-    const colors = [
-      [Color(0xff064a46), Color(0xff159b83)],
-      [Color(0xff263963), Color(0xff6879bd)],
-      [Color(0xff10415c), Color(0xff3b97a3)],
-      [Color(0xff483368), Color(0xff936cb5)],
-    ];
     final metadata = [
       if (widget.route.state.split case final split?) '母片 ${split.label}',
       _metadata(widget.sample),
     ].where((v) => v.isNotEmpty).join(' · ');
-    final placeholder = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: colors[widget.position % colors.length],
-        ),
-      ),
-      child: const Center(child: FittedBox(child: WaferArt())),
-    );
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -1579,14 +1618,7 @@ class _SampleCardState extends State<_SampleCard> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (_cover == null)
-                        placeholder
-                      else
-                        Image.memory(
-                          _cover!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => placeholder,
-                        ),
+                      SampleCover(image: _cover, position: widget.position),
                       Positioned(
                         right: 9,
                         top: 9,
@@ -1714,7 +1746,27 @@ class _SampleCardState extends State<_SampleCard> {
             child: Wrap(
               alignment: WrapAlignment.spaceBetween,
               children: [
-                TextButton(onPressed: widget.onOpen, child: const Text('查看记录')),
+                if (widget.route.next != null && widget.route.status == '进行中')
+                  TextButton.icon(
+                    icon: const Icon(Icons.add, size: 17),
+                    label: const Text('记录下一步'),
+                    onPressed: () => Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => FlowDetail(
+                          store: widget.store,
+                          project: widget.workspace.project,
+                          sampleId: widget.sample.id,
+                          startEntry: true,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  TextButton(
+                    onPressed: widget.onOpen,
+                    child: const Text('查看记录'),
+                  ),
                 TextButton.icon(
                   onPressed: widget.onToggle,
                   iconAlignment: IconAlignment.end,

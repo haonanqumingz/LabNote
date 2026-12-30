@@ -87,6 +87,7 @@ extension SampleSplitting on FlowWorkspace {
         if (e.link.parent.isNotEmpty) e.link.parent,
     };
     final snapshot = FlowState(
+      extra: source.state.extra,
       split: split,
       plan: source.plan,
       skipped: source.state.skipped,

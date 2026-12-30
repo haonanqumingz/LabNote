@@ -17,6 +17,24 @@ extension ProjectManagement on LabStore {
     };
   }
 
+  void batchLocation(FlowWorkspace w, Set<String> ids, String location) {
+    _checkWorkspace(w);
+    if (w.data.archived ||
+        ids.isEmpty ||
+        !w.samples.map((s) => s.id).toSet().containsAll(ids))
+      throw StateError('请核对项目和样品。');
+    _commit([
+      for (final r in w.records)
+        if (r.participants.any((s) => ids.contains(s.id)))
+          r.edit(
+            participants: [
+              for (final s in r.participants)
+                ids.contains(s.id) ? s.edit(location: location.trim()) : s,
+            ],
+          ),
+    ], local: true);
+  }
+
   void _checkWorkspace(FlowWorkspace w) {
     if (w.store != this ||
         w.version != dataVersion ||

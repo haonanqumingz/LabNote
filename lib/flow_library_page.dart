@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'actions.dart' show openTemplates;
 import 'flow.dart';
 import 'flow_catalog.dart';
@@ -536,6 +537,72 @@ class _EditorState extends State<_Editor> {
   late final parts = [
     for (final id in base?.children ?? <String>[]) (key: UniqueKey(), id: id),
   ];
+  bool createStep = false;
+  bool inlineRecipe = false;
+  final generated = <String, FlowItem>{};
+
+  Future<void> _chooseRecipes() async {
+    final items = await chooseLibraryItems(
+      context,
+      widget.store,
+      FlowKind.recipe,
+      multiple: true,
+      allowNew: false,
+    );
+    if (!mounted || items == null) return;
+    _change(() {
+      final steps = [
+        ...widget.store.library(FlowKind.step),
+        ...generated.values,
+      ];
+      for (final recipe in items) {
+        var step = steps
+            .where(
+              (s) =>
+                  s.children.length == 1 &&
+                  s.defaultRecipeId == recipe.id &&
+                  s.name == recipe.name,
+            )
+            .firstOrNull;
+        if (step == null) {
+          var title = recipe.name;
+          for (var n = 2; steps.any((s) => s.name == title); n++) {
+            title = '${recipe.name}（$n）';
+          }
+          step = FlowItem(
+            kind: FlowKind.step,
+            name: title,
+            children: [recipe.id],
+          );
+          steps.add(step);
+          generated[step.id] = step;
+        }
+        parts.add((key: UniqueKey(), id: step.id));
+      }
+    });
+  }
+
+  void _newParameter([int? after]) {
+    final row = _Param(const FlowParam(''));
+    _change(
+      () => params.insert(after == null ? params.length : after + 1, row),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = row.key.currentContext;
+      if (c == null) return;
+      final inputs = FocusScope.of(c).traversalDescendants;
+      final first = inputs
+          .where(
+            (node) =>
+                node.context?.findAncestorWidgetOfExactType<Row>()?.key ==
+                row.key,
+          )
+          .firstOrNull;
+      first?.requestFocus();
+      Scrollable.ensureVisible(c);
+    });
+  }
+
   final _nameKey = GlobalKey();
   bool _showIssues = false;
   String? get _nameIssue {
@@ -557,7 +624,9 @@ class _EditorState extends State<_Editor> {
   });
   void _save() {
     FocusScope.of(context).unfocus();
-    final rows = _rows;
+    final rows = kind == FlowKind.step && !inlineRecipe
+        ? const <FlowParam>[]
+        : _rows;
     final issues = FlowParam.nameErrors(rows, ignoreBlank: true);
     final invalidName = _nameIssue != null;
     if (invalidName || issues.isNotEmpty) {
@@ -569,6 +638,21 @@ class _EditorState extends State<_Editor> {
       return;
     }
     try {
+      final additions = <FlowItem>[
+        for (final e in generated.values)
+          if (parts.any((p) => p.id == e.id)) e,
+      ];
+      final values = rows.where((p) => !p.isBlank);
+      final recipe = inlineRecipe
+          ? FlowItem(
+              kind: FlowKind.recipe,
+              name: name,
+              equipment: equipment.trim(),
+              category: category.trim(),
+              params: values,
+            )
+          : null;
+      if (recipe != null) additions.add(recipe);
       final item = FlowItem(
         id: widget.previous?.id,
         lifecycle: lifecycle,
@@ -577,14 +661,22 @@ class _EditorState extends State<_Editor> {
         name: name,
         note: note.trim(),
         hint: base?.hint ?? '',
-        category: category.trim(),
-        equipment: equipment.trim(),
-        params: rows.where((p) => !p.isBlank),
-        children: parts.map((p) => p.id),
+        category: kind == FlowKind.recipe ? category.trim() : '',
+        equipment: kind == FlowKind.recipe ? equipment.trim() : '',
+        params: kind == FlowKind.recipe ? values : const [],
+        children: [if (recipe != null) recipe.id, ...parts.map((p) => p.id)],
       );
+      if (createStep)
+        additions.add(
+          FlowItem(kind: FlowKind.step, name: item.name, children: [item.id]),
+        );
       final saved = widget.localOnly
           ? item
-          : widget.store.saveLibraryItem(item, previous: widget.previous);
+          : widget.store.saveLibraryItem(
+              item,
+              previous: widget.previous,
+              created: additions,
+            );
       Navigator.pop(context, saved);
     } catch (e) {
       setState(() => error = projectError(e));
@@ -668,224 +760,270 @@ class _EditorState extends State<_Editor> {
             error!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           );
-    return PopScope<FlowItem>(
-      canPop: !changed,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop || !changed) return;
-        final discard = await showDialog<bool>(
-          context: context,
-          builder: (c) => AlertDialog(
-            title: const Text('放弃未保存的修改？'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(c),
-                child: const Text('继续编辑'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(c, true),
-                child: const Text('放弃'),
-              ),
-            ],
-          ),
-        );
-        if (discard == true && context.mounted) Navigator.pop(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _save,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): _save,
       },
-      child: Scaffold(
-        bottomNavigationBar: LabPlatform.current.desktop && message != null
-            ? Padding(
-                padding: const EdgeInsets.all(12),
-                child: Semantics(liveRegion: true, child: message),
-              )
-            : null,
-        appBar: AppBar(
-          title: Text(
-            widget.localOnly
-                ? '调整计划参数'
-                : '${widget.previous == null ? "新建" : "编辑"} ${kind.label}',
+      child: PopScope<FlowItem>(
+        canPop: !changed,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop || !changed) return;
+          final discard = await showDialog<bool>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: const Text('放弃未保存的修改？'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(c),
+                  child: const Text('继续编辑'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(c, true),
+                  child: const Text('放弃'),
+                ),
+              ],
+            ),
+          );
+          if (discard == true && context.mounted) Navigator.pop(context);
+        },
+        child: Scaffold(
+          bottomNavigationBar: LabPlatform.current.desktop && message != null
+              ? Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Semantics(liveRegion: true, child: message),
+                )
+              : null,
+          appBar: AppBar(
+            title: Text(
+              widget.localOnly
+                  ? '调整计划参数'
+                  : '${widget.previous == null ? "新建" : "编辑"} ${kind.label}',
+            ),
+            actions: [TextButton(onPressed: _save, child: const Text('保存'))],
           ),
-          actions: [TextButton(onPressed: _save, child: const Text('保存'))],
-        ),
-        body: SafeArea(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 780),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  spacing: 14,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (widget.localOnly) const Text('只改当前方案，库内配方与已有记录保持原样。'),
-                    KeyedSubtree(
-                      key: _nameKey,
-                      child: field(
-                        '${kind.description}名称',
-                        name,
-                        (v) => name = v,
-                        issue: _showIssues ? _nameIssue : null,
+          body: SafeArea(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 780),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    spacing: 14,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (widget.localOnly) const Text('只改当前方案，库内配方与已有记录保持原样。'),
+                      KeyedSubtree(
+                        key: _nameKey,
+                        child: field(
+                          '${kind.description}名称',
+                          name,
+                          (v) => name = v,
+                          issue: _showIssues ? _nameIssue : null,
+                        ),
                       ),
-                    ),
-                    if (LabPlatform.current.desktop &&
-                        !widget.localOnly &&
-                        (kind == FlowKind.recipe || kind == FlowKind.flow))
-                      Wrap(
-                        spacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          for (final state in TemplateState.values)
-                            ChoiceChip(
-                              label: Text(state.label),
-                              selected: lifecycle == state,
-                              onSelected: (_) =>
-                                  _change(() => lifecycle = state),
-                            ),
-                          if (widget.previous != null)
-                            TextButton.icon(
-                              icon: const Icon(Icons.manage_search),
-                              onPressed: () => showTemplateUsage(
-                                context,
-                                widget.store,
-                                widget.previous!,
-                              ),
-                              label: const Text('使用过的样品'),
-                            ),
-                        ],
-                      ),
-                    if (LabPlatform.current.desktop &&
-                        !widget.localOnly &&
-                        (lifecycle != TemplateState.active ||
-                            lifecycleNote.isNotEmpty))
-                      field(
-                        '状态说明（选填）',
-                        lifecycleNote,
-                        (v) => lifecycleNote = v,
-                      ),
-                    if (base?.hint.isNotEmpty == true) Text(base!.hint),
-                    if (child == null) ...[
-                      field(
-                        '设备',
-                        equipment,
-                        (v) => equipment = v,
-                        suggest: SuggestionKind.equipment,
-                      ),
-                      if (!widget.localOnly)
-                        field('工艺类别', category, (v) => category = v),
-                      for (final (i, p) in params.indexed)
-                        Row(
-                          key: p.key,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 6,
+                      if (LabPlatform.current.desktop &&
+                          !widget.localOnly &&
+                          (kind == FlowKind.recipe || kind == FlowKind.flow))
+                        Wrap(
+                          spacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Expanded(
-                              flex: 4,
-                              child: field(
-                                '参数名',
-                                p.name,
-                                (v) => p.name = v,
-                                issue: issues[i],
-                                suggest: SuggestionKind.parameter,
+                            for (final state in TemplateState.values)
+                              ChoiceChip(
+                                label: Text(state.label),
+                                selected: lifecycle == state,
+                                onSelected: (_) =>
+                                    _change(() => lifecycle = state),
                               ),
-                            ),
-                            Expanded(
-                              flex: 3,
-                              child: field('数值', p.text, (v) => p.text = v),
-                            ),
-                            Expanded(
-                              flex: 3,
-                              child: field(
-                                '单位',
-                                p.unit,
-                                (v) => p.unit = v,
-                                suggest: SuggestionKind.unit,
+                            if (widget.previous != null)
+                              TextButton.icon(
+                                icon: const Icon(Icons.manage_search),
+                                onPressed: () => showTemplateUsage(
+                                  context,
+                                  widget.store,
+                                  widget.previous!,
+                                ),
+                                label: const Text('使用过的样品'),
                               ),
+                          ],
+                        ),
+                      if (LabPlatform.current.desktop &&
+                          !widget.localOnly &&
+                          (lifecycle != TemplateState.active ||
+                              lifecycleNote.isNotEmpty))
+                        field(
+                          '状态说明（选填）',
+                          lifecycleNote,
+                          (v) => lifecycleNote = v,
+                        ),
+                      if (base?.hint.isNotEmpty == true) Text(base!.hint),
+                      if (kind == FlowKind.recipe &&
+                          widget.previous == null &&
+                          !widget.localOnly)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('同时创建同名步骤'),
+                          value: createStep,
+                          onChanged: (v) =>
+                              _change(() => createStep = v == true),
+                        ),
+                      if (kind == FlowKind.step)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('直接填写参数'),
+                          subtitle: const Text('保存时生成同名配方，作为这个步骤的默认配方'),
+                          value: inlineRecipe,
+                          onChanged: (v) => _change(() {
+                            inlineRecipe = v == true;
+                            if (inlineRecipe && params.isEmpty)
+                              params.add(_Param(const FlowParam('')));
+                          }),
+                        ),
+                      if (child == null || inlineRecipe) ...[
+                        field(
+                          '设备',
+                          equipment,
+                          (v) => equipment = v,
+                          suggest: SuggestionKind.equipment,
+                        ),
+                        if (!widget.localOnly)
+                          field('工艺类别', category, (v) => category = v),
+                        for (final (i, p) in params.indexed)
+                          CallbackShortcuts(
+                            key: ValueKey(p),
+                            bindings: {
+                              const SingleActivator(
+                                LogicalKeyboardKey.enter,
+                              ): () =>
+                                  _newParameter(i),
+                            },
+                            child: Row(
+                              key: p.key,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 6,
+                              children: [
+                                Expanded(
+                                  flex: 4,
+                                  child: field(
+                                    '参数名',
+                                    p.name,
+                                    (v) => p.name = v,
+                                    issue: issues[i],
+                                    suggest: SuggestionKind.parameter,
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 3,
+                                  child: field('数值', p.text, (v) => p.text = v),
+                                ),
+                                Expanded(
+                                  flex: 3,
+                                  child: field(
+                                    '单位',
+                                    p.unit,
+                                    (v) => p.unit = v,
+                                    suggest: SuggestionKind.unit,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: '移除参数',
+                                  onPressed: () =>
+                                      _change(() => params.remove(p)),
+                                  icon: const Icon(Icons.remove_circle_outline),
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              tooltip: '移除参数',
-                              onPressed: () => _change(() => params.remove(p)),
-                              icon: const Icon(Icons.remove_circle_outline),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: () => _newParameter(),
+                          icon: const Icon(Icons.add),
+                          label: const Text('添加参数'),
+                        ),
+                        if (widget.localOnly)
+                          field('工艺类别', category, (v) => category = v),
+                      ],
+                      if (child != null) ...[
+                        if (kind == FlowKind.module)
+                          OutlinedButton.icon(
+                            onPressed: _chooseRecipes,
+                            icon: const Icon(Icons.add),
+                            label: const Text('直接选配方'),
+                          ),
+                        Text(
+                          kind == FlowKind.step
+                              ? '候选配方 · 第一项为默认，可不选'
+                              : '拖动手柄调整顺序，允许重复添加',
+                        ),
+                        ReorderableListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          buildDefaultDragHandles: false,
+                          itemCount: parts.length,
+                          onReorderItem: (a, b) => _change(() {
+                            parts.insert(b, parts.removeAt(a));
+                          }),
+                          itemBuilder: (_, i) {
+                            final part = parts[i],
+                                entry =
+                                    generated[part.id] ??
+                                    widget.store.libraryItem(part.id);
+                            return ListTile(
+                              key: part.key,
+                              contentPadding: EdgeInsets.zero,
+                              leading: ReorderableDragStartListener(
+                                index: i,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(8),
+                                  child: Icon(Icons.drag_handle),
+                                ),
+                              ),
+                              title: Text(
+                                '${i == 0 && kind == FlowKind.step ? "默认" : i + 1}　${entry?.name ?? "引用已删除"}',
+                              ),
+                              subtitle: entry == null
+                                  ? null
+                                  : Text(
+                                      _summary(widget.store, entry),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                              trailing: IconButton(
+                                tooltip: '移除引用',
+                                onPressed: () =>
+                                    _change(() => parts.removeAt(i)),
+                                icon: const Icon(Icons.close),
+                              ),
+                            );
+                          },
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton(
+                              onPressed: () => _add(false),
+                              child: Text('选择 ${child.label}'),
+                            ),
+                            TextButton.icon(
+                              onPressed: () => _add(true),
+                              icon: const Icon(Icons.add),
+                              label: Text('新建 ${child.label}'),
                             ),
                           ],
                         ),
-                      OutlinedButton.icon(
-                        onPressed: () => _change(
-                          () => params.add(_Param(const FlowParam(''))),
+                      ],
+                      field('备注', note, (v) => note = v, lines: 3),
+                      if (!LabPlatform.current.desktop && message != null)
+                        message,
+                      FilledButton(
+                        onPressed: _save,
+                        child: Text(
+                          widget.localOnly ? '应用到步骤' : '保存 ${kind.label}',
                         ),
-                        icon: const Icon(Icons.add),
-                        label: const Text('添加参数'),
-                      ),
-                      if (widget.localOnly)
-                        field('工艺类别', category, (v) => category = v),
-                    ] else ...[
-                      Text(
-                        kind == FlowKind.step
-                            ? '候选配方 · 第一项为默认，可不选'
-                            : '拖动手柄调整顺序，允许重复添加',
-                      ),
-                      ReorderableListView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        buildDefaultDragHandles: false,
-                        itemCount: parts.length,
-                        onReorderItem: (a, b) => _change(() {
-                          parts.insert(b, parts.removeAt(a));
-                        }),
-                        itemBuilder: (_, i) {
-                          final part = parts[i],
-                              entry = widget.store.libraryItem(part.id);
-                          return ListTile(
-                            key: part.key,
-                            contentPadding: EdgeInsets.zero,
-                            leading: ReorderableDragStartListener(
-                              index: i,
-                              child: const Padding(
-                                padding: EdgeInsets.all(8),
-                                child: Icon(Icons.drag_handle),
-                              ),
-                            ),
-                            title: Text(
-                              '${i == 0 && kind == FlowKind.step ? "默认" : i + 1}　${entry?.name ?? "引用已删除"}',
-                            ),
-                            subtitle: entry == null
-                                ? null
-                                : Text(
-                                    _summary(widget.store, entry),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                            trailing: IconButton(
-                              tooltip: '移除引用',
-                              onPressed: () => _change(() => parts.removeAt(i)),
-                              icon: const Icon(Icons.close),
-                            ),
-                          );
-                        },
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          OutlinedButton(
-                            onPressed: () => _add(false),
-                            child: Text('选择 ${child.label}'),
-                          ),
-                          TextButton.icon(
-                            onPressed: () => _add(true),
-                            icon: const Icon(Icons.add),
-                            label: Text('新建 ${child.label}'),
-                          ),
-                        ],
                       ),
                     ],
-                    field('备注', note, (v) => note = v, lines: 3),
-                    if (!LabPlatform.current.desktop && message != null)
-                      message,
-                    FilledButton(
-                      onPressed: _save,
-                      child: Text(
-                        widget.localOnly ? '应用到步骤' : '保存 ${kind.label}',
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),

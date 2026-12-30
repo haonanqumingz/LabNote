@@ -81,17 +81,29 @@ void main() {
         await pressNav(t, find.byTooltip('首页'));
       }
       expect(find.textContaining('条记录未保存'), findsNothing);
-      await press('记录工艺');
-      await t.enterText(find.byKey(const ValueKey('flow-title')), '显影');
+      await press('查看工艺单');
+      await press('添加模块');
+      await t.enterText(find.byType(TextField).first, '光刻');
+      await press('确认添加');
+      await press('添加步骤');
+      await t.enterText(find.byType(TextField).first, '显影');
+      await press('确认添加');
+      await press('1.1　显影');
       await t.enterText(find.byKey(const ValueKey('flow-actual')), '复查区域 36');
       await t.pumpAndSettle();
-      await press('保留草稿');
+      expect(find.textContaining('已自动保存到本机'), findsOneWidget);
       await back();
       expect(store.drafts.length, 1);
+      if (find.text('有 1 条记录未保存').evaluate().isEmpty)
+        await t.scrollUntilVisible(
+          find.text('有 1 条记录未保存'),
+          -240,
+          scrollable: find.byType(Scrollable).first,
+        );
       await press('有 1 条记录未保存');
       await press('样品记录草稿');
       expect(find.text('复查区域 36'), findsOneWidget);
-      await press(phone ? '保存记录' : '完成并记录');
+      await press('完成');
       expect(store.drafts, isEmpty);
       expect(store.records.single.steps.single.fields['实际参数'], '复查区域 36');
       expect(store.records.single.steps.single.sampleIds.length, 1);

@@ -217,7 +217,7 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    await tap(find.text('Recipe'));
+    await tap(find.text('配方'));
     expect(find.text('已废弃'), findsOneWidget);
     await tap(find.text('隐藏已废弃'));
     expect(find.text('已废弃'), findsNothing);

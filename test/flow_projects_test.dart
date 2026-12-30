@@ -88,7 +88,8 @@ void main() {
       await tap(tester, find.text('S03'));
       expect(find.text('S03  /  混合沟道'), findsOneWidget);
       expect(find.byTooltip('混合沟道  /  S03'), findsOneWidget);
-      expect(find.text('记录下一步'), findsOneWidget);
+      expect(find.text('添加模块'), findsOneWidget);
+      expect(find.text('下一步'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
