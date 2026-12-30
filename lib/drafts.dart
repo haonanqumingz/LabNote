@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'actions.dart';
 import 'flow.dart';
 import 'flow_detail.dart';
+import 'lab_platform.dart';
 import 'instrument_mobile.dart' show openInstrumentDraft;
 import 'model.dart';
 import 'timer_record.dart' show openTimerDraft, timerDraftSummary;
@@ -38,8 +39,17 @@ FlowDetail? _continuation(LabStore store, String key, String raw) {
       return null;
     final w = FlowWorkspace(store, project);
     final r = w.route(id);
+    final addition = task?.startsWith(additionDraftPrefix) == true;
+    if (addition) {
+      final root = r.byKey[task!.substring(additionDraftPrefix.length)];
+      if (!LabPlatform.current.desktop ||
+          w.data.archived ||
+          root == null ||
+          !r.canSupplement(root))
+        return null;
+    }
     if (!w.samples.any((s) => s.id == id) ||
-        (task != null && r.pendingTask(task) == null) ||
+        (task != null && !addition && r.pendingTask(task) == null) ||
         (values[3] != true && r.status != '进行中'))
       return null;
     return FlowDetail(

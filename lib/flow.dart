@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'model.dart';
 
 part 'sample_split.dart';
+part 'flow_addition.dart';
 
 String flowDraftKey(String project, String sampleId, String taskId) =>
     'flow.' + jsonEncode([project, sampleId, taskId, false, false]);
@@ -359,8 +360,12 @@ class FlowLink {
   bool get removed => archivedTask.isNotEmpty;
   String get attemptGroup => removed ? archivedTask : task;
   final bool repair;
+  final bool additive;
+  final Set<String>? sumFields;
   final TaskRecipe? recipe;
   const FlowLink({
+    this.additive = false,
+    this.sumFields,
     this.extra = const {},
     this.recipe,
     this.task = '',
@@ -376,6 +381,8 @@ class FlowLink {
     'stage': stage,
     'parent': parent,
     'repair': repair,
+    if (additive) 'additive': true,
+    if (sumFields != null) 'sumFields': sumFields!.toList(),
     if (recipe != null) 'recipe': recipe!.toJson(),
   };
   factory FlowLink.fromJson(Map<String, dynamic> j) => FlowLink(
@@ -385,6 +392,8 @@ class FlowLink {
       'stage',
       'parent',
       'repair',
+      'additive',
+      'sumFields',
       'recipe',
     }),
     task: j['task'],
@@ -392,6 +401,10 @@ class FlowLink {
     stage: j['stage'],
     parent: j['parent'],
     repair: j['repair'],
+    additive: j['additive'] == true,
+    sumFields: j['sumFields'] == null
+        ? null
+        : Set<String>.unmodifiable(List<String>.from(j['sumFields'])),
     recipe: j['recipe'] == null ? null : TaskRecipe.fromJson(j['recipe']),
   );
 }
@@ -450,6 +463,8 @@ class FlowState {
       for (final e in links.entries)
         key(e.key): FlowLink(
           extra: e.value.extra,
+          additive: e.value.additive,
+          sumFields: e.value.sumFields,
           task: e.value.task,
           archivedTask: e.value.archivedTask,
           recipe: e.value.recipe,
@@ -576,6 +591,16 @@ class FlowBook {
         final value = link.value;
         // A referenced step may have been purged or belong to a legacy record.
         final step = byId[link.key];
+        if (value.additive &&
+            (value.parent.isEmpty ||
+                value.attemptGroup.isNotEmpty ||
+                value.repair ||
+                state.links[value.parent]?.parent.isNotEmpty == true ||
+                state.links[value.parent]?.repair == true ||
+                (step != null &&
+                    (step.kind != 'process' || step.sampleIds.length != 1)))) {
+          throw const FormatException('补做记录必须关联本样品的一次原工艺。');
+        }
         if (value.removed && value.task.isNotEmpty ||
             state.skipped.containsKey(value.task) &&
                 state.roundOf(link.key) == null ||
@@ -672,8 +697,17 @@ class SampleRoute {
     return counts;
   }();
   late final active = events
-      .where((e) => !historical(e) && e.isProcess && !e.link.removed)
+      .where(
+        (e) =>
+            !historical(e) &&
+            e.isProcess &&
+            !e.link.removed &&
+            !e.link.additive,
+      )
       .toList();
+  late final additions = groupAdditions(state, events.map((e) => e.step));
+  AdditionSummary summaryFor(FlowEvent e) =>
+      AdditionSummary(e.step, additions[e.key] ?? const [], state);
   late final current = {
     for (final e in active)
       if (e.link.task.isNotEmpty) e.link.task: e,
@@ -986,6 +1020,8 @@ class FlowWorkspace {
       if (!removed.contains(link.task)) continue;
       links[entry.key] = FlowLink(
         extra: link.extra,
+        additive: link.additive,
+        sumFields: link.sumFields,
         archivedTask: groups.putIfAbsent(link.task, newLabId),
         stage: link.stage,
         parent: link.parent,

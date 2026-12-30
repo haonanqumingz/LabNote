@@ -57,6 +57,11 @@ typedef ExploreStep =
       List<LabStep> entries,
     );
 
+typedef AdditionEntry = ({
+  AdditionSummary summary,
+  Future<void> Function(LabStep, Set<String>) save,
+});
+
 Future<List<LabStep>?> composeFlowEntry(
   BuildContext context,
   LabStore store, {
@@ -72,6 +77,7 @@ Future<List<LabStep>?> composeFlowEntry(
   bool repair = false,
   LabStep? previous,
   ExploreStep? explore,
+  AdditionEntry? addition,
 }) {
   if (!samples.any((s) => s.id == sampleId)) {
     throw const FormatException('当前样品已不在可记录的范围内，请重新选择。');
@@ -89,6 +95,7 @@ Future<List<LabStep>?> composeFlowEntry(
     repair: repair,
     previous: previous,
     explore: explore,
+    addition: addition,
     draftKey:
         'flow.' +
         jsonEncode([
@@ -137,6 +144,7 @@ void clearFlowEntryDraft(LabStore store, String stepId) {
 }
 
 class _Entry extends StatefulWidget {
+  final AdditionEntry? addition;
   final ExploreStep? explore;
   final Future<void> Function(List<LabStep>?)? inlineDone;
   final Map<String, String> preset;
@@ -148,6 +156,7 @@ class _Entry extends StatefulWidget {
   const _Entry({
     super.key,
     this.inlineDone,
+    this.addition,
     this.explore,
     required this.store,
     required this.samples,
@@ -181,7 +190,10 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
   String? _error, _draftError, _recording;
   bool _warning = false, _busy = false, _hasDraft = false, _restored = false;
   bool _readingsOpen = false;
-  String get _action => widget.noteOnly
+  final _sum = <String>{};
+  String get _action => widget.addition != null
+      ? '补做一次（累加）'
+      : widget.noteOnly
       ? '现场随记'
       : widget.repair
       ? '补救工艺'
@@ -213,6 +225,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
   void initState() {
     super.initState();
     _chosen.add(widget.sampleId);
+    _sum.addAll(widget.addition?.summary.defaults ?? const <String>{});
     final raw = widget.store.readDraft(widget.draftKey);
     if (raw == null) {
       for (final e in widget.preset.entries) {
@@ -232,6 +245,11 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         return;
       }
       final data = Map<String, String>.from(draft['text']);
+      if (widget.addition != null && draft['sumFields'] is List) {
+        _sum
+          ..clear()
+          ..addAll(List<String>.from(draft['sumFields']));
+      }
       if (widget.explore != null && draft['paramRows'] is List) {
         _paramRows
           ..clear()
@@ -287,6 +305,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         widget.draftKey,
         jsonEncode({
           'origin': _origin,
+          if (widget.addition != null) 'sumFields': _sum.toList(),
           if (widget.explore != null) 'paramRows': _paramRows,
           'labels': {for (final s in _samples) s.id: s.label},
           'text': {
@@ -570,6 +589,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         ...?temporary?.preset,
         for (final e in _fields.entries)
           if (e.key.startsWith('preset:') &&
+              (widget.addition == null || e.value.text.trim().isNotEmpty) &&
               (!note ||
                   widget.preset[e.key.substring(7)] != e.value.text.trim()))
             e.key.substring(7): e.value.text.trim(),
@@ -623,6 +643,12 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         },
       );
       _draft(first.id);
+      if (widget.addition case final addition?) {
+        await addition.save(first, _sum);
+        clearFlowEntryDraft(widget.store, first.id);
+        if (mounted) await _finish(null);
+        return;
+      }
       if (temporary != null && !note) {
         await widget.explore!(temporary, _chosen, [first, ...readings]);
         clearFlowEntryDraft(widget.store, first.id);
@@ -643,6 +669,40 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
           _busy = false;
         });
     }
+  }
+
+  Widget _additionalField(String key, AdditionSummary summary) {
+    final base = summary.base.fields[key];
+    final text = _value('preset:$key');
+    final checked = _sum.contains(key);
+    final preview = checked && text.isNotEmpty
+        ? summary.preview(key, text)
+        : null;
+    return Row(
+      children: [
+        Expanded(
+          child: _input(
+            'preset:$key',
+            '$key · 原值 ${base ?? "未填"}',
+            hint: checked ? '仅填本次新增量' : '本次实际值（选填）',
+          ),
+        ),
+        if (AdditionSummary.numeric(base)) ...[
+          const SizedBox(width: 8),
+          FilterChip(
+            label: Text(preview == null ? '累计' : '累计 $preview'),
+            selected: checked,
+            onSelected: (yes) => _change(() {
+              if (yes) {
+                _sum.add(key);
+              } else {
+                _sum.remove(key);
+              }
+            }),
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _input(
@@ -1006,7 +1066,13 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                               ),
                             ),
                           ],
-                          if (widget.preset.isNotEmpty)
+                          if (widget.addition case final addition?) ...[
+                            if (addition.summary.steps.isNotEmpty)
+                              Text(addition.summary.label),
+                            const Text(
+                              '仅填写本次新增量。勾选「累计」的同单位数值会相加，其他参数单独保留。只记在当前样品，进度不变。',
+                            ),
+                          ] else if (widget.preset.isNotEmpty)
                             const Text('已带入计划值，请核对实际参数'),
                           for (final key in {
                             ...widget.preset.keys,
@@ -1014,13 +1080,16 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                                 .where((s) => s.startsWith('preset:'))
                                 .map((s) => s.substring(7)),
                           })
-                            _input(
-                              'preset:' + key,
-                              key,
-                              suggest: key == '设备'
-                                  ? SuggestionKind.equipment
-                                  : null,
-                            ),
+                            if (widget.addition case final addition?)
+                              _additionalField(key, addition.summary)
+                            else
+                              _input(
+                                'preset:' + key,
+                                key,
+                                suggest: key == '设备'
+                                    ? SuggestionKind.equipment
+                                    : null,
+                              ),
                           _input(
                             'actual',
                             widget.explore == null
@@ -1029,7 +1098,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                             hint: '填写实际值或操作结果',
                             lines: 2,
                           ),
-                          _readingFields(),
+                          if (widget.addition == null) _readingFields(),
                         ],
                         _input(
                           'note',
@@ -1138,7 +1207,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                           : '取消',
                     ),
                   ),
-                  if (!widget.noteOnly)
+                  if (!widget.noteOnly && widget.addition == null)
                     TextButton(
                       onPressed: _busy ? null : () => _save(asNote: true),
                       child: const Text('改存为随记'),
@@ -1150,7 +1219,13 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                     ),
                   FilledButton(
                     onPressed: _busy ? null : _save,
-                    child: Text(widget.explore == null ? '保存记录' : '完成并记录'),
+                    child: Text(
+                      widget.addition != null
+                          ? '保存补做'
+                          : widget.explore == null
+                          ? '保存记录'
+                          : '完成并记录',
+                    ),
                   ),
                 ],
               ),

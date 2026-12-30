@@ -17,7 +17,7 @@ import 'sample_template_dialog.dart';
 import 'step_files.dart';
 import 'trash.dart' show deleteStep;
 
-enum _PlanAction { edit, before, after, addRecipe, skip, remove }
+enum _PlanAction { edit, before, after, addRecipe, skip, remove, supplement }
 
 class FlowDetail extends StatefulWidget {
   const FlowDetail({
@@ -268,6 +268,12 @@ class _FlowDetailState extends State<FlowDetail> {
         if (widget.draftKey != null &&
             store.readDraft(widget.draftKey!) == null)
           return;
+        if (widget.resumeTask?.startsWith(additionDraftPrefix) == true) {
+          final root = route
+              .byKey[widget.resumeTask!.substring(additionDraftPrefix.length)];
+          if (root != null) _supplement(w, root);
+          return;
+        }
         if (widget.resumeTask != null && task == null) return;
         if (!widget.resumeNote && route.status != '进行中') return;
         _compose(
@@ -303,6 +309,33 @@ class _FlowDetailState extends State<FlowDetail> {
         );
     }
   }
+
+  bool _canAdd(FlowWorkspace w, FlowEvent e) =>
+      LabPlatform.current.desktop &&
+      !w.data.archived &&
+      w.route(id).canSupplement(e);
+
+  Future<void> _supplement(FlowWorkspace w, FlowEvent e) => _guard(() async {
+    if (!_canAdd(w, e)) return;
+    await composeFlowEntry(
+      context,
+      store,
+      samples: [w.samples.firstWhere((s) => s.id == id)],
+      sampleId: id,
+      project: w.project,
+      stage: e.link.stage,
+      task: e.step.title,
+      taskId: additionDraftPrefix + e.key,
+      preset: {
+        for (final key in e.step.fields.keys)
+          if (key != '实际参数' && key != '异常') key: '',
+      },
+      addition: (
+        summary: w.route(id).summaryFor(e),
+        save: (step, fields) => w.supplement(id, e, step, sumFields: fields),
+      ),
+    );
+  });
 
   Future<void> _compose(
     FlowWorkspace w, {
@@ -672,12 +705,15 @@ class _FlowDetailState extends State<FlowDetail> {
     FlowTask? task,
   ]) {
     final module = task == null;
+    final execution = w.route(id).current[task?.id];
     return PopupMenuButton<_PlanAction>(
       key: ValueKey(('sample-menu', task?.id ?? stage.id)),
       tooltip: '调整本片${module ? "阶段" : "步骤"}：${task?.name ?? stage.name}',
       icon: const Icon(Icons.more_vert),
       onSelected: (value) => _guard(() async {
-        if (value == _PlanAction.remove) {
+        if (value == _PlanAction.supplement && execution != null) {
+          await _supplement(w, execution);
+        } else if (value == _PlanAction.remove) {
           await _removePlanItem(w, stage, task);
         } else if (task == null) {
           await _module(
@@ -734,6 +770,11 @@ class _FlowDetailState extends State<FlowDetail> {
         }
       }),
       itemBuilder: (_) => [
+        if (execution != null && _canAdd(w, execution))
+          const PopupMenuItem(
+            value: _PlanAction.supplement,
+            child: Text('补做一次（累加）'),
+          ),
         PopupMenuItem(
           value: _PlanAction.edit,
           child: Text(module ? '编辑本片 Module' : '编辑 Step / Recipe'),
@@ -1181,8 +1222,16 @@ class _FlowDetailState extends State<FlowDetail> {
                   SelectableText(
                     _info(e.step, recipe: e.link.recipe, empty: '未填参数'),
                   ),
+                  if (r.additions.containsKey(e.key))
+                    Text(r.summaryFor(e).label),
                   for (final a in r.events.where((a) => a.link.parent == e.key))
-                    Text(a.step.title + ' · ' + _info(a.step)),
+                    Text(
+                      (a.link.additive
+                              ? '补做 · ${_when(a.step.time)}'
+                              : a.step.title) +
+                          ' · ' +
+                          _info(a.step),
+                    ),
                   if (r.state.roundOf(e.key) case final round?)
                     Text(
                       '返工原因 · ' + (round.reason.isEmpty ? '未填写' : round.reason),
@@ -1231,7 +1280,7 @@ class _FlowDetailState extends State<FlowDetail> {
     final action = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(s.title),
+        title: Text(e.link.additive ? '补做 · ${s.title}' : s.title),
         content: SizedBox(
           width: 490,
           child: SingleChildScrollView(
@@ -1252,10 +1301,26 @@ class _FlowDetailState extends State<FlowDetail> {
                   const Text('更正或删除共同记录会同时影响这些样品。返工和异常标记只作用于当前样品。'),
                 const Divider(height: 22),
                 SelectableText(_info(s, recipe: e.link.recipe, empty: '未填参数')),
+                if (r.additions.containsKey(e.key))
+                  Text(
+                    r.summaryFor(e).label,
+                    style: Theme.of(c).textTheme.titleSmall,
+                  ),
                 for (final child in r.events.where(
                   (a) => a.link.parent == e.key,
                 ))
-                  SelectableText(child.step.title + ' · ' + _info(child.step)),
+                  if (child.link.additive)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('补做 · ${_when(child.step.time)}'),
+                      subtitle: Text(_info(child.step)),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _open(w, child),
+                    )
+                  else
+                    SelectableText(
+                      child.step.title + ' · ' + _info(child.step),
+                    ),
                 for (final (i, f) in s.files.indexed)
                   TextButton.icon(
                     onPressed: () => previewFile(
@@ -1278,6 +1343,7 @@ class _FlowDetailState extends State<FlowDetail> {
                   ),
                 if (LabPlatform.current.desktop &&
                     e.isProcess &&
+                    !e.link.additive &&
                     !e.link.removed &&
                     !r.historical(e) &&
                     !r.issue(e))
@@ -1304,6 +1370,11 @@ class _FlowDetailState extends State<FlowDetail> {
                       onPressed: () => Navigator.pop(c, 'flag'),
                       child: Text(r.issue(e) ? '标为已处理' : '标记异常'),
                     ),
+                    if (_canAdd(w, e))
+                      TextButton(
+                        onPressed: () => Navigator.pop(c, 'supplement'),
+                        child: const Text('补做一次（累加）'),
+                      ),
                     if (r.active.contains(e))
                       TextButton(
                         onPressed: () => Navigator.pop(c, 'redo'),
@@ -1344,6 +1415,8 @@ class _FlowDetailState extends State<FlowDetail> {
     final current = latest.route(id).byKey[e.key];
     if (current == null) return;
     switch (action) {
+      case 'supplement':
+        await _supplement(latest, current);
       case 'step':
         await _capture(latest, eventKey: current.key);
       case 'recipe':
@@ -1506,6 +1579,7 @@ class _FlowDetailState extends State<FlowDetail> {
       [
         if (task != null && task.name != s.title) '方案 · ${task.name}',
         if (task != null && !historical) '已完成',
+        if (r.additions.containsKey(e.key)) r.summaryFor(e).label,
         if (s.inherited) e.record.splitLabel(s),
         _when(s.time),
         if (s.sampleIds.length > 1) '共同',
@@ -1577,6 +1651,7 @@ class _FlowDetailState extends State<FlowDetail> {
           if (historical) '历史',
           if (e.link.removed) '已从计划移除',
           if (e.link.repair) '补救',
+          if (e.link.additive) '补做',
         ].where((s) => s.isNotEmpty).join(' · '),
         style: TextStyle(
           fontSize: 15,

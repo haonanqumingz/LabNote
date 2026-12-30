@@ -89,7 +89,7 @@ Future<void> _sampleCsv(RandomAccessFile out, SampleProfile profile) async {
     final step = entry.step;
     final fields = [
       if (entry.recipeName.isNotEmpty) MapEntry('使用配方', entry.recipeName),
-      ...step.fields.entries,
+      ...entry.reportFields.entries,
       if (entry.recipeName.isEmpty && step.fields.isEmpty)
         const MapEntry('', ''),
     ];
@@ -99,7 +99,7 @@ Future<void> _sampleCsv(RandomAccessFile out, SampleProfile profile) async {
         entry.record.project,
         '${i + 1}',
         _when(step.time),
-        step.title,
+        entry.name,
         f.key,
         f.value,
         step.note,
@@ -179,11 +179,11 @@ Future<int> _sampleHtml(
     ].join(' · ');
     final article = StringBuffer(
       '''<article><small>${_when(step.time)}　·　${h(source)}</small>
-<h2>${i + 1}　${h(step.title)}</h2>''',
+<h2>${i + 1}　${h(entry.name)}</h2>''',
     );
     if (step.fields.isNotEmpty) {
       article.write('<table><tbody>');
-      for (final f in step.fields.entries) {
+      for (final f in entry.reportFields.entries) {
         article.write(
           '<tr><th scope="row">${h(f.key)}</th><td>${f.value.isEmpty ? "未填写" : h(f.value)}</td></tr>',
         );

@@ -16,10 +16,27 @@ class ProcessEntry {
     this.history = '',
     this.reason = '',
     this.issue = '',
+    this.additions,
+    this.additive = false,
   });
+  final AdditionSummary? additions;
+  final bool additive;
+  String get name => additive ? '补做 · ${step.title}' : step.title;
+  Map<String, String> get reportFields {
+    if (additions == null) return step.fields;
+    final result = {...step.fields};
+    for (final e in additions!.totals.entries) {
+      var label = '累计${e.key}';
+      while (result.containsKey(label)) {
+        label += '（合计）';
+      }
+      result[label] = e.value;
+    }
+    return result;
+  }
+
   final String stage, history, reason, issue, recipeName;
-  String get title =>
-      [stage, step.title].where((v) => v.isNotEmpty).join(' · ');
+  String get title => [stage, name].where((v) => v.isNotEmpty).join(' · ');
   final LabRecord record;
   final LabStep step;
   final String label;
@@ -41,6 +58,7 @@ class ProcessEntry {
       ].where((s) => s.isNotEmpty).join(' · ');
     }
     final values = [
+      if (additions != null) additions!.label,
       if (recipeName.isNotEmpty) '使用配方 · $recipeName',
       for (final f in step.fields.entries)
         if (f.value.trim().isNotEmpty) '${f.key} ${f.value}',
@@ -62,16 +80,25 @@ List<ProcessEntry> processHistory(
     for (final r in records)
       if (r.flow != null && r.deletedAt == null) r.project: r,
   };
+  final keys = <String, Set<String>>{};
+  final grouped = <String, Map<String, List<LabStep>>>{};
+  for (final r in records) {
+    if (r.deletedAt != null) continue;
+    final steps = r.steps.where((s) => s.sampleIds.contains(sampleId));
+    final book = books[r.project];
+    final state = book?.flow?.routes[sampleId];
+    if (state == null) continue;
+    (keys[r.project] ??= <String>{}).addAll(
+      steps.map((s) => r == book ? s.id : '${r.id}/${s.id}'),
+    );
+    if (r == book) grouped[r.project] = groupAdditions(state, steps);
+  }
   for (final r in records) {
     if (r.deletedAt != null) continue;
     final sample = r.participants.where((p) => p.id == sampleId).firstOrNull;
     if (sample == null) continue;
     final book = books[r.project];
     final route = book?.flow?.routes[sampleId];
-    final keys = {
-      for (final s in r.steps)
-        if (s.sampleIds.contains(sampleId)) s.id,
-    };
     for (final (index, step) in r.steps.indexed) {
       if (!step.sampleIds.contains(sampleId) ||
           const {'photo', 'audio', 'instrument'}.contains(step.kind)) {
@@ -81,8 +108,12 @@ List<ProcessEntry> processHistory(
       final round = route?.roundOf(key);
       final link = route?.links[key];
       final orphan =
-          link != null && link.parent.isNotEmpty && !keys.contains(link.parent);
-      final removed = link?.removed == true;
+          link != null &&
+          link.parent.isNotEmpty &&
+          keys[r.project]?.contains(link.parent) != true;
+      final removed =
+          link?.removed == true || route?.links[link?.parent]?.removed == true;
+      final additions = grouped[r.project]?[key];
       if (!full && (round != null || orphan || removed)) continue;
       final flag =
           route?.issues[key] ??
@@ -94,6 +125,10 @@ List<ProcessEntry> processHistory(
           sample.label,
           index,
           stage: link?.stage ?? '',
+          additive: link?.additive == true,
+          additions: additions == null
+              ? null
+              : AdditionSummary(step, additions, route!),
           recipeName: link?.recipe?.name ?? '',
           history: [
             if (removed) '已从计划移除',
@@ -140,7 +175,7 @@ class ComparisonEntry {
   final LabRecord record;
   final bool rework;
   final String? skipReason;
-  String get name => task?.name ?? actual!.step.title;
+  String get name => task?.name ?? actual!.name;
   String get title => [stage, name].where((s) => s.isNotEmpty).join(' · ');
   String get status => skipReason != null
       ? (skipReason!.isEmpty ? '已跳过' : '已跳过（$skipReason）')
@@ -148,12 +183,16 @@ class ComparisonEntry {
       ? (rework ? '待返工' : '待做')
       : actual!.step.kind == 'note'
       ? '随记'
+      : actual!.additive
+      ? '补做'
+      : actual!.additions != null
+      ? '已完成 · ${actual!.additions!.countLabel}'
       : '已完成';
   String get note => skipReason != null ? '' : actual?.step.note ?? task!.notes;
   String get recipeName =>
       skipReason != null ? '' : actual?.recipeName ?? task!.recipeName;
   Map<String, String> get fields =>
-      skipReason != null ? const {} : actual?.step.fields ?? task!.preset;
+      skipReason != null ? const {} : actual?.reportFields ?? task!.preset;
   // Shared executions are anchors only when ordered by actual time. Planned
   // steps are matched by position in the route even if executed out of order.
   (String, String)? get key => task == null ? actual?.key : null;
@@ -173,13 +212,18 @@ List<ComparisonEntry> comparisonHistory(
     final plan = state?.plan;
     if (plan == null || state == null) continue;
     final current = <String, ProcessEntry>{};
+    final supplements = <String, List<ProcessEntry>>{};
     for (final e in history) {
       if (e.record.project != book.project || e.history.isNotEmpty) continue;
       final key = e.record.id == book.id
           ? e.step.id
           : '${e.record.id}/${e.step.id}';
       final link = state.links[key];
-      if (link != null && link.task.isNotEmpty && state.roundOf(key) == null)
+      if (link?.additive == true) (supplements[link!.parent] ??= []).add(e);
+      if (link != null &&
+          link.parent.isEmpty &&
+          link.task.isNotEmpty &&
+          state.roundOf(key) == null)
         current[link.task] = e;
     }
     final pending = {
@@ -199,6 +243,15 @@ List<ComparisonEntry> comparisonHistory(
             rework: pending.contains(t.id),
           ),
         );
+        if (actual != null && actual.additions != null) {
+          final key = actual.record.id == book.id
+              ? actual.step.id
+              : '${actual.record.id}/${actual.step.id}';
+          for (final child in supplements[key] ?? const <ProcessEntry>[]) {
+            used.add(child);
+            rows.add(ComparisonEntry.executed(child));
+          }
+        }
       }
     }
   }
