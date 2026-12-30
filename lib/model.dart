@@ -18,8 +18,24 @@ part 'project_management.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '2.1.0';
-const notebookSchema = 8;
+const labNoteVersion = '2.2.0';
+const notebookSchema = 9;
+
+// Keep additive JSON metadata on read/edit/write. Unknown data must never
+// override a known field, including one deliberately cleared by an edit.
+Map<String, dynamic> extraFields(Map<String, dynamic> json, Set<String> known) {
+  Object? freeze(Object? value) => switch (value) {
+    Map map => Map<String, dynamic>.unmodifiable({
+      for (final e in map.entries) e.key as String: freeze(e.value),
+    }),
+    List list => List.unmodifiable(list.map(freeze)),
+    _ => value,
+  };
+  return Map.unmodifiable({
+    for (final e in json.entries)
+      if (!known.contains(e.key)) e.key: freeze(e.value),
+  });
+}
 
 String newLabId() => _id();
 
@@ -59,6 +75,7 @@ String _time(DateTime d) =>
 bool isAudioFile(String path) => path.endsWith('.m4a') || path.endsWith('.wav');
 
 class LabStep {
+  final Map<String, dynamic> extra;
   final String id, title, note, kind;
   final DateTime time;
   final DateTime? deletedAt;
@@ -71,6 +88,7 @@ class LabStep {
   final DateTime enteredAt;
   final String? sourceFile;
   LabStep({
+    this.extra = const {},
     String? id,
     required this.title,
     this.kind = 'note',
@@ -95,6 +113,7 @@ class LabStep {
        ),
        files = List.unmodifiable(files.map(_validFile));
   LabStep withSamples(List<String> ids) => LabStep(
+    extra: extra,
     id: id,
     title: title,
     kind: kind,
@@ -110,6 +129,7 @@ class LabStep {
     sourceFile: sourceFile,
   );
   Map<String, dynamic> toJson() => {
+    ...extra,
     'id': id,
     'enteredAt': _stamp(enteredAt),
     if (!_implicitScope) 'sampleIds': sampleIds,
@@ -125,6 +145,21 @@ class LabStep {
     'files': files,
   };
   factory LabStep.fromJson(Map<String, dynamic> j) => LabStep(
+    extra: extraFields(j, const {
+      'id',
+      'enteredAt',
+      'sampleIds',
+      'reading',
+      'instrument',
+      'sourceFile',
+      'title',
+      'kind',
+      'note',
+      'time',
+      'deletedAt',
+      'fields',
+      'files',
+    }),
     id: _validId(j['id']),
     title: j['title'],
     kind: j['kind'],
@@ -894,7 +929,7 @@ class LabStore extends ChangeNotifier {
     String key = 'records',
   }) {
     final list = (data[key] as List).map((json) {
-      if (const {5, 6, 7, notebookSchema}.contains(data['schema']) &&
+      if (const {5, 6, 7, 8, notebookSchema}.contains(data['schema']) &&
           (json['participants'] is! List ||
               (json['steps'] as List).any(
                 (s) => s['sampleIds'] is! List || s['enteredAt'] is! String,
@@ -1261,6 +1296,7 @@ class LabStore extends ChangeNotifier {
         data['schema'] != 5 &&
         data['schema'] != 6 &&
         data['schema'] != 7 &&
+        data['schema'] != 8 &&
         data['schema'] != notebookSchema)
       throw const FormatException('备份版本不兼容。');
     if (data['files'] is! Map ||
@@ -1447,7 +1483,7 @@ class LabStore extends ChangeNotifier {
     Map<String, dynamic> json, {
     Map<String, File> stagedFiles = const {},
   }) async {
-    if (!const {notebookSchema, 7, 6}.contains(json['schema']))
+    if (!const {notebookSchema, 8, 7, 6}.contains(json['schema']))
       throw const FormatException('实验数据版本不兼容');
     final libraryChanges = _mergeLibrary(_readLibrary(json['flowLibrary']));
     final stages = _newStages(json);

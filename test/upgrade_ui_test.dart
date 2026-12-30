@@ -83,7 +83,7 @@ void main() {
       await waitFor(repair);
       await t.tap(repair);
       await waitFor(repair);
-      expect(Directory(base.path + '/notebook-v8').existsSync(), isFalse);
+      expect(Directory(base.path + '/notebook-v9').existsSync(), isFalse);
       picker.result = XFile(backup.path);
       await t.tap(repair);
       await waitFor(find.byType(app.LabNoteApp));

@@ -339,6 +339,7 @@ Future<LabStep> archiveInstrument(
     final batch = store.nextInstrumentBatchId;
     final step = LabStep(
       id: previous?.id,
+      extra: previous?.extra ?? const {},
       title: title ?? device.trim() + ' · 仪器数据',
       kind: 'instrument',
       sampleIds: ids,

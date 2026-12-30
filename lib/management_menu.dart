@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'flow.dart';
+import 'lab_platform.dart';
 import 'model.dart';
 import 'project_form.dart';
 
@@ -198,6 +199,7 @@ Future<bool> manageSample(
   var label = sample.label,
       material = sample.material,
       batch = sample.batch,
+      location = sample.location,
       notes = sample.notes;
   var parent = sample.parentId;
   final store = w.store;
@@ -305,6 +307,12 @@ Future<bool> manageSample(
             maxLines: 5,
             onChanged: (v) => notes = v.trim(),
           ),
+          if (LabPlatform.current.desktop)
+            TextFormField(
+              initialValue: location,
+              decoration: const InputDecoration(labelText: '存放位置（选填）'),
+              onChanged: (v) => location = v.trim(),
+            ),
         ],
       ],
     ],
@@ -323,6 +331,7 @@ Future<bool> manageSample(
             label: label,
             material: material,
             batch: batch,
+            location: location,
             notes: notes,
             parentId: parent,
             clearParent: parent == null,

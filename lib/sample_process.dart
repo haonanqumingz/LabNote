@@ -128,22 +128,28 @@ class ComparisonEntry {
     this.stage = '',
     required this.record,
     this.rework = false,
+    this.skipReason,
   });
   final ProcessEntry? actual;
   final FlowTask? task;
   final String stage;
   final LabRecord record;
   final bool rework;
+  final String? skipReason;
   String get name => task?.name ?? actual!.step.title;
   String get title => [stage, name].where((s) => s.isNotEmpty).join(' · ');
-  String get status => actual == null
+  String get status => skipReason != null
+      ? (skipReason!.isEmpty ? '已跳过' : '已跳过（$skipReason）')
+      : actual == null
       ? (rework ? '待返工' : '待做')
       : actual!.step.kind == 'note'
       ? '随记'
       : '已完成';
-  String get note => actual?.step.note ?? task!.notes;
-  String get recipeName => actual?.recipeName ?? task!.recipeName;
-  Map<String, String> get fields => actual?.step.fields ?? task!.preset;
+  String get note => skipReason != null ? '' : actual?.step.note ?? task!.notes;
+  String get recipeName =>
+      skipReason != null ? '' : actual?.recipeName ?? task!.recipeName;
+  Map<String, String> get fields =>
+      skipReason != null ? const {} : actual?.step.fields ?? task!.preset;
   // Shared executions are anchors only when ordered by actual time. Planned
   // steps are matched by position in the route even if executed out of order.
   (String, String)? get key => task == null ? actual?.key : null;
@@ -185,6 +191,7 @@ List<ComparisonEntry> comparisonHistory(
             task: t,
             stage: stage.name,
             record: actual?.record ?? book,
+            skipReason: state.skipped[t.id],
             rework: pending.contains(t.id),
           ),
         );

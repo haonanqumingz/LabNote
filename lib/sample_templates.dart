@@ -60,7 +60,8 @@ class SampleTemplates {
     for (final stage in route.plan?.stages ?? const <FlowStage>[]) {
       for (final task in stage.tasks) {
         final e = route.current[task.id];
-        if (route.pendingRework.contains(task.id) ||
+        if (route.state.skipped.containsKey(task.id) ||
+            route.pendingRework.contains(task.id) ||
             e != null && route.issue(e)) {
           skipped++;
           continue;
@@ -178,6 +179,7 @@ class SampleTemplates {
         kind: kind,
         name: name,
         id: replace?.id,
+        extra: replace?.extra ?? const {},
         note: replace?.note ?? '',
         ancestors: [
           if (replace != null) ...[...replace.ancestors, replace.revision],

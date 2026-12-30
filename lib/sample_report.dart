@@ -12,7 +12,7 @@ Future<int> writeSampleReport(
 }) async {
   final version = store.dataVersion;
   void check() {
-    if (profile.process.isEmpty) throw StateError('本片暂无可导出的工艺记录。');
+    if (!profile.hasExport) throw StateError('本片暂无可导出的工艺记录。');
     if (store.dataVersion != version ||
         !store.records.toSet().containsAll(profile.records)) {
       throw StateError('实验已更新，请在样品库重新导出。');
@@ -117,6 +117,28 @@ Future<void> _sampleCsv(RandomAccessFile out, SampleProfile profile) async {
       ]);
     }
   }
+  // No execution time, sequence number or measured value for a skipped task.
+  for (final skip in profile.skipped) {
+    await row([
+      sample.label,
+      skip.record.project,
+      '',
+      '',
+      skip.name,
+      '',
+      '',
+      skip.skipReason!,
+      '计划',
+      skip.record.title,
+      '',
+      sample.batch,
+      sample.material,
+      skip.stage,
+      '已跳过',
+      '',
+      '',
+    ]);
+  }
 }
 
 Future<int> _sampleHtml(
@@ -179,8 +201,15 @@ Future<int> _sampleHtml(
     }
     await out.writeString('</article>');
   }
+  if (profile.skipped.isNotEmpty) {
+    await out.writeString('<article><h2>跳过的计划步骤</h2>');
+    for (final skip in profile.skipped) {
+      await out.writeString('<p>${h(skip.title)} · ${h(skip.status)}</p>');
+    }
+    await out.writeString('</article>');
+  }
   await out.writeString(
-    '<footer>仅含已关联到本片的工艺、随记、计时和实测。导出于 ${_when(DateTime.now())}（本机时间）</footer></main></body></html>',
+    '<footer>仅含本片的记录和跳过的计划步骤。导出于 ${_when(DateTime.now())}（本机时间）</footer></main></body></html>',
   );
   return missing;
 }
@@ -270,7 +299,7 @@ class SampleExportButton extends StatelessWidget {
         builder: (c) => SimpleDialog(
           title: const Text('选择导出范围'),
           children: [
-            if (profile.process.isNotEmpty)
+            if (profile.hasExport)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(c, false),
                 child: Text(

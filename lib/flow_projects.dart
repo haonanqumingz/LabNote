@@ -23,12 +23,13 @@ import 'update_dialog.dart';
 
 enum ProjectView { project, comparison, templates }
 
-const _statuses = ['进行中', '暂停', '完成', '报废'];
+const _statuses = ['进行中', '外发中', '暂停', '完成', '报废'];
 
 String _projectName(String name) => name.isEmpty ? '未分组' : name;
 String _metadata(LabSample s) => [
   if (s.material.isNotEmpty) s.material,
   if (s.batch.isNotEmpty) '批次 ${s.batch}',
+  if (s.location.isNotEmpty) '位置 · ${s.location}',
 ].join(' · ');
 String _counts(FlowPlan p) => '${p.stages.length} 个阶段 · ${p.tasks.length} 步';
 Future<String?> createProject(BuildContext context, LabStore store) async {
@@ -98,6 +99,7 @@ class _FlowProjectsState extends State<FlowProjects>
   late String? _project = widget.initialProject;
   final _expanded = <String>{};
   String _status = '进行中';
+  String _cardStatus = '活跃';
   final _search = TextEditingController();
 
   LabStore get store => widget.store;
@@ -132,6 +134,7 @@ class _FlowProjectsState extends State<FlowProjects>
     widget.onProjectChanged?.call(project);
     setState(() {
       _project = project;
+      _cardStatus = '活跃';
       _expanded.clear();
       _search.clear();
       if (created) {
@@ -167,7 +170,7 @@ class _FlowProjectsState extends State<FlowProjects>
   }
 
   Future<void> _add(FlowWorkspace workspace, {FlowPlan? plan}) async {
-    var names = '', material = '', batch = '';
+    var names = '', material = '', batch = '', location = '';
     String? parent;
     final libraryPlans = [
       for (final entry in store.library(FlowKind.flow))
@@ -213,6 +216,14 @@ class _FlowProjectsState extends State<FlowProjects>
             ),
           ],
         ),
+        if (LabPlatform.current.desktop)
+          TextField(
+            decoration: const InputDecoration(
+              labelText: '存放位置（选填）',
+              hintText: '例如 2 号氮气柜 A3',
+            ),
+            onChanged: (v) => location = v.trim(),
+          ),
         DropdownButtonFormField<FlowPlan>(
           decoration: const InputDecoration(labelText: '工艺方案'),
           isExpanded: true,
@@ -270,6 +281,7 @@ class _FlowProjectsState extends State<FlowProjects>
               label: label,
               material: material,
               batch: batch,
+              location: location,
               parentId: parent,
             ),
           );
@@ -280,6 +292,7 @@ class _FlowProjectsState extends State<FlowProjects>
     );
     if (mounted && added)
       setState(() {
+        _cardStatus = '活跃';
         _search.clear();
         _tabs.index = 0;
       });
@@ -297,8 +310,10 @@ class _FlowProjectsState extends State<FlowProjects>
     Set<String> selected,
     StateSetter change, {
     bool needPlan = false,
+    bool ongoing = false,
   }) {
     final eligible = w.samples
+        .where((s) => !ongoing || w.route(s.id).status == '进行中')
         .where((s) => !needPlan || w.route(s.id).plan == null)
         .toList();
     return Column(
@@ -332,6 +347,80 @@ class _FlowProjectsState extends State<FlowProjects>
           ),
       ],
     );
+  }
+
+  Future<void> _batchAppend(FlowWorkspace w) async {
+    final selected = <String>{};
+    FlowItem? item;
+    String? recipe;
+    final saved = await showProjectForm(
+      context,
+      title: '批量追加工艺',
+      submit: '确认追加',
+      fields: (change) => [
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final kind in [FlowKind.module, FlowKind.step])
+              OutlinedButton(
+                onPressed: () async {
+                  final items = await chooseLibraryItems(
+                    context,
+                    store,
+                    kind,
+                    allowNew: false,
+                  );
+                  if (!mounted || items == null || items.isEmpty) return;
+                  change(() {
+                    item = items.single;
+                    recipe = item!.children.firstOrNull;
+                  });
+                },
+                child: Text(kind == FlowKind.step ? '选择 Step' : '选择 Module'),
+              ),
+          ],
+        ),
+        if (item case final chosen?) ...[
+          Text(
+            chosen.kind == FlowKind.step
+                ? '将「${chosen.name}」追加到最后一个阶段。空白样品会新建阶段。'
+                : '在末尾追加「${chosen.name}」模块，共 ${chosen.children.length} 步。',
+          ),
+          if (chosen.kind == FlowKind.step && chosen.children.length > 1)
+            DropdownButtonFormField<String>(
+              key: ValueKey(chosen.id),
+              initialValue: recipe,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: '本次配方'),
+              items: [
+                for (final key in chosen.children)
+                  DropdownMenuItem(
+                    value: key,
+                    child: Text(store.libraryItem(key)?.name ?? '已删除'),
+                  ),
+              ],
+              onChanged: (v) => change(() => recipe = v),
+            ),
+        ],
+        Text('仅列出本项目进行中的样品，已选 ${selected.length} 片。各片可独立修改。'),
+        _choose(w, selected, change, ongoing: true),
+      ],
+      save: () async {
+        if (item == null)
+          throw const FormatException('请先从 Flow 库选择 Module 或 Step。');
+        if (selected.isEmpty) throw const FormatException('请至少选择一片样品。');
+        await w.appendLibraryItem(
+          item!,
+          selected,
+          recipeId: item!.kind == FlowKind.step ? recipe : null,
+        );
+      },
+    );
+    if (saved && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已为 ${selected.length} 片样品追加「${item!.name}」')),
+      );
+    }
   }
 
   Future<void> _apply(FlowWorkspace w, FlowPlan plan) async {
@@ -723,7 +812,20 @@ class _FlowProjectsState extends State<FlowProjects>
   Widget _samples(String project, FlowWorkspace w, bool compact) {
     if (w.samples.isEmpty) return _addFirst(w);
     final q = _search.text.toLowerCase().trim();
+    final statuses = {
+      for (final s in w.samples) s.id: w.data.routes[s.id]?.status ?? '进行中',
+    };
+    bool matches(String status, String filter) => switch (filter) {
+      '全部' => true,
+      '活跃' => status == '进行中' || status == '外发中',
+      _ => filter == status,
+    };
     final items = w.samples
+        .where(
+          (s) =>
+              !LabPlatform.current.desktop ||
+              matches(statuses[s.id]!, _cardStatus),
+        )
         .where(
           (s) => [
             s.label,
@@ -731,6 +833,8 @@ class _FlowProjectsState extends State<FlowProjects>
             s.batch,
             s.material,
             s.notes,
+            s.location,
+            w.data.routes[s.id]?.statusNote ?? '',
           ].any((v) => v.toLowerCase().contains(q)),
         )
         .toList();
@@ -785,10 +889,55 @@ class _FlowProjectsState extends State<FlowProjects>
                     ],
                   ),
                   if (compact) ...[const SizedBox(height: 10), _searchBox()],
+                  if (LabPlatform.current.desktop)
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        PopupMenuButton<String>(
+                          tooltip: '筛选样品状态',
+                          initialValue: _cardStatus,
+                          onSelected: (v) => setState(() => _cardStatus = v),
+                          itemBuilder: (_) => [
+                            for (final f in ['活跃', '全部', ..._statuses])
+                              PopupMenuItem(
+                                value: f,
+                                child: Text(
+                                  '${f == "活跃" ? "进行中和外发中" : f} · ${statuses.values.where((v) => matches(v, f)).length}',
+                                ),
+                              ),
+                          ],
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.filter_list, size: 18),
+                                Text(
+                                  ' ${_cardStatus == "活跃" ? "进行中和外发中" : _cardStatus} · ${items.length}',
+                                ),
+                                const Icon(Icons.arrow_drop_down, size: 18),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (!w.data.archived && statuses.containsValue('进行中'))
+                          TextButton.icon(
+                            onPressed: () => _batchAppend(w),
+                            icon: const Icon(Icons.playlist_add),
+                            label: const Text('批量追加工艺'),
+                          ),
+                      ],
+                    ),
                   if (items.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(18),
-                      child: Text('未找到匹配的样品'),
+                    Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: LabPlatform.current.desktop && _cardStatus != '全部'
+                          ? TextButton(
+                              onPressed: () =>
+                                  setState(() => _cardStatus = '全部'),
+                              child: const Text('当前筛选下没有匹配的样品，查看全部状态'),
+                            )
+                          : const Text('未找到匹配的样品'),
                     ),
                   const SizedBox(height: 16),
                 ],
@@ -853,7 +1002,7 @@ class _FlowProjectsState extends State<FlowProjects>
     controller: _search,
     decoration: const InputDecoration(
       prefixIcon: Icon(Icons.search),
-      hintText: '搜索样品、批次或材料',
+      hintText: '搜样品、批次、位置',
       isDense: true,
       border: OutlineInputBorder(),
     ),
@@ -1057,8 +1206,31 @@ class _FlowProjectsState extends State<FlowProjects>
     return PopupMenuButton<String>(
       tooltip: '更改 ${s.label} 的状态',
       initialValue: value,
-      onSelected: (v) {
-        if (v != value) _save(() => w.setStatus(s.id, v));
+      onSelected: (v) async {
+        if (LabPlatform.current.desktop && (v == '外发中' || v == '报废')) {
+          var note = v == value ? w.route(s.id).state.statusNote : '';
+          await showProjectForm(
+            context,
+            title: '${s.label} · $v',
+            submit: '保存状态',
+            fields: (_) => [
+              TextFormField(
+                initialValue: note,
+                autofocus: true,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: v == '外发中' ? '送测机构或说明（选填）' : '报废原因与发生步骤（选填）',
+                  hintText: v == '外发中' ? '例如 电镜中心，等待取回' : '例如 3.2 刻蚀后发现碎片',
+                  helperText: '说明随当前状态显示。切换状态后清空，工艺记录保留。',
+                ),
+                onChanged: (text) => note = text,
+              ),
+            ],
+            save: () => w.setStatus(s.id, v, note: note),
+          );
+        } else if (v != value) {
+          await _save(() => w.setStatus(s.id, v));
+        }
       },
       itemBuilder: (_) => [
         for (final v in _statuses) PopupMenuItem(value: v, child: Text(v)),
@@ -1132,16 +1304,18 @@ class _Meter extends StatelessWidget {
       children: [
         if (p != null) ...[
           Text(
-            '${p.name} · 阶段 ${route.stageCount}/${p.stages.length} · 步骤 ${route.doneCount}/${p.tasks.length}',
+            '${p.name} · 阶段 ${route.stageCount}/${p.stages.length} · ${route.progressLabel}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           LinearProgressIndicator(
-            value: route.doneCount / p.tasks.length,
+            value: route.handledCount / p.tasks.length,
             borderRadius: BorderRadius.circular(4),
           ),
         ],
         Text(
-          route.status == '进行中' && route.next != null
+          route.state.statusNote.isNotEmpty
+              ? route.state.statusNote
+              : route.status == '进行中' && route.next != null
               ? '下一步 · ${route.nextLabel}'
               : route.nextLabel,
         ),

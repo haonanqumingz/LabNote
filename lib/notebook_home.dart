@@ -120,6 +120,8 @@ class _NotebookHomeState extends State<NotebookHome> {
                 (t) => [
                   r.plan?.name ?? '',
                   r.nextLabel,
+                  r.state.statusNote,
+                  ...r.state.skipped.values,
                   ...r.events.map((e) => e.link.stage),
                   ...r.rounds.map((e) => e.reason),
                 ].join(' ').toLowerCase().contains(t),
@@ -174,7 +176,7 @@ class _NotebookHomeState extends State<NotebookHome> {
       final (w, s, r, _) = item;
       final issues = r.events.where(r.issue).length;
       final plan = r.plan;
-      final done = r.doneCount;
+      final done = r.handledCount;
       final total = plan?.tasks.length ?? 0;
       final status = r.status;
       return Card(
@@ -218,7 +220,10 @@ class _NotebookHomeState extends State<NotebookHome> {
                 const SizedBox(height: 6),
                 if (total > 0) ...[
                   Text(
-                    plan!.name + '   $done / $total 步',
+                    plan!.name +
+                        (r.state.skipped.isEmpty
+                            ? '   $done / $total 步'
+                            : ' · ${r.progressLabel}'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -230,6 +235,8 @@ class _NotebookHomeState extends State<NotebookHome> {
                     ),
                   ),
                 ],
+                if (s.location.isNotEmpty) Text('位置 · ${s.location}'),
+                if (r.state.statusNote.isNotEmpty) Text(r.state.statusNote),
                 Text(
                   (r.next != null && status == '进行中' ? '下一步 · ' : '') +
                       r.nextLabel,

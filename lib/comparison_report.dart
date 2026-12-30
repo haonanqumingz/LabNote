@@ -148,7 +148,7 @@ th,td{padding:4px 6px}*{print-color-adjust:exact;-webkit-print-color-adjust:exac
 </style></head><body><main><header><b>LabNote</b>　·　$count 片样品　·　$range
 <h1>样品工艺对比</h1>
 <div><mark class="params">参数差异</mark><mark class="details">状态、配方、备注等差异</mark>按工艺步骤自动对齐，共 ${comparison.rows.length} 组。</div>
-<div>待做、待返工为计划值，已完成为记录值。— 表示该项未设置。</div>
+<div>待做、待返工为计划值，已完成为记录值。已跳过的步骤没有执行值。— 表示该项未设置。</div>
 </header><section><table><thead><tr><th scope="col">对比项</th>${labels.map((s) => '<th scope="col">${h(s)}</th>').join()}</tr></thead>''',
     );
   }

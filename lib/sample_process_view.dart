@@ -509,7 +509,7 @@ class _ComparisonState extends State<_Comparison> {
     final step = entry.actual?.step;
     final source = [
       entry.status,
-      if (step != null) _when(step) else '计划参数',
+      if (step != null) _when(step) else if (entry.skipReason == null) '计划参数',
       if (entry.record.project.isNotEmpty) entry.record.project,
       if (entry.actual != null) entry.actual!.scope,
       if (entry.actual?.issue.isNotEmpty == true) entry.actual!.issue,

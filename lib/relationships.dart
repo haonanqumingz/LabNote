@@ -69,7 +69,7 @@ void _createRelations(Database db, Iterable<LabRecord> records) {
   if (version > notebookSchema)
     throw const FormatException('实验库由更高版本创建，请更新 LabNote。');
   if (version == notebookSchema) return;
-  if (version == 5 || version == 6 || version == 7) {
+  if (const {5, 6, 7, 8}.contains(version)) {
     // Instrument and plan metadata live in snapshots. Tables are unchanged.
     db.execute('PRAGMA user_version=$notebookSchema');
     return;

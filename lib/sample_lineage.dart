@@ -22,6 +22,10 @@ class SampleProfile {
   final String details;
   late final process = processHistory(sample.id, records, full: full);
   late final comparison = comparisonHistory(sample.id, records, process);
+  late final skipped = comparison
+      .where((row) => row.skipReason != null)
+      .toList();
+  bool get hasExport => process.isNotEmpty || skipped.isNotEmpty;
 
   String get latest =>
       '最近实验 · ' + records.first.title + ' · ' + _date(records.first.created);

@@ -14,6 +14,7 @@ enum FlowKind {
 // One library entry per revision. A list may reference the same module or
 // step twice. Each occurrence receives new identities on import.
 class FlowItem {
+  final Map<String, dynamic> extra;
   final FlowKind kind;
   final String id, name, note, equipment, category, revision, hint;
   final List<String> children, ancestors;
@@ -22,6 +23,7 @@ class FlowItem {
   String? get defaultRecipeId =>
       kind == FlowKind.step ? children.firstOrNull : null;
   FlowItem({
+    this.extra = const {},
     required this.kind,
     required String name,
     String? id,
@@ -50,6 +52,7 @@ class FlowItem {
     }
   }
   Map<String, dynamic> get _content => {
+    ...extra,
     'kind': kind.name,
     'name': name,
     'note': note,
@@ -67,6 +70,20 @@ class FlowItem {
     ..._content,
   };
   factory FlowItem.fromJson(Map<String, dynamic> j) => FlowItem(
+    extra: extraFields(j, const {
+      'id',
+      'revision',
+      'ancestors',
+      'kind',
+      'name',
+      'note',
+      'hint',
+      'equipment',
+      'category',
+      'params',
+      'children',
+      'deleted',
+    }),
     id: _validId(j['id']),
     revision: _validId(j['revision']),
     kind: FlowKind.values.byName(j['kind']),
@@ -81,6 +98,7 @@ class FlowItem {
     params: [for (final p in j['params'] as List) FlowParam.fromJson(p)],
   );
   FlowItem _revise({
+    Map<String, dynamic>? extra,
     String? id,
     String? name,
     String? revision,
@@ -88,6 +106,7 @@ class FlowItem {
     bool? deleted,
     List<String>? children,
   }) => FlowItem(
+    extra: extra ?? this.extra,
     kind: kind,
     id: id ?? this.id,
     name: name ?? this.name,
@@ -286,6 +305,7 @@ extension FlowLibrary on LabStore {
     }
     _checkLibraryItem(item);
     final saved = item._revise(
+      extra: old?.extra,
       parents: old == null ? [] : [...old.ancestors, old.revision],
     );
     _commit([], local: true, libraryChanges: {saved.id: saved});

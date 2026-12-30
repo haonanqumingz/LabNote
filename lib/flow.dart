@@ -318,12 +318,13 @@ class FlowRound {
   final List<String> keys;
   final String reason;
   final DateTime time;
-  final String previousStatus, generatedStage;
+  final String previousStatus, previousStatusNote, generatedStage;
   FlowRound(
     Iterable<String> entries,
     this.reason,
     this.time, {
     this.previousStatus = '进行中',
+    this.previousStatusNote = '',
     this.generatedStage = '',
   }) : keys = List.unmodifiable(entries) {
     if (keys.isEmpty) throw const FormatException('缺少返工起点。');
@@ -332,6 +333,7 @@ class FlowRound {
   Map<String, dynamic> toJson() => {
     'keys': keys,
     'previousStatus': previousStatus,
+    if (previousStatusNote.isNotEmpty) 'previousStatusNote': previousStatusNote,
     'generatedStage': generatedStage,
     'reason': reason,
     'time': time.toUtc().toIso8601String(),
@@ -341,11 +343,13 @@ class FlowRound {
     j['reason'],
     DateTime.parse(j['time']).toLocal(),
     previousStatus: j['previousStatus'] ?? '进行中',
+    previousStatusNote: j['previousStatusNote'] ?? '',
     generatedStage: j['generatedStage'] ?? '',
   );
 }
 
 class FlowLink {
+  final Map<String, dynamic> extra;
   final String task, stage, parent;
   // A removed step keeps its own attempt group, outside the live plan.
   // Reapplying the same template must never claim those old executions.
@@ -355,6 +359,7 @@ class FlowLink {
   final bool repair;
   final TaskRecipe? recipe;
   const FlowLink({
+    this.extra = const {},
     this.recipe,
     this.task = '',
     this.archivedTask = '',
@@ -363,6 +368,7 @@ class FlowLink {
     this.repair = false,
   });
   Map<String, dynamic> toJson() => {
+    ...extra,
     'task': task,
     if (removed) 'archivedTask': archivedTask,
     'stage': stage,
@@ -371,6 +377,14 @@ class FlowLink {
     if (recipe != null) 'recipe': recipe!.toJson(),
   };
   factory FlowLink.fromJson(Map<String, dynamic> j) => FlowLink(
+    extra: extraFields(j, const {
+      'task',
+      'archivedTask',
+      'stage',
+      'parent',
+      'repair',
+      'recipe',
+    }),
     task: j['task'],
     archivedTask: j['archivedTask'] == null ? '' : _key(j['archivedTask']),
     stage: j['stage'],
@@ -381,26 +395,37 @@ class FlowLink {
 }
 
 class FlowState {
+  final Map<String, dynamic> extra;
+  final Map<String, String> skipped;
+  final String statusNote;
   final FlowPlan? plan;
   final String status;
   final List<FlowRound> rounds;
   final Map<String, FlowLink> links;
   final Map<String, bool> issues;
   FlowState({
+    this.extra = const {},
+    this.statusNote = '',
+    Map<String, String> skipped = const {},
     this.plan,
     this.status = '进行中',
     this.links = const {},
     this.rounds = const [],
     this.issues = const {},
-  });
+  }) : skipped = Map.unmodifiable(skipped);
   FlowState edit({
     FlowPlan? plan,
     bool clearPlan = false,
     String? status,
+    String? statusNote,
+    Map<String, String>? skipped,
     List<FlowRound>? rounds,
     Map<String, FlowLink>? links,
     Map<String, bool>? issues,
   }) => FlowState(
+    extra: extra,
+    skipped: skipped ?? this.skipped,
+    statusNote: statusNote ?? this.statusNote,
     plan: clearPlan ? null : plan ?? this.plan,
     status: status ?? this.status,
     rounds: List.unmodifiable(rounds ?? this.rounds),
@@ -421,8 +446,11 @@ class FlowState {
     final all = [for (final round in rounds) round.toJson()];
     final detached = history.keys.any((key) => links[key]?.removed == true);
     return {
+      ...extra,
       'plan': plan?.toJson(),
       'status': status,
+      if (statusNote.isNotEmpty) 'statusNote': statusNote,
+      if (skipped.isNotEmpty) 'skipped': skipped,
       'rounds': !detached
           ? all
           : [
@@ -437,6 +465,18 @@ class FlowState {
   }
 
   factory FlowState.fromJson(Map<String, dynamic> j) => FlowState(
+    extra: extraFields(j, const {
+      'plan',
+      'status',
+      'statusNote',
+      'skipped',
+      'rounds',
+      'roundHistory',
+      'links',
+      'issues',
+    }),
+    statusNote: j['statusNote'] ?? '',
+    skipped: Map<String, String>.from(j['skipped'] ?? const {}),
     plan: j['plan'] == null ? null : FlowPlan.fromJson(j['plan']),
     status: j['status'],
     rounds: List.unmodifiable([
@@ -482,6 +522,9 @@ class FlowBook {
     for (final entry in routes.entries) {
       final state = entry.value;
       final tasks = state.plan?.tasks.map((t) => t.id).toSet() ?? <String>{};
+      if (!tasks.containsAll(state.skipped.keys)) {
+        throw const FormatException('跳过的步骤已不在计划中。');
+      }
       final seen = <String>{};
       for (final round in state.rounds) {
         for (final key in round.keys) {
@@ -496,6 +539,8 @@ class FlowBook {
         // A referenced step may have been purged or belong to a legacy record.
         final step = byId[link.key];
         if (value.removed && value.task.isNotEmpty ||
+            state.skipped.containsKey(value.task) &&
+                state.roundOf(link.key) == null ||
             (value.task.isNotEmpty && !tasks.contains(value.task)) ||
             (value.parent.isNotEmpty &&
                 !state.links.containsKey(value.parent)) ||
@@ -598,28 +643,40 @@ class SampleRoute {
   late final Set<String> pendingRework = {
     for (final key in state.history.keys)
       if (state.links[key]?.task case final task?)
-        if (task.isNotEmpty && !current.containsKey(task)) task,
+        if (task.isNotEmpty && !handled(task)) task,
   };
   late final locked = {
+    ...state.skipped.keys,
     for (final l in state.links.values)
       if (l.task.isNotEmpty) l.task,
   };
   int count(FlowStage stage) =>
       stage.tasks.where((t) => current.containsKey(t.id)).length;
   int get doneCount => current.length;
+  int get handledCount => doneCount + state.skipped.length;
+  bool handled(String taskId) =>
+      current.containsKey(taskId) || state.skipped.containsKey(taskId);
+  String get progressLabel => state.skipped.isEmpty
+      ? '步骤 $doneCount/${plan!.tasks.length}'
+      : '已处理 $handledCount/${plan!.tasks.length} · 已做 $doneCount · 跳过 ${state.skipped.length}';
   int get stageCount =>
-      plan?.stages.where((s) => count(s) == s.tasks.length).length ?? 0;
+      plan?.stages.where((s) => s.tasks.every((t) => handled(t.id))).length ??
+      0;
   FlowTask? pendingTask(String taskId) {
-    if (status != '进行中' || current.containsKey(taskId)) return null;
+    if (status != '进行中' || handled(taskId)) return null;
     return plan?.tasks.where((t) => t.id == taskId).firstOrNull;
   }
 
-  FlowTask? get next =>
-      plan?.tasks.where((t) => !current.containsKey(t.id)).firstOrNull;
+  FlowTask? get next => plan?.tasks.where((t) => !handled(t.id)).firstOrNull;
   String get nextLabel {
     if (status != '进行中') return status;
     final t = next;
-    if (t == null) return plan == null ? '自由记录' : '方案已完成';
+    if (t == null)
+      return plan == null
+          ? '自由记录'
+          : state.skipped.isEmpty
+          ? '方案已完成'
+          : '方案已处理完';
     return plan!.stageOf(t.id).name + ' · ' + t.name;
   }
 
@@ -655,9 +712,7 @@ class SampleRoute {
   bool get canUndo =>
       rounds.isNotEmpty &&
       !rounds.last.keys.any((key) => state.links[key]?.removed == true) &&
-      !current.keys.any(
-        (t) => rounds.last.keys.any((key) => state.links[key]?.task == t),
-      ) &&
+      !rounds.last.keys.any((key) => handled(state.links[key]?.task ?? '')) &&
       !events.any((e) => e.step.enteredAt.isAfter(rounds.last.time));
 }
 
@@ -874,6 +929,8 @@ class FlowWorkspace {
     };
     if (removed.isEmpty) throw StateError('步骤已变化，请重新选择。');
     for (final key in removed) {
+      if (r.state.skipped.containsKey(key))
+        throw StateError('请先将跳过的步骤恢复为待做，再移除。');
       _checkDraft(id, key);
     }
     final kept = stage.tasks.where((t) => !removed.contains(t.id)).toList();
@@ -890,6 +947,7 @@ class FlowWorkspace {
       final link = entry.value;
       if (!removed.contains(link.task)) continue;
       links[entry.key] = FlowLink(
+        extra: link.extra,
         archivedTask: groups.putIfAbsent(link.task, newLabId),
         stage: link.stage,
         parent: link.parent,
@@ -908,8 +966,73 @@ class FlowWorkspace {
     );
   }
 
-  Future<void> setStatus(String id, String status) =>
-      _write(changed: {id: route(id).state.edit(status: status)});
+  Future<void> setStatus(String id, String status, {String note = ''}) =>
+      _write(
+        changed: {
+          id: route(id).state.edit(status: status, statusNote: note.trim()),
+        },
+      );
+
+  // Null restores the task. Empty text means a skip without a reason.
+  Future<void> setSkipped(String id, String taskId, String? reason) async {
+    final r = route(id);
+    final skips = {...r.state.skipped};
+    if (r.status != '进行中') throw StateError('请先将样品切换到进行中。');
+    if (reason == null) {
+      if (skips.remove(taskId) == null) throw StateError('跳过状态已变化。');
+    } else {
+      if (r.pendingTask(taskId) == null) throw StateError('只能跳过尚未执行的步骤。');
+      if (r.state.links.entries.any(
+        (e) => e.value.task == taskId && r.state.roundOf(e.key) == null,
+      )) {
+        throw StateError('此步骤仍有关联记录，请先核对回收站。');
+      }
+      _checkDraft(id, taskId);
+      skips[taskId] = reason.trim();
+    }
+    await _write(changed: {id: r.state.edit(skipped: skips)});
+  }
+
+  Future<void> appendLibraryItem(
+    FlowItem item,
+    Set<String> ids, {
+    String? recipeId,
+  }) async {
+    if (ids.isEmpty || !samples.map((s) => s.id).toSet().containsAll(ids)) {
+      throw StateError('请核对本项目中的样品。');
+    }
+    if (item.kind != FlowKind.module && item.kind != FlowKind.step) {
+      throw StateError('请从库中选择 Module 或 Step。');
+    }
+    if (store.dataVersion != version || data.archived) {
+      throw StateError('数据已变化或项目已归档，请重新选择。');
+    }
+    final changes = <String, FlowState>{};
+    for (final id in ids) {
+      final r = route(id);
+      if (r.status != '进行中') throw StateError('只能向进行中的样品追加工艺。');
+      // Each import allocates fresh module/task identities, even on repeat.
+      final addition = store.libraryPlan(item, recipeId: recipeId);
+      final stages = [...?r.plan?.stages];
+      if (item.kind == FlowKind.step && stages.isNotEmpty) {
+        final last = stages.removeLast();
+        stages.add(
+          FlowStage(
+            id: last.id,
+            name: last.name,
+            tasks: [...last.tasks, ...addition.tasks],
+          ),
+        );
+      } else {
+        stages.addAll(addition.stages);
+      }
+      final plan = r.plan?.withStages(stages) ?? addition;
+      plan.validate();
+      changes[id] = r.state.edit(plan: plan);
+    }
+    await _write(changed: changes);
+  }
+
   Future<void> flag(String id, FlowEvent event, bool value) {
     final r = route(id);
     return _write(
@@ -1070,7 +1193,11 @@ class FlowWorkspace {
       final stage = FlowStage(name: '临时工艺', tasks: tasks);
       generatedStage = stage.id;
       for (final (i, e) in free.indexed) {
-        links[e.key] = FlowLink(task: tasks[i].id, stage: stage.name);
+        links[e.key] = FlowLink(
+          extra: e.link.extra,
+          task: tasks[i].id,
+          stage: stage.name,
+        );
       }
       plan = FlowPlan(
         name: plan?.name ?? '返工方案',
@@ -1083,12 +1210,14 @@ class FlowWorkspace {
       reason.trim(),
       DateTime.now(),
       previousStatus: r.status,
+      previousStatusNote: r.state.statusNote,
       generatedStage: generatedStage,
     );
     await _write(
       changed: {
         id: r.state.edit(
           status: '进行中',
+          statusNote: '',
           plan: plan,
           links: links,
           rounds: [...r.rounds, round],
@@ -1112,7 +1241,7 @@ class FlowWorkspace {
         final tasks = generated.tasks.map((t) => t.id).toSet();
         for (final entry in links.entries.toList()) {
           if (tasks.contains(entry.value.task))
-            links[entry.key] = const FlowLink();
+            links[entry.key] = FlowLink(extra: entry.value.extra);
         }
         final kept = plan.stages.where((s) => s != generated).toList();
         plan = kept.isEmpty ? null : plan.withStages(kept);
@@ -1123,7 +1252,10 @@ class FlowWorkspace {
         id: r.state.edit(
           plan: plan,
           clearPlan: plan == null,
-          status: last.previousStatus,
+          status: r.status == '进行中' ? last.previousStatus : r.status,
+          statusNote: r.status == '进行中'
+              ? last.previousStatusNote
+              : r.state.statusNote,
           links: links,
           rounds: r.rounds.take(r.rounds.length - 1).toList(),
         ),

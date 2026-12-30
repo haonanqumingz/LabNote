@@ -262,7 +262,7 @@ void main() {
     );
   }
 
-  for (final version in <int?>[null, 2, 3, 4, 5, 6, 7]) {
+  for (final version in <int?>[null, 2, 3, 4, 5, 6, 7, 8]) {
     for (final oldHost in [true, false]) {
       test(
         'reject ${version == null
@@ -314,7 +314,7 @@ void main() {
                   isA<SyncError>().having(
                     (e) => e.message,
                     'message',
-                    contains('2.1.0'),
+                    contains('2.2.0'),
                   ),
                 ),
               ),

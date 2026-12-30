@@ -298,7 +298,7 @@ class _CaptureState extends State<_Capture> {
                 style: theme.textTheme.titleSmall,
               ),
               Text(
-                '不带入样品信息、附件、现场备注和返工历史。${data.skipped > 0 ? "已排除 ${data.skipped} 个待返工或异常步骤。" : ""}',
+                '不带入样品信息、附件、现场备注和返工历史。${data.skipped > 0 ? "已排除 ${data.skipped} 个跳过、待返工或异常步骤。" : ""}',
                 style: theme.textTheme.bodySmall,
               ),
               if (error != null)

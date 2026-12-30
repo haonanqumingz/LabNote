@@ -612,6 +612,7 @@ class _RegistrationEditorState extends State<_RegistrationEditor> {
       );
       final updated = LabStep(
         id: previous?.id,
+        extra: previous?.extra ?? const {},
         time: previous?.time,
         enteredAt: previous?.enteredAt,
         kind: 'instrument',

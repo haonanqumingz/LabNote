@@ -3,7 +3,8 @@ part of 'model.dart';
 /// Snapshot of one physical specimen at the time of participation.
 /// A label can be reused. Only an explicit choice carries the id across runs.
 class LabSample {
-  final String id, label, batch, material, notes;
+  final String id, label, batch, material, notes, location;
+  final Map<String, dynamic> extra;
   final List<String> aliases;
   final String? parentId;
   final DateTime? createdAt;
@@ -14,6 +15,8 @@ class LabSample {
     this.batch = '',
     this.material = '',
     this.notes = '',
+    this.location = '',
+    this.extra = const {},
     List<String> aliases = const [],
     this.parentId,
     DateTime? createdAt,
@@ -46,6 +49,7 @@ class LabSample {
     String? batch,
     String? material,
     String? notes,
+    String? location,
     String? parentId,
     bool clearParent = false,
   }) => LabSample(
@@ -55,22 +59,38 @@ class LabSample {
     batch: batch ?? this.batch,
     material: material ?? this.material,
     notes: notes ?? this.notes,
+    location: location ?? this.location,
+    extra: extra,
     parentId: clearParent ? null : parentId ?? this.parentId,
     aliases: [...aliases, if (label != null && label != this.label) this.label]
       ..remove(label ?? this.label),
   );
 
   Map<String, dynamic> toJson() => {
+    ...extra,
     'id': id,
     'label': label,
     if (createdAt != null) 'createdAt': _stamp(createdAt!),
     'batch': batch,
     'material': material,
     if (notes.isNotEmpty) 'notes': notes,
+    if (location.isNotEmpty) 'location': location,
     if (aliases.isNotEmpty) 'aliases': aliases,
     if (parentId != null) 'parentId': parentId,
   };
   factory LabSample.fromJson(Map<String, dynamic> j) => LabSample(
+    extra: extraFields(j, const {
+      'id',
+      'label',
+      'createdAt',
+      'batch',
+      'material',
+      'notes',
+      'aliases',
+      'parentId',
+      'location',
+    }),
+    location: j['location'] ?? '',
     id: _validId(j['id']),
     label: j['label'],
     createdAt: j['createdAt'] == null ? null : _date(j['createdAt']),

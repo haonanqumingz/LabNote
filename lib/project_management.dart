@@ -120,6 +120,7 @@ extension ProjectManagement on LabStore {
         material: here ? edited.material : null,
         batch: here ? edited.batch : null,
         notes: here ? edited.notes : null,
+        location: here ? edited.location : null,
         parentId: edited.parentId,
         clearParent: edited.parentId == null,
       );
@@ -422,6 +423,7 @@ extension ProjectManagement on LabStore {
       links: {
         for (final e in route.links.entries)
           key(e.key): FlowLink(
+            extra: e.value.extra,
             task: e.value.task,
             archivedTask: e.value.archivedTask,
             recipe: e.value.recipe,
@@ -438,6 +440,7 @@ extension ProjectManagement on LabStore {
             r.reason,
             r.time,
             previousStatus: r.previousStatus,
+            previousStatusNote: r.previousStatusNote,
             generatedStage: r.generatedStage,
           ),
       ],

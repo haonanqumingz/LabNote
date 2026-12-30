@@ -405,7 +405,7 @@ class _LibraryCardState extends State<_LibraryCard> {
             [project, if (details.isNotEmpty) details].join(' · '),
             style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
           ),
-          if (widget.profile.process.isNotEmpty)
+          if (widget.profile.hasExport)
             SampleExportButton(store: widget.store, profile: widget.profile),
         ],
       );

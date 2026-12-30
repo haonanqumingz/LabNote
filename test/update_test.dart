@@ -180,6 +180,9 @@ void main() {
   test(
     'v1.4 can find this build and this build can still select a later release',
     () {
+      final parts = labNoteVersion.split('.').map(int.parse).toList();
+      parts.last++;
+      final nextPatch = parts.join('.');
       for (final android in [true, false]) {
         final current = _release(version: labNoteVersion);
         expect(
@@ -200,11 +203,11 @@ void main() {
         );
         expect(
           ReleaseUpdate.parse(
-            _release(version: '2.1.1'),
+            _release(version: nextPatch),
             installed: labNoteVersion,
             android: android,
           )!.version,
-          '2.1.1',
+          nextPatch,
         );
       }
     },

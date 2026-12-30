@@ -734,7 +734,7 @@ class _MobileShellState extends State<MobileShell> {
                   profile.records.length.toString() + ' 项实验 · 点实验名称查看完整记录',
                   style: _sub(context),
                 ),
-                if (profile.process.isNotEmpty)
+                if (profile.hasExport)
                   SampleExportButton(store: store, profile: profile),
               ],
             ),

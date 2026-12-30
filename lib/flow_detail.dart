@@ -17,7 +17,7 @@ import 'sample_template_dialog.dart';
 import 'step_files.dart';
 import 'trash.dart' show deleteStep;
 
-enum _PlanAction { edit, before, after, addRecipe, remove }
+enum _PlanAction { edit, before, after, addRecipe, skip, remove }
 
 class FlowDetail extends StatefulWidget {
   const FlowDetail({
@@ -688,6 +688,30 @@ class _FlowDetailState extends State<FlowDetail> {
                 ? null
                 : value == _PlanAction.after,
           );
+        } else if (value == _PlanAction.skip) {
+          var reason = '';
+          final saved = await showProjectForm(
+            context,
+            title: '跳过「${task.name}」？',
+            submit: '确认跳过',
+            fields: (_) => [
+              const Text('只标记本片。跳过的步骤计入已处理，不生成实验记录。可随时恢复。'),
+              TextField(
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: '跳过原因（选填）',
+                  hintText: '例如 对照组省略此步',
+                ),
+                onChanged: (v) => reason = v,
+              ),
+            ],
+            save: () => w.setSkipped(id, task.id, reason),
+          );
+          if (saved && mounted)
+            setState(() {
+              expanded[stage.id] = true;
+              _expandedRecipes.remove(task.id);
+            });
         } else if (value == _PlanAction.addRecipe) {
           await _insertRecipe(w, task);
         } else if (value == _PlanAction.edit) {
@@ -714,6 +738,11 @@ class _FlowDetailState extends State<FlowDetail> {
           value: _PlanAction.edit,
           child: Text(module ? '编辑本片 Module' : '编辑 Step / Recipe'),
         ),
+        if (LabPlatform.current.desktop &&
+            task != null &&
+            _inline != task.id &&
+            w.route(id).pendingTask(task.id) != null)
+          const PopupMenuItem(value: _PlanAction.skip, child: Text('跳过此步')),
         PopupMenuItem(
           value: _PlanAction.before,
           child: Text(module ? '在前面插入 Module' : '在前面插入 Step'),
@@ -1657,7 +1686,10 @@ class _FlowDetailState extends State<FlowDetail> {
 
   Widget _stage(FlowWorkspace w, FlowStage stage, int index) {
     final r = w.route(id);
-    final count = r.count(stage);
+    final skipped = stage.tasks
+        .where((t) => r.state.skipped.containsKey(t.id))
+        .length;
+    final count = r.count(stage) + skipped;
     final total = stage.tasks.length;
     final pending = stage.tasks
         .where((t) => r.pendingRework.contains(t.id))
@@ -1707,11 +1739,12 @@ class _FlowDetailState extends State<FlowDetail> {
               (now
                       ? '当前阶段'
                       : count == total
-                      ? '已完成'
+                      ? (skipped > 0 ? '已处理完' : '已完成')
                       : count > 0
-                      ? '已记录'
+                      ? (skipped > 0 ? '已处理' : '已记录')
                       : '待进行') +
                   ' · $count / $total 步' +
+                  (skipped > 0 ? ' · 跳过 $skipped' : '') +
                   (pending == 0 ? '' : ' · $pending 步待返工'),
             ),
             trailing: Row(
@@ -1733,7 +1766,28 @@ class _FlowDetailState extends State<FlowDetail> {
                       t.id,
                 ))
                   _past(w, round, '$index.' + (i + 1).toString()),
-              if (tab == 0 && r.current[t.id] != null)
+              if (r.state.skipped[t.id] case final reason?)
+                _stepTile(
+                  w,
+                  leading: const Icon(Icons.skip_next_outlined),
+                  title: Text('$index.${i + 1}　${t.name}'),
+                  subtitle: Text(reason.isEmpty ? '已跳过' : '已跳过 · $reason'),
+                  trailing: r.status == '进行中' && LabPlatform.current.desktop
+                      ? TextButton(
+                          onPressed: () =>
+                              _guard(() => w.setSkipped(id, t.id, null)),
+                          child: Text(
+                            r.state.history.keys.any(
+                                  (key) => r.state.links[key]?.task == t.id,
+                                )
+                                ? '恢复待返工'
+                                : '恢复待做',
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                  onTap: null,
+                )
+              else if (tab == 0 && r.current[t.id] != null)
                 _row(
                   w,
                   r.current[t.id]!,
@@ -1832,7 +1886,7 @@ class _FlowDetailState extends State<FlowDetail> {
                 ),
               if (tab == 0 &&
                   _inline == t.id &&
-                  r.current[t.id] == null &&
+                  !r.handled(t.id) &&
                   r.status == '进行中')
                 SizedBox(
                   height: 480,
@@ -1965,8 +2019,8 @@ class _FlowDetailState extends State<FlowDetail> {
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: Text(
-            LabPlatform.current.desktop && plan.tasks.any((t) => t.hasRecipe)
-                ? '点步骤展开配方，选好后点「记录」或「完成」。要在中间插入步骤，点相邻步骤右侧的三点菜单。'
+            LabPlatform.current.desktop
+                ? '点「记录」或「完成」记下工艺。点步骤可查看候选配方，右侧三点菜单可跳过或插入步骤。'
                 : '点步骤记录，点铅笔修改实测。点右侧三点菜单可调整本片计划、前后插入工艺。',
           ),
         ),
@@ -2039,7 +2093,7 @@ class _FlowDetailState extends State<FlowDetail> {
                   icon: const Icon(Icons.library_add_outlined),
                   label: const Text('回存到 Flow 库'),
                 ),
-            if (profile.process.isNotEmpty ||
+            if (profile.hasExport ||
                 r.rounds.isNotEmpty ||
                 r.events.any((e) => e.link.removed))
               SampleExportButton(store: store, profile: profile),
@@ -2087,6 +2141,10 @@ class _FlowDetailState extends State<FlowDetail> {
                             ),
                           ],
                         ),
+                        if (sample.location.isNotEmpty)
+                          Text('位置 · ${sample.location}'),
+                        if (r.state.statusNote.isNotEmpty)
+                          Text(r.state.statusNote),
                         if (sample.notes.isNotEmpty) Text(sample.notes),
                         Text(
                           '添加于 ${_when(w.addedAt(sample))}',
@@ -2100,16 +2158,14 @@ class _FlowDetailState extends State<FlowDetail> {
                                 r.stageCount.toString() +
                                 ' / ' +
                                 plan.stages.length.toString() +
-                                '　已做 ' +
-                                r.doneCount.toString() +
-                                ' / ' +
-                                plan.tasks.length.toString() +
-                                ' 步',
+                                (r.state.skipped.isEmpty
+                                    ? '　已做 ${r.doneCount} / ${plan.tasks.length} 步'
+                                    : '　${r.progressLabel}'),
                           ),
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             child: LinearProgressIndicator(
-                              value: r.doneCount / plan.tasks.length,
+                              value: r.handledCount / plan.tasks.length,
                               borderRadius: BorderRadius.circular(8),
                             ),
                           ),
