@@ -2,21 +2,19 @@
 
 在实验室用 Android 手机记录工艺、拍照和录音，回到办公室用 Windows 电脑整理原始数据、比较样品、导出报告。两端都能离线使用，回到同一局域网后再同步，无需注册账号或搭建常驻服务器。
 
-[在线使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Manual.html) · [更新说明与文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v2.0.8) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
+[在线使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Manual.html) · [更新说明与文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v2.3.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
 
 ## 下载安装
 
-本分支是 v2.1.0 开发版。下方下载链接仍指向已发布的 v2.0.8。试用前请分别备份并校验手机、电脑上的数据。首次启动会复制旧实验库并核对附件，请留足空间。两端升级后再同步。返回旧版只能看到升级前的库。
+**升级前请在手机和电脑上分别[备份并校验](#备份与换机)。** 两端都更新到 v2.3.0，确认原有项目、样品和附件齐全后再同步。删除和恢复操作也会同步。
 
-开发版可在「Flow 库」中组合流程、模块、步骤和配方，在样品内插入工艺并填写实测参数。多样品对比支持查看待做计划、自动对齐、独立滚动和差异筛选。操作说明见[分支使用手册](docs/manual.md)。
-
-| 平台 | v2.0.8 正式版 | 备用下载（第三方） | 安装方法 |
+| 平台 | v2.3.0 正式版 | 备用下载（第三方） | 安装方法 |
 | --- | --- | --- | --- |
-| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Android.apk) | [备用 APK](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |
-| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Windows-x64.zip) | [备用 ZIP](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Windows-x64.zip) | 退出旧版，完整解压到新目录，打开 `Windows` 文件夹中的 `LabNote.exe`。保留同目录的 DLL 和 `data` 文件夹。 |
+| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Android.apk) | [备用 APK](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |
+| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Windows-x64.zip) | [备用 ZIP](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Windows-x64.zip) | 退出旧版，完整解压到新目录，打开 `Windows` 文件夹中的 `LabNote.exe`。保留同目录的 DLL 和 `data` 文件夹。 |
 
 <details>
-<summary>手机扫码下载 Android v2.0.8</summary>
+<summary>手机扫码下载 Android v2.3.0</summary>
 
 | GitHub 直连 | 备用下载（gh-proxy.com） |
 | --- | --- |
@@ -26,19 +24,29 @@
 
 </details>
 
-**升级前请在手机和电脑上分别[备份并校验](#备份与换机)。** 建议两端都升级到 v2.0.8，核对原有项目、样品和附件后再同步。删除和恢复操作也会同步。
+从 v2.0.8 或更早版本升级时，首次启动会复制旧库并核对附件，请预留空间。旧版保留升级前的库，无法看到新记录，请避免两边交替录入。v2.2.0 试用版可沿用现有实验库。
 
-**旧版能查到更新却下不动？** v2.0.7 及更早版本可直接用上方备用链接升级到 v2.0.8。浏览器下载请自行核对 [GitHub 发布页的 SHA-256](https://github.com/haonanqumingz/LabNote/releases/tag/v2.0.8)，不一致请勿安装。从 v1.x 升级时，首次启动会复制并核对旧实验库，请预留空间。v1.x 与 v2.x 无法互相同步。
+如果 GitHub 下载缓慢，可选择上表的备用线路。浏览器下载后，请与[发布页的 SHA-256](https://github.com/haonanqumingz/LabNote/releases/tag/v2.3.0) 核对，一致后再安装。
 
 HarmonyOS 暂时只提供[工程源码与验证说明](#鸿蒙开发与验证)，本次没有发布鸿蒙安装包。
 
-## v2.0.8 新增备用下载
+## v2.3.0 更新内容
+
+| 场景 | 操作 |
+| --- | --- |
+| 规划流程 | 在「Flow 库」组合流程、模块、步骤和配方。可给单片插入步骤、调整计划。Windows 支持展开候选配方对比，也能把试出来的工艺回存到库。 |
+| 分片与同炉记录 | 点样品卡片「⋮ → 从当前进度分片」继承母片历史。一起处理多片时，填写共同备注，再展开「单片备注」记录各自的炉内位置或观察。 |
+| 执行与返工 | 「处理已做记录」和「调整计划」分组显示。可跳过计划步骤、补做并累计指定参数，或选择需要返工的步骤，保留原始记录。 |
+| 查找与追溯 | 按位置、状态筛选，按母片归组。从模板菜单打开「使用过的样品」，一起查看样品当前的关键结果。 |
+| 复盘与交接 | 对比计划和实际记录，按步骤对齐或自由滚动。Windows 支持导出 CSV、差异高亮 HTML、带照片的单片履历和离线项目交接包。 |
+
+## 检查更新与备用下载
 
 Windows 点右上角「检查更新」，Android 点「我的」→「检查更新」。发现新版后，可点「下载更新」直连 GitHub，或点「备用下载」通过第三方 gh-proxy.com 获取同一份公开安装包。只有主动选择备用线路时才会联系该服务，不上传实验数据。
 
 版本信息、文件大小和 SHA-256 均直接从 GitHub 获取。两条线路都会自动校验安装包，校验失败会停止安装。如果连版本信息都查不到，请更换网络或使用上方链接手动下载。
 
-## v2.0.7 新增项目和样品管理
+## 项目和样品管理
 
 | 想做什么 | 操作方法 |
 | --- | --- |
@@ -61,13 +69,13 @@ Windows 点右上角「检查更新」，Android 点「我的」→「检查更�
 
 ## 界面预览
 
-| Windows 编辑项目 | Android 管理样品 |
+| Windows 按母片归组 | Android 步骤菜单 |
 | :---: | :---: |
-| <img src="docs/screenshots/v207-edit-project.png" alt="在电脑上修改项目名称、目的和颜色" width="690"> | <img src="docs/screenshots/v207-mobile.png" alt="在样品卡片菜单编辑、复制方案、移动或删除样品" width="245"> |
+| <img src="docs/screenshots/v230-windows.png" alt="按母片归组，显示位置、状态和关键结果" width="690"> | <img src="docs/screenshots/v230-phone-menu.png" alt="区分更正记录、补做、返工与调整计划" width="245"> |
 
-[项目菜单](docs/screenshots/v207-desktop.png) · [编辑样品](docs/screenshots/v207-edit-sample.png) · [工艺履历](docs/screenshots/v207-workflow.png) · [选择性返工](docs/screenshots/v207-rework.png) · [步骤文件关联](docs/screenshots/v207-files.png) · [快捷录音](docs/screenshots/v207-recording.png)
+[手机样品库](docs/screenshots/v230-phone.png) · [电脑步骤菜单](docs/screenshots/v230-windows-menu.png) · [编辑样品](docs/screenshots/v207-edit-sample.png) · [选择性返工](docs/screenshots/v207-rework.png) · [步骤文件关联](docs/screenshots/v207-files.png) · [快捷录音](docs/screenshots/v207-recording.png)
 
-截图来自 v2.0.7 界面测试，使用虚构的项目和样品数据。
+预览来自界面测试，使用虚构项目和样品。部分操作示例沿用旧版截图。
 
 ## 记录一次实验
 
@@ -175,6 +183,7 @@ node test/harmony_audio_test.cjs
 | 应用入口与两端界面 | [main.dart](lib/main.dart) · [mobile.dart](lib/mobile.dart) · [desktop.dart](lib/desktop.dart) |
 | 项目、样品和工艺 | [notebook_home.dart](lib/notebook_home.dart) · [flow_projects.dart](lib/flow_projects.dart) · [flow_detail.dart](lib/flow_detail.dart) · [flow.dart](lib/flow.dart) |
 | 项目和样品管理 | [management_menu.dart](lib/management_menu.dart) · [project_management.dart](lib/project_management.dart) · [trash.dart](lib/trash.dart) |
+| Flow 库与样品对比 | [flow_library.dart](lib/flow_library.dart) · [template_usage.dart](lib/template_usage.dart) · [sample_process_view.dart](lib/sample_process_view.dart) |
 | 现场记录与文件关联 | [flow_entry.dart](lib/flow_entry.dart) · [media.dart](lib/media.dart) · [step_files.dart](lib/step_files.dart) |
 | 样品卡片与新手引导 | [desktop_sample_library.dart](lib/desktop_sample_library.dart) · [help.dart](lib/help.dart) · [手册正文](docs/manual.md) |
 | 版本检查与下载 | [updates.dart](lib/updates.dart) · [update_dialog.dart](lib/update_dialog.dart) |

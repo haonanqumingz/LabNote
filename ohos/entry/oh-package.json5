@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "2.1.0",
+  "version": "2.3.0",
   "description": "LabNote for HarmonyOS",
   "dependencies": {
     "sqlite3-native-library": "3.54.0"

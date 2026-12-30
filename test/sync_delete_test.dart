@@ -314,7 +314,7 @@ void main() {
                   isA<SyncError>().having(
                     (e) => e.message,
                     'message',
-                    contains('2.2.0'),
+                    contains('2.3.0'),
                   ),
                 ),
               ),
