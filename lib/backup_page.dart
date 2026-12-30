@@ -241,7 +241,15 @@ class _BackupsState extends State<_Backups> {
       );
       if (yes != true) return null;
       final existing = store.customTemplates.keys.toSet();
+      Set<String> libraryIds() => {
+        for (final kind in FlowKind.values)
+          for (final item in store.library(kind)) item.id,
+      };
+      final before = libraryIds();
       final count = await restoreBackup(store, selected);
+      final imported = libraryIds().difference(before).length;
+      if (imported > 0)
+        return '已恢复 $count 项实验、$imported 个 Flow 库条目，请到项目和 Flow 库查看。';
       final added = store.customTemplates.keys
           .where((key) => !existing.contains(key))
           .length;
@@ -280,7 +288,8 @@ class _BackupsState extends State<_Backups> {
           title: const Text('备份与恢复'),
           automaticallyImplyLeading: !_busy,
           actions: [
-            if (LabPlatform.current == LabPlatform.android || LabPlatform.current.desktop)
+            if (LabPlatform.current == LabPlatform.android ||
+                LabPlatform.current.desktop)
               TextButton(
                 onPressed: _busy ? null : () => checkForUpdates(context),
                 child: const Text('检查更新'),

@@ -413,7 +413,9 @@ void main() {
       expect(ready(), isTrue);
     }
 
-    await finish('停止并添加', () => !clip.existsSync());
+    // File cleanup can finish before the recorder returns to the step editor.
+    await finish('停止并添加', () => find.text('试听录音 1').evaluate().isNotEmpty);
+    expect(clip.existsSync(), isFalse);
     expect(find.text('试听录音 1'), findsOneWidget);
     expect(store.current!.steps, isEmpty);
     await tap(t, '保留草稿');
@@ -431,7 +433,8 @@ void main() {
     await tap(t, '保存记录');
     expect(result, isNull);
     await tap(t, '恢复录音');
-    await finish('恢复录音', () => !interrupted.existsSync());
+    await finish('恢复录音', () => find.text('试听录音 2').evaluate().isNotEmpty);
+    expect(interrupted.existsSync(), isFalse);
     expect(find.text('试听录音 2'), findsOneWidget);
     await finish('保存记录', () => store.readDraft(key)!.contains('submitted'));
     expect(result!.single.files, hasLength(2));

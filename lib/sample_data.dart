@@ -6,6 +6,7 @@ class LabSample {
   final String id, label, batch, material, notes;
   final List<String> aliases;
   final String? parentId;
+  final DateTime? createdAt;
 
   LabSample({
     String? id,
@@ -15,7 +16,9 @@ class LabSample {
     this.notes = '',
     List<String> aliases = const [],
     this.parentId,
-  }) : id = _validId(id ?? _id()),
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? (id == null ? DateTime.now() : null),
+       id = _validId(id ?? _id()),
        aliases = List.unmodifiable(aliases.toSet()) {
     if (label.trim().isEmpty ||
         (parentId != null && _validId(parentId) == this.id)) {
@@ -47,6 +50,7 @@ class LabSample {
     bool clearParent = false,
   }) => LabSample(
     id: id,
+    createdAt: createdAt,
     label: label ?? this.label,
     batch: batch ?? this.batch,
     material: material ?? this.material,
@@ -59,6 +63,7 @@ class LabSample {
   Map<String, dynamic> toJson() => {
     'id': id,
     'label': label,
+    if (createdAt != null) 'createdAt': _stamp(createdAt!),
     'batch': batch,
     'material': material,
     if (notes.isNotEmpty) 'notes': notes,
@@ -68,6 +73,7 @@ class LabSample {
   factory LabSample.fromJson(Map<String, dynamic> j) => LabSample(
     id: _validId(j['id']),
     label: j['label'],
+    createdAt: j['createdAt'] == null ? null : _date(j['createdAt']),
     batch: j['batch'],
     material: j['material'],
     notes: j['notes'] ?? '',

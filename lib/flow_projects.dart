@@ -9,6 +9,7 @@ import 'flow.dart';
 import 'flow_catalog.dart';
 import 'flow_detail.dart';
 import 'flow_editor.dart';
+import 'flow_library_page.dart';
 import 'harmony_media.dart';
 import 'lab_platform.dart';
 import 'management_menu.dart';
@@ -168,8 +169,13 @@ class _FlowProjectsState extends State<FlowProjects>
   Future<void> _add(FlowWorkspace workspace, {FlowPlan? plan}) async {
     var names = '', material = '', batch = '';
     String? parent;
+    final libraryPlans = [
+      for (final entry in store.library(FlowKind.flow))
+        if (store.canImport(entry)) store.libraryPlan(entry),
+    ];
     final plans = [
       ...workspace.plans,
+      ...libraryPlans,
       ...deviceTemplates().where(
         (p) => !workspace.plans.any((a) => a.name == p.name),
       ),
@@ -217,7 +223,10 @@ class _FlowProjectsState extends State<FlowProjects>
             for (final p in plans)
               DropdownMenuItem(
                 value: p,
-                child: Text(p.name, overflow: TextOverflow.ellipsis),
+                child: Text(
+                  libraryPlans.contains(p) ? 'Flow 库 · ${p.name}' : p.name,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
           ],
           onChanged: (v) => change(() => plan = v),
@@ -452,6 +461,7 @@ class _FlowProjectsState extends State<FlowProjects>
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: store,
     builder: (context, _) {
+      if (widget.view == ProjectView.templates) return FlowLibraryPage(store);
       final projects = _projects;
       final archived = store.archivedProjects;
       final current = projects.contains(_project)
@@ -461,12 +471,7 @@ class _FlowProjectsState extends State<FlowProjects>
       final compact =
           MediaQuery.sizeOf(context).width < (widget.embedded ? 830 : 640);
       final comparison = widget.view == ProjectView.comparison;
-      final templates = widget.view == ProjectView.templates;
-      final title = comparison
-          ? '样品对比'
-          : templates
-          ? '工艺模板库'
-          : '项目';
+      final title = comparison ? '样品对比' : '项目';
       return Scaffold(
         appBar: AppBar(
           titleSpacing: compact ? 4 : null,
@@ -494,7 +499,7 @@ class _FlowProjectsState extends State<FlowProjects>
                   ),
                 ),
           actions: [
-            if (!comparison && !templates && workspace != null)
+            if (!comparison && workspace != null)
               ProjectMenu(
                 workspace,
                 create: compact && !widget.embedded ? _create : null,
@@ -511,7 +516,6 @@ class _FlowProjectsState extends State<FlowProjects>
                 },
               ),
             if (!comparison &&
-                !templates &&
                 widget.onOpenBook != null &&
                 workspace?.book != null)
               IconButton(
@@ -519,22 +523,12 @@ class _FlowProjectsState extends State<FlowProjects>
                 onPressed: () => widget.onOpenBook!(workspace!.book!),
                 icon: const Icon(Icons.folder_open_outlined),
               ),
-            if (current != null &&
-                !widget.embedded &&
-                !comparison &&
-                (!compact || templates))
-              if (compact)
-                IconButton(
-                  onPressed: _create,
-                  tooltip: '新建项目',
-                  icon: const Icon(Icons.create_new_folder_outlined),
-                )
-              else
-                TextButton.icon(
-                  onPressed: _create,
-                  icon: const Icon(Icons.create_new_folder_outlined),
-                  label: const Text('新建项目'),
-                ),
+            if (current != null && !widget.embedded && !comparison && !compact)
+              TextButton.icon(
+                onPressed: _create,
+                icon: const Icon(Icons.create_new_folder_outlined),
+                label: const Text('新建项目'),
+              ),
             if (!widget.embedded &&
                 (LabPlatform.current.desktop ||
                     LabPlatform.current == LabPlatform.android))
@@ -552,7 +546,7 @@ class _FlowProjectsState extends State<FlowProjects>
                 ),
             const SizedBox(width: 8),
           ],
-          bottom: current == null || comparison || templates
+          bottom: current == null || comparison
               ? null
               : TabBar(
                   controller: _tabs,
@@ -586,8 +580,6 @@ class _FlowProjectsState extends State<FlowProjects>
                     )
                   : comparison
                   ? _groups(current, workspace)
-                  : templates
-                  ? _plans(workspace)
                   : TabBarView(
                       controller: _tabs,
                       key: ValueKey(current),
@@ -884,6 +876,29 @@ class _FlowProjectsState extends State<FlowProjects>
             ),
           ],
         ),
+        if (store.library(FlowKind.flow).isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.library_add_outlined),
+              label: const Text('从 Flow 库导入'),
+              onPressed: () async {
+                final items = await chooseLibraryItems(
+                  context,
+                  store,
+                  FlowKind.flow,
+                );
+                if (items == null || !mounted) return;
+                await _save(
+                  () => _plan(
+                    w,
+                    initial: store.libraryPlan(items.single),
+                    template: true,
+                  ),
+                );
+              },
+            ),
+          ),
         if (w.plans.isNotEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),

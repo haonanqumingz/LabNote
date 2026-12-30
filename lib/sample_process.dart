@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import 'model.dart';
+import 'flow.dart';
 
 class ProcessEntry {
   const ProcessEntry(
@@ -110,26 +111,144 @@ int _order(ProcessEntry a, ProcessEntry b) {
   return order != 0 ? order : a.position.compareTo(b.position);
 }
 
+// Pending work is a view over the plan, never a synthetic LabStep. This also
+// keeps comparison-only rows out of the timeline, reports and sync payload.
+class ComparisonEntry {
+  const ComparisonEntry(
+    this.actual, {
+    this.task,
+    this.stage = '',
+    required this.record,
+    this.rework = false,
+  });
+  final ProcessEntry? actual;
+  final FlowTask? task;
+  final String stage;
+  final LabRecord record;
+  final bool rework;
+  String get name => task?.name ?? actual!.step.title;
+  String get title => [stage, name].where((s) => s.isNotEmpty).join(' · ');
+  String get status => actual == null
+      ? (rework ? '待返工' : '待做')
+      : actual!.step.kind == 'note'
+      ? '随记'
+      : '已完成';
+  String get note => actual?.step.note ?? task!.note;
+  Map<String, String> get fields => actual?.step.fields ?? task!.preset;
+  // Shared executions are anchors only when ordered by actual time. Planned
+  // steps are matched by position in the route even if executed out of order.
+  (String, String)? get key => task == null ? actual?.key : null;
+  factory ComparisonEntry.executed(ProcessEntry e) =>
+      ComparisonEntry(e, record: e.record, stage: e.stage);
+}
+
+List<ComparisonEntry> comparisonHistory(
+  String sampleId,
+  List<LabRecord> records,
+  List<ProcessEntry> history,
+) {
+  final rows = <ComparisonEntry>[];
+  final used = <ProcessEntry>{};
+  for (final book in records) {
+    final state = book.flow?.routes[sampleId];
+    final plan = state?.plan;
+    if (plan == null || state == null) continue;
+    final current = <String, ProcessEntry>{};
+    for (final e in history) {
+      if (e.record.project != book.project || e.history.isNotEmpty) continue;
+      final key = e.record.id == book.id
+          ? e.step.id
+          : '${e.record.id}/${e.step.id}';
+      final link = state.links[key];
+      if (link != null && link.task.isNotEmpty && state.roundOf(key) == null)
+        current[link.task] = e;
+    }
+    final pending = {
+      for (final key in state.history.keys) state.links[key]?.task,
+    };
+    for (final stage in plan.stages) {
+      for (final t in stage.tasks) {
+        final actual = current[t.id];
+        if (actual != null) used.add(actual);
+        rows.add(
+          ComparisonEntry(
+            actual,
+            task: t,
+            stage: stage.name,
+            record: actual?.record ?? book,
+            rework: pending.contains(t.id),
+          ),
+        );
+      }
+    }
+  }
+  rows.addAll(
+    history.where((e) => !used.contains(e)).map(ComparisonEntry.executed),
+  );
+  return rows;
+}
+
+Set<String> differingFields(Iterable<ComparisonEntry> items) {
+  final fields = items.map((i) => i.fields).toList();
+  return {
+    for (final k in fields.expand((f) => f.keys).toSet())
+      if (fields.any((f) => f[k] != fields.first[k])) k,
+  };
+}
+
+bool differentRow(List<ComparisonEntry?> row) {
+  final entries = row.nonNulls.toList();
+  return entries.length != row.length ||
+      differingFields(entries).isNotEmpty ||
+      entries.any(
+        (i) =>
+            i.status != entries.first.status ||
+            i.note != entries.first.note ||
+            i.actual?.issue != entries.first.actual?.issue ||
+            i.task?.hint != entries.first.task?.hint ||
+            (i.actual?.step.files.join(',') ?? '') !=
+                (entries.first.actual?.step.files.join(',') ?? ''),
+      );
+}
+
+int _compareOrder(ComparisonEntry a, ComparisonEntry b) {
+  if (a.task != null || b.task != null)
+    return a.task == null
+        ? 1
+        : b.task == null
+        ? -1
+        : 0;
+  return _order(a.actual!, b.actual!);
+}
+
+List<List<int?>> compareProcesses(List<List<ProcessEntry>> columns) =>
+    alignComparison([
+      for (final column in columns)
+        column.map(ComparisonEntry.executed).toList(),
+    ]);
+
 /// Each row holds the original step index for each sample, or a gap.
 /// Seed shared entries before aligning any column, including shared steps
 /// that the first sample never took part in.
-List<List<int?>> compareProcesses(List<List<ProcessEntry>> columns) {
+List<List<int?>> alignComparison(List<List<ComparisonEntry>> columns) {
   final seen = <(String, String)>{};
-  final shared = <(String, String), ProcessEntry>{};
+  final shared = <(String, String), ComparisonEntry>{};
   for (final column in columns) {
     for (final e in column) {
-      if (!seen.add(e.key)) shared[e.key] = e;
+      if (e.key case final key?) {
+        if (!seen.add(key)) shared[key] = e;
+      }
     }
   }
-  var sequence = shared.values.toList()..sort(_order);
+  var sequence = shared.values.toList()..sort(_compareOrder);
   List<int?> emptyRow() => List<int?>.filled(columns.length, null);
   var rows = [for (final _ in sequence) emptyRow()];
   for (final (col, entries) in columns.indexed) {
     final anchors = {
       for (final e in entries)
-        if (shared.containsKey(e.key)) e.key,
+        if (shared.containsKey(e.key)) e.key!,
     };
-    final merged = <ProcessEntry>[];
+    final merged = <ComparisonEntry>[];
     final aligned = <List<int?>>[];
     for (final (i, j) in _align(sequence, entries, anchors)) {
       final row = i == null ? emptyRow() : rows[i];
@@ -144,19 +263,23 @@ List<List<int?>> compareProcesses(List<List<ProcessEntry>> columns) {
 }
 
 List<(int?, int?)> _align(
-  List<ProcessEntry> left,
-  List<ProcessEntry> right,
+  List<ComparisonEntry> left,
+  List<ComparisonEntry> right,
   Set<(String, String)> anchors,
 ) {
-  Iterable<Object> keys(List<ProcessEntry> entries) sync* {
+  Iterable<Object> keys(List<ComparisonEntry> entries) sync* {
     (String, String)? anchor;
     for (final entry in entries) {
-      final step = entry.step;
       if (anchors.contains(entry.key)) {
-        anchor = entry.key;
+        anchor = entry.key!;
         yield anchor;
       } else {
-        yield (anchor, entry.stage, step.title.trim(), step.reading?.metric);
+        yield (
+          anchor,
+          entry.stage,
+          entry.name.trim(),
+          entry.actual?.step.reading?.metric,
+        );
       }
     }
   }
@@ -191,7 +314,7 @@ List<(int?, int?)> _align(
       final skipLeft = gap(inLeft[b[j]], i);
       final skipRight = gap(inRight[a[i]], j);
       if (skipLeft < skipRight ||
-          (skipLeft == skipRight && _order(left[i], right[j]) <= 0)) {
+          (skipLeft == skipRight && _compareOrder(left[i], right[j]) <= 0)) {
         pairs.add((i++, null));
       } else {
         pairs.add((null, j++));

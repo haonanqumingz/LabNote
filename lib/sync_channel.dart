@@ -12,9 +12,10 @@ const syncPort = 48536;
 const syncLimit = 32 * 1024 * 1024;
 // The encrypted greetings negotiate record semantics. Pairing credentials,
 // challenges and the encrypted frame format remain compatible with 0.1.0.
-const _syncVersion = 7;
+// v8 peers exchange independent Flow library revisions and plan snapshots.
+const _syncVersion = 8;
 const _incompatibleVersion = SyncError(
-  '同步版本不兼容，请将手机和电脑两端都升级到 LabNote 2.0.0 或更新版本后再同步。',
+  '同步版本不兼容，请将手机和电脑两端都升级到 LabNote 2.1.0 或更新版本后再同步。',
   status: '请升级两端',
 );
 // Limits apply per direction. Rows are decoded a page at a time, never as

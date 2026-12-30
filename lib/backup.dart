@@ -65,6 +65,7 @@ class _Snapshot {
         'schema': data['schema'],
         'templates': data['templates'],
         'flowTemplates': data['flowTemplates'],
+        'flowLibrary': data['flowLibrary'],
         'records': data['records'],
         'history': data['history'],
         'purged': data['purged'],
@@ -324,6 +325,7 @@ Future<File?> runDailyBackup(LabStore store, DateTime now) async {
   if ([
     'templates',
     'flowTemplates',
+    'flowLibrary',
     'records',
     'history',
     'purged',

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'flow.dart';
 import 'flow_catalog.dart';
+import 'flow_library_page.dart';
 import 'model.dart';
 
 Future<FlowPlan?> editFlowPlan(
@@ -21,7 +22,8 @@ Future<FlowPlan?> editFlowPlan(
 class _Task {
   final String? id;
   String name, hint;
-  _Task({this.id, this.name = '', this.hint = ''});
+  FlowTask? original;
+  _Task({this.id, this.name = '', this.hint = '', this.original});
 }
 
 class _Stage {
@@ -36,7 +38,7 @@ class _Stage {
     name: stage.name,
     tasks: [
       for (final t in stage.tasks)
-        _Task(id: reuse ? null : t.id, name: t.name, hint: t.hint),
+        _Task(id: reuse ? null : t.id, name: t.name, hint: t.hint, original: t),
     ],
   );
 
@@ -49,6 +51,12 @@ class _Stage {
           id: templateName == null ? t.id : null,
           name: t.name.trim(),
           hint: t.hint.trim(),
+          equipment: t.original?.equipment ?? '',
+          params: t.original?.params ?? const [],
+          note: t.original?.note ?? '',
+          recipeName: t.original?.recipeName ?? '',
+          sourceRecipeId: t.original?.sourceRecipeId,
+          sourceStepId: t.original?.sourceStepId,
         ),
     ],
   );
@@ -101,6 +109,50 @@ class _FlowEditorState extends State<_FlowEditor> {
   bool _done(_Task t) => widget.locked.contains(t.id);
   bool _fixed(_Stage s) => s.tasks.any(_done);
 
+  Future<void> _parameters(_Task task, {bool choose = false}) async {
+    final old = task.original;
+    final FlowItem? item;
+    if (choose) {
+      item = (await chooseLibraryItems(
+        context,
+        widget.store,
+        FlowKind.recipe,
+      ))?.single;
+    } else {
+      item = await editLibraryItem(
+        context,
+        widget.store,
+        FlowKind.recipe,
+        localOnly: true,
+        seed: FlowItem(
+          kind: FlowKind.recipe,
+          name: old?.recipeName.isNotEmpty == true
+              ? old!.recipeName
+              : task.name.trim().isEmpty
+              ? '本片参数'
+              : task.name,
+          params: old?.params ?? [],
+          equipment: old?.equipment ?? '',
+          note: old?.note ?? '',
+        ),
+      );
+    }
+    if (item == null || !mounted) return;
+    _update(
+      () => task.original = FlowTask(
+        id: task.id,
+        name: task.name,
+        hint: task.hint,
+        params: item!.params,
+        equipment: item.equipment,
+        note: item.note,
+        recipeName: item.name,
+        sourceRecipeId: choose ? item.id : old?.sourceRecipeId,
+        sourceStepId: old?.sourceStepId,
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _name.dispose();
@@ -129,7 +181,10 @@ class _FlowEditorState extends State<_FlowEditor> {
   void _copy(_Stage s) {
     final copy = _Stage(
       name: '${s.name.trim()}（副本）',
-      tasks: [for (final t in s.tasks) _Task(name: t.name, hint: t.hint)],
+      tasks: [
+        for (final t in s.tasks)
+          _Task(name: t.name, hint: t.hint, original: t.original),
+      ],
     );
     final index = _stages.indexOf(s) + 1;
     _insert([copy], index: _stages.skip(index).any(_fixed) ? null : index);
@@ -515,6 +570,21 @@ class _FlowEditorState extends State<_FlowEditor> {
                             maxLines: null,
                             onChanged: (v) => _update(() => t.hint = v),
                           ),
+                        ),
+                        if (t.original?.preset.isNotEmpty == true)
+                          Text(t.original!.summary),
+                        Wrap(
+                          children: [
+                            TextButton.icon(
+                              onPressed: () => _parameters(t),
+                              icon: const Icon(Icons.tune, size: 17),
+                              label: const Text('调整计划参数'),
+                            ),
+                            TextButton(
+                              onPressed: () => _parameters(t, choose: true),
+                              child: const Text('选择 Recipe'),
+                            ),
+                          ],
                         ),
                       ],
                     ),

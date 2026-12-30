@@ -52,7 +52,8 @@ void main() {
         expect(find.text(title), findsNothing);
       }
       if (phone) {
-        for (final title in ['首页', '项目', '对比', '我的']) {
+        expect(find.byTooltip('样品对比'), findsOneWidget);
+        for (final title in ['首页', '项目', '样品库', 'Flow 库', '我的']) {
           expect(
             find.widgetWithText(NavigationDestination, title),
             findsOneWidget,
@@ -69,7 +70,7 @@ void main() {
       await t.enterText(find.byType(TextField).first, '器件验证');
       await press('创建项目');
       for (final label in ['样品库', '工艺方案', '项目进度']) {
-        expect(find.text(label), findsOneWidget);
+        expect(find.widgetWithText(Tab, label), findsOneWidget);
       }
       await press('添加第一批样品');
       await t.enterText(find.byType(TextField).first, 'S01、S02');

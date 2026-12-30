@@ -6,6 +6,7 @@ import 'project_form.dart';
 import 'report.dart' show SampleExportButton;
 import 'sample_lineage.dart';
 import 'sample_process.dart';
+import 'media.dart' show previewFile;
 
 String _when(LabStep step) => step.time.toLocal().toString().substring(0, 16);
 
@@ -25,7 +26,9 @@ class ProcessSummary extends StatelessWidget {
   final bool mobile;
 
   void compare(BuildContext context) {
-    final others = profiles.where((p) => p.sample.id != profile.sample.id).toList();
+    final others = profiles
+        .where((p) => p.sample.id != profile.sample.id)
+        .toList();
     final latest = expanded.where((id) => id != profile.sample.id).lastOrNull;
     final preferred = others.where((p) => p.sample.id == latest).firstOrNull;
     final initial = preferred ?? others.first;
@@ -45,7 +48,12 @@ class ProcessSummary extends StatelessWidget {
     }
     showDialog<void>(
       context: context,
-      builder: (_) => _Comparison(store: store, left: profile, others: others, initial: initial),
+      builder: (_) => _Comparison(
+        store: store,
+        left: profile,
+        others: others,
+        initial: initial,
+      ),
     );
   }
 
@@ -68,30 +76,42 @@ class ProcessSummary extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Text('共 ${entries.length} 条', style: theme.textTheme.labelMedium),
+                  child: Text(
+                    '共 ${entries.length} 条',
+                    style: theme.textTheme.labelMedium,
+                  ),
                 ),
                 if (profiles.length > 1)
                   TextButton.icon(
                     onPressed: () => compare(context),
                     style: mobile
-                        ? TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6))
+                        ? TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          )
                         : null,
                     icon: const Icon(Icons.compare_arrows_rounded, size: 18),
                     label: const Text('对比样品'),
                   ),
-                if (entries.isNotEmpty) SampleExportButton(store: store, profile: profile),
+                if (entries.isNotEmpty)
+                  SampleExportButton(store: store, profile: profile),
               ],
             ),
           ),
         ),
         if (entries.isEmpty)
-          const Padding(padding: EdgeInsets.all(16), child: Text('本片暂无已确认的工艺记录'))
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('本片暂无已确认的工艺记录'),
+          )
         else
           ConstrainedBox(
             // About five compact rows. Wrapped values still fit by scrolling.
             constraints: BoxConstraints(
               maxHeight: mobile
-                  ? (MediaQuery.sizeOf(context).height * .32).clamp(132.0, 252.0)
+                  ? (MediaQuery.sizeOf(context).height * .32).clamp(
+                      132.0,
+                      252.0,
+                    )
                   : 315,
             ),
             child: _ProcessList(
@@ -130,7 +150,10 @@ class ProcessSummary extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Text(_when(e.step).substring(5), style: theme.textTheme.bodySmall),
+                    Text(
+                      _when(e.step).substring(5),
+                      style: theme.textTheme.bodySmall,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -141,7 +164,9 @@ class ProcessSummary extends StatelessWidget {
                     e.summary,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ],
@@ -153,7 +178,7 @@ class ProcessSummary extends StatelessWidget {
   }
 }
 
-/// Each card owns its scroll position. The comparison scrolls all columns together.
+/// Each card or independent comparison column owns its scroll position.
 class _ProcessList extends StatefulWidget {
   const _ProcessList({
     super.key,
@@ -218,7 +243,9 @@ class _Number extends StatelessWidget {
       child: Text(
         '${index + 1}',
         textAlign: TextAlign.center,
-        style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary),
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: theme.colorScheme.primary,
+        ),
       ),
     );
   }
@@ -244,6 +271,7 @@ class _ComparisonState extends State<_Comparison> {
   final _horizontal = ScrollController();
   late final _columns = [widget.left, widget.initial];
   late final _profiles = [widget.left, ...widget.others];
+  bool _free = false, _onlyChanges = false;
   late List<List<int?>> _rows = _align();
 
   Future<void> _saveGroup() async {
@@ -287,7 +315,9 @@ class _ComparisonState extends State<_Comparison> {
       ],
       save: () async {
         if (title.isEmpty) throw const FormatException('请填写分组名称。');
-        if (!widget.store.records.toSet().containsAll(_columns.expand((p) => p.records)))
+        if (!widget.store.records.toSet().containsAll(
+          _columns.expand((p) => p.records),
+        ))
           throw StateError('样品已有变化，请重新打开对比。');
         await widget.store.save(
           LabRecord(
@@ -301,10 +331,20 @@ class _ComparisonState extends State<_Comparison> {
       },
     );
     if (mounted && ok)
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已保存到样品对比中的实验分组。')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已保存到样品对比中的实验分组。')));
   }
 
-  List<List<int?>> _align() => compareProcesses([for (final p in _columns) p.process]);
+  List<ComparisonEntry?> _entries(List<int?> row) => [
+    for (final (col, n) in row.indexed)
+      n == null ? null : _columns[col].comparison[n],
+  ];
+  List<List<int?>> _align() {
+    final rows = alignComparison([for (final p in _columns) p.comparison]);
+    if (_onlyChanges) rows.removeWhere((row) => !differentRow(_entries(row)));
+    return rows;
+  }
 
   @override
   void dispose() {
@@ -328,7 +368,10 @@ class _ComparisonState extends State<_Comparison> {
         builder: (context, refresh) {
           return AlertDialog(
             title: const Text('添加对比样品'),
-            insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 24,
+            ),
             contentPadding: const EdgeInsets.symmetric(vertical: 10),
             content: SizedBox(
               width: 440,
@@ -353,9 +396,14 @@ class _ComparisonState extends State<_Comparison> {
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('取消')),
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('取消'),
+              ),
               FilledButton(
-                onPressed: selected.isEmpty ? null : () => Navigator.pop(dialog, true),
+                onPressed: selected.isEmpty
+                    ? null
+                    : () => Navigator.pop(dialog, true),
                 child: Text('添加（${selected.length}）'),
               ),
             ],
@@ -382,12 +430,14 @@ class _ComparisonState extends State<_Comparison> {
       s.label,
       if (s.batch.isNotEmpty) '批次 ${s.batch}',
       '档案 ${s.id.substring(0, 8)}',
+      if (p.records.first.project.isNotEmpty) p.records.first.project,
     ].join(' · ');
   }
 
   Widget _header(SampleProfile p) {
     final theme = Theme.of(context);
-    final change = _columns.length == 2 && p == _columns.last && _profiles.length > 2;
+    final change =
+        _columns.length == 2 && p == _columns.last && _profiles.length > 2;
     final content = Row(
       children: [
         Expanded(
@@ -404,9 +454,12 @@ class _ComparisonState extends State<_Comparison> {
                 overflow: TextOverflow.ellipsis,
               ),
               Text(
-                widget.mobile
-                    ? '${p.process.length} 条 · 档案 ${p.sample.id.substring(0, 8)}'
-                    : '${p.process.length} 条 · ${p.details}',
+                {
+                  if (p.records.first.project.isNotEmpty)
+                    p.records.first.project,
+                  '${p.comparison.length} 条',
+                  if (!widget.mobile) ...p.details.split(' · '),
+                }.join(' · '),
                 style: theme.textTheme.bodySmall,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -432,7 +485,9 @@ class _ComparisonState extends State<_Comparison> {
                 position: PopupMenuPosition.under,
                 onSelected: (p) => _update(() => _columns[1] = p),
                 itemBuilder: (_) => [
-                  for (final other in _profiles.where((p) => p != _columns.first))
+                  for (final other in _profiles.where(
+                    (p) => p != _columns.first,
+                  ))
                     CheckedPopupMenuItem(
                       value: other,
                       checked: other == p,
@@ -448,7 +503,9 @@ class _ComparisonState extends State<_Comparison> {
 
   Widget _cell(SampleProfile profile, int? index, Set<String> differences) {
     final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     if (index == null) {
       return Expanded(
         child: Padding(
@@ -457,14 +514,15 @@ class _ComparisonState extends State<_Comparison> {
         ),
       );
     }
-    final entry = profile.process[index];
+    final entry = profile.comparison[index];
+    final step = entry.actual?.step;
     final source = [
-      _when(entry.step),
+      entry.status,
+      if (step != null) _when(step) else '计划参数',
       if (entry.record.project.isNotEmpty) entry.record.project,
-      entry.record.title,
-      entry.scope,
+      if (entry.actual != null) entry.actual!.scope,
+      if (entry.actual?.issue.isNotEmpty == true) entry.actual!.issue,
     ].join(' · ');
-    final step = entry.step;
     final accent = theme.brightness == Brightness.dark
         ? Colors.amber.shade200
         : Colors.brown.shade800;
@@ -479,24 +537,34 @@ class _ComparisonState extends State<_Comparison> {
                 _Number(index),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(entry.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  child: Text(
+                    entry.title,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 5),
             Text(source, style: muted),
-            if (step.fields.isNotEmpty) ...[
+            if (entry.task?.recipeName.isNotEmpty == true)
+              Text('计划配方 · ${entry.task!.recipeName}', style: muted),
+            if (entry.task?.hint.isNotEmpty == true)
+              Text('计划 · ${entry.task!.hint}', style: muted),
+            if (entry.fields.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 5,
                 children: [
-                  for (final f in step.fields.entries)
+                  for (final f in entry.fields.entries)
                     Builder(
                       builder: (_) {
                         final changed = differences.contains(f.key);
                         return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
                             color: changed
                                 ? Colors.amber.withValues(alpha: .22)
@@ -506,7 +574,10 @@ class _ComparisonState extends State<_Comparison> {
                           child: Text(
                             '${f.key}  ${f.value.isEmpty ? "未填写" : f.value}',
                             style: changed
-                                ? TextStyle(color: accent, fontWeight: FontWeight.w600)
+                                ? TextStyle(
+                                    color: accent,
+                                    fontWeight: FontWeight.w600,
+                                  )
                                 : null,
                           ),
                         );
@@ -515,8 +586,40 @@ class _ComparisonState extends State<_Comparison> {
                 ],
               ),
             ],
-            if (step.note.isNotEmpty)
-              Padding(padding: const EdgeInsets.only(top: 6), child: Text(step.note)),
+            if (entry.note.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(entry.note),
+              ),
+            if (step != null && step.files.isNotEmpty)
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final file in step.files.where((f) => !isAudioFile(f)))
+                    InkWell(
+                      onTap: () => previewFile(
+                        context,
+                        widget.store,
+                        file,
+                        record: entry.record,
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: Image.file(
+                          widget.store.mediaFile(file),
+                          width: 64,
+                          height: 56,
+                          fit: BoxFit.cover,
+                          cacheWidth: 180,
+                          semanticLabel: '查看${profile.sample.label}的照片',
+                          errorBuilder: (_, _, _) =>
+                              const Icon(Icons.broken_image_outlined),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
           ],
         ),
       ),
@@ -525,19 +628,15 @@ class _ComparisonState extends State<_Comparison> {
 
   Widget _row(int index) {
     final row = _rows[index];
-    final fields = [
-      for (final (col, step) in row.indexed)
-        if (step != null) _columns[col].process[step].step.fields,
-    ];
-    final differences = <String>{
-      for (final field in fields.expand((v) => v.keys).toSet())
-        if (fields.any((v) => v[field] != fields.first[field])) field,
-    };
+    final differences = differingFields(_entries(row).nonNulls);
     return Stack(
       children: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [for (final (col, p) in _columns.indexed) _cell(p, row[col], differences)],
+          children: [
+            for (final (col, p) in _columns.indexed)
+              _cell(p, row[col], differences),
+          ],
         ),
         Positioned.fill(
           child: Row(
@@ -555,7 +654,10 @@ class _ComparisonState extends State<_Comparison> {
 
   Widget _table(BuildContext context, BoxConstraints space) {
     final theme = Theme.of(context);
-    final visible = (space.maxWidth ~/ (widget.mobile ? 180 : 246)).clamp(2, _columns.length);
+    final visible = (space.maxWidth ~/ (widget.mobile ? 180 : 246)).clamp(
+      2,
+      _columns.length,
+    );
     final width = space.maxWidth * (_columns.length / visible);
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
@@ -576,8 +678,28 @@ class _ComparisonState extends State<_Comparison> {
                   color: theme.colorScheme.primary.withValues(alpha: .08),
                   child: Row(children: [for (final p in _columns) _header(p)]),
                 ),
-                if (_rows.isEmpty)
-                  const Padding(padding: EdgeInsets.all(20), child: Text('所选样品暂无已确认的工艺记录。'))
+                if (_free)
+                  Flexible(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final p in _columns)
+                          Expanded(
+                            child: _ProcessList(
+                              key: ValueKey(('free', p.sample.id)),
+                              itemCount: p.comparison.length,
+                              itemBuilder: (_, i) =>
+                                  Row(children: [_cell(p, i, {})]),
+                            ),
+                          ),
+                      ],
+                    ),
+                  )
+                else if (_rows.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(_onlyChanges ? '没有发现差异。' : '所选样品暂无工艺计划或记录。'),
+                  )
                 else
                   Flexible(
                     child: _ProcessList(
@@ -618,9 +740,14 @@ class _ComparisonState extends State<_Comparison> {
                     if (!widget.mobile)
                       Text(
                         '样品工艺对比',
-                        style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
-                    Text('${_columns.length} 片 · 黄色标出参数差异', style: theme.textTheme.bodySmall),
+                    Text(
+                      _free ? '每列独立滚动' : '${_columns.length} 片 · 黄色标出参数差异',
+                      style: theme.textTheme.bodySmall,
+                    ),
                     if (widget.mobile && _columns.length > 2)
                       Text('左右滑动查看更多样品', style: theme.textTheme.bodySmall),
                   ],
@@ -641,6 +768,31 @@ class _ComparisonState extends State<_Comparison> {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final mode in [false, true])
+                ChoiceChip(
+                  label: Text(mode ? '自由滑动' : '自动对齐'),
+                  showCheckmark: false,
+                  selected: _free == mode,
+                  onSelected: (_) => _update(() {
+                    _free = mode;
+                    _onlyChanges = false;
+                  }),
+                ),
+              if (!_free)
+                FilterChip(
+                  label: const Text('仅看差异'),
+                  selected: _onlyChanges,
+                  onSelected: (v) => _update(() => _onlyChanges = v),
+                ),
+            ],
+          ),
+        ),
         Flexible(child: LayoutBuilder(builder: _table)),
       ],
     );
@@ -655,7 +807,10 @@ class _ComparisonState extends State<_Comparison> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: _columns.length > 2 ? 1560 : 960, maxHeight: 760),
+        constraints: BoxConstraints(
+          maxWidth: _columns.length > 2 ? 1560 : 960,
+          maxHeight: 760,
+        ),
         child: content,
       ),
     );

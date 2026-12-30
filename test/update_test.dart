@@ -200,11 +200,11 @@ void main() {
         );
         expect(
           ReleaseUpdate.parse(
-            _release(version: '2.1.0'),
+            _release(version: '2.1.1'),
             installed: labNoteVersion,
             android: android,
           )!.version,
-          '2.1.0',
+          '2.1.1',
         );
       }
     },

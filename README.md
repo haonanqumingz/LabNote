@@ -6,6 +6,10 @@
 
 ## 下载安装
 
+本分支是 v2.1.0 开发版。下方下载链接仍指向已发布的 v2.0.8。试用前请分别备份并校验手机、电脑上的数据。首次启动会复制旧实验库并核对附件，请留足空间。两端升级后再同步。返回旧版只能看到升级前的库。
+
+开发版可在「Flow 库」中组合流程、模块、步骤和配方，在样品内插入工艺并填写实测参数。多样品对比支持查看待做计划、自动对齐、独立滚动和差异筛选。操作说明见[分支使用手册](docs/manual.md)。
+
 | 平台 | v2.0.8 正式版 | 备用下载（第三方） | 安装方法 |
 | --- | --- | --- | --- |
 | Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Android.apk) | [备用 APK](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.0.8/LabNote-2.0.8-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |

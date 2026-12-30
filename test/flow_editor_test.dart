@@ -44,6 +44,8 @@ void main() {
   });
 
   Future<void> click(WidgetTester tester, Finder button) async {
+    // Let the focused field finish scrolling to its caret before scrolling to a button.
+    await tester.pumpAndSettle();
     await tester.ensureVisible(button);
     await tester.pumpAndSettle();
     await tester.tap(button);

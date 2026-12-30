@@ -23,7 +23,17 @@ import 'report.dart';
 import 'sample_lineage.dart';
 import 'update_dialog.dart';
 
-enum _Page { home, record, experiments, samples, projects, comparison, templates, settings }
+enum _Page {
+  home,
+  directory,
+  record,
+  experiments,
+  samples,
+  projects,
+  comparison,
+  templates,
+  settings,
+}
 
 enum _Tab { steps, attachments, files }
 
@@ -197,8 +207,10 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Widget _mainPage() {
-    if (_page == _Page.home)
+    if (_page == _Page.home || _page == _Page.directory)
       return NotebookHome(
+        key: ValueKey(_page),
+        projectsOnly: _page == _Page.directory,
         store: store,
         create: () => _projects(create: true),
         openProject: (name) => _projects(project: name),
@@ -318,6 +330,7 @@ class _DesktopShellState extends State<DesktopShell> {
         final drawer = width < 680;
         final main = const {
           _Page.home,
+          _Page.directory,
           _Page.projects,
           _Page.comparison,
           _Page.templates,
@@ -633,16 +646,28 @@ class _DesktopShellState extends State<DesktopShell> {
                 const SizedBox(height: 8),
                 item('首页', Icons.home_outlined, () => _go(_Page.home), _page == _Page.home),
                 item(
+                  '项目',
+                  Icons.folder_outlined,
+                  () => _go(_Page.directory),
+                  _page == _Page.directory,
+                ),
+                item(
+                  '样品库',
+                  Icons.layers_outlined,
+                  () => _projects(project: _project),
+                  _page == _Page.projects,
+                ),
+                item(
+                  'Flow 库',
+                  Icons.dashboard_customize_outlined,
+                  () => _go(_Page.templates, project: _project),
+                  _page == _Page.templates,
+                ),
+                item(
                   '样品对比',
                   Icons.compare_arrows,
                   () => _go(_Page.comparison, project: _project),
                   _page == _Page.comparison,
-                ),
-                item(
-                  '工艺模板库',
-                  Icons.dashboard_customize_outlined,
-                  () => _go(_Page.templates, project: _project ?? store.current?.project),
-                  _page == _Page.templates,
                 ),
                 if (projects.isNotEmpty) ...[
                   const SizedBox(height: 18),
@@ -674,8 +699,9 @@ class _DesktopShellState extends State<DesktopShell> {
 
   String get _title => switch (_page) {
     _Page.home => '首页',
+    _Page.directory => '项目',
     _Page.projects => '项目',
-    _Page.templates => '工艺模板库',
+    _Page.templates => 'Flow 库',
     _Page.comparison => '样品对比',
     _Page.settings => '设置',
     _Page.record => store.current?.project ?? '实验记录',

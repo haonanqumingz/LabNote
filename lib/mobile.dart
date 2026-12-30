@@ -70,7 +70,7 @@ PopupMenuItem<String> _deleteItem(BuildContext context, String label) {
   );
 }
 
-enum _Destination { home, projects, compare, profile, legacy, history }
+enum _Destination { home, projects, samples, library, profile, legacy, history }
 
 class MobileShell extends StatefulWidget {
   const MobileShell({
@@ -418,7 +418,7 @@ class _MobileShellState extends State<MobileShell> {
 
   Widget _main() {
     final home = _tab == _Destination.home;
-    final compare = _tab == _Destination.compare;
+    final ownBar = _tab == _Destination.samples || _tab == _Destination.library;
     return PopScope(
       canPop: home,
       onPopInvokedWithResult: (pop, _) {
@@ -426,7 +426,7 @@ class _MobileShellState extends State<MobileShell> {
       },
       child: Scaffold(
         backgroundColor: _base(context),
-        appBar: compare
+        appBar: ownBar
             ? null
             : AppBar(
                 automaticallyImplyLeading: false,
@@ -459,6 +459,12 @@ class _MobileShellState extends State<MobileShell> {
                         ),
                       ),
                     ),
+                  if (_tab == _Destination.projects || home)
+                    IconButton(
+                      tooltip: '样品对比',
+                      icon: const Icon(Icons.compare_arrows),
+                      onPressed: () => _projects(view: ProjectView.comparison),
+                    ),
                   IconButton(
                     tooltip: '使用手册',
                     onPressed: () => openManual(context, desktop: false),
@@ -476,15 +482,19 @@ class _MobileShellState extends State<MobileShell> {
             openProject: (p) => _projects(project: p),
             openRecord: _open,
           ),
-          _Destination.compare => FlowProjects(
+          _Destination.samples => FlowProjects(
             store: store,
-            view: ProjectView.comparison,
+            embedded: true,
+            onOpenBook: _open,
+          ),
+          _Destination.library => FlowProjects(
+            store: store,
+            view: ProjectView.templates,
           ),
           _ => NotebookSettings(
             store: store,
             desktop: false,
             openLegacy: () => setState(_showRecords),
-            openTemplates: () => _projects(view: ProjectView.templates),
             instrument: store.records.any((r) => r.steps.any((s) => s.instrument != null))
                 ? InstrumentInboxButton(store: store)
                 : null,
@@ -496,7 +506,7 @@ class _MobileShellState extends State<MobileShell> {
   }
 
   Widget _navigation() => NavigationBar(
-    selectedIndex: _tab.index > 3 ? 3 : _tab.index,
+    selectedIndex: _tab.index > 4 ? 4 : _tab.index,
     height: 69,
     indicatorColor: _Tone.green.bg(context),
     backgroundColor: _paper(context),
@@ -511,7 +521,11 @@ class _MobileShellState extends State<MobileShell> {
     destinations: const [
       NavigationDestination(icon: Icon(Icons.home_outlined), label: '首页'),
       NavigationDestination(icon: Icon(Icons.folder_outlined), label: '项目'),
-      NavigationDestination(icon: Icon(Icons.compare_arrows), label: '对比'),
+      NavigationDestination(icon: Icon(Icons.layers_outlined), label: '样品库'),
+      NavigationDestination(
+        icon: Icon(Icons.dashboard_customize_outlined),
+        label: 'Flow 库',
+      ),
       NavigationDestination(icon: Icon(Icons.person_outline), label: '我的'),
     ],
   );

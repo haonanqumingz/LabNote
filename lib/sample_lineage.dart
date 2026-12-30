@@ -21,6 +21,7 @@ class SampleProfile {
   final List<LabRecord> records;
   final String details;
   late final process = processHistory(sample.id, records, full: full);
+  late final comparison = comparisonHistory(sample.id, records, process);
 
   String get latest =>
       '最近实验 · ' + records.first.title + ' · ' + _date(records.first.created);

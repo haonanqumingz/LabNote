@@ -10,14 +10,15 @@ import 'lab_platform.dart';
 import 'flow.dart';
 
 part 'template_data.dart';
+part 'flow_library.dart';
 
 part 'sample_data.dart';
 part 'project_management.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '2.0.8';
-const notebookSchema = 7;
+const labNoteVersion = '2.1.0';
+const notebookSchema = 8;
 
 String newLabId() => _id();
 
@@ -313,7 +314,9 @@ class LabRecord {
   };
   factory LabRecord.fromJson(Map<String, dynamic> j) => LabRecord(
     trashBatch: j['trashBatch'] == null ? null : _validId(j['trashBatch']),
-    sampleSource: j['sampleSource'] == null ? null : _validId(j['sampleSource']),
+    sampleSource: j['sampleSource'] == null
+        ? null
+        : _validId(j['sampleSource']),
     flow: j['flow'] == null ? null : FlowBook.fromJson(j['flow']),
     id: _validId(j['id']),
     revision: _validId(j['revision']),
@@ -367,6 +370,7 @@ class LabStore extends ChangeNotifier {
   final Directory? _archive;
   final _records = <String, LabRecord>{};
   final _templates = <String, _Template>{};
+  final _library = <String, FlowItem>{};
   final _purged = <String>{};
   final _clearVersions = <String, List<String>>{};
   int dataVersion = 0;
@@ -413,6 +417,10 @@ class LabStore extends ChangeNotifier {
         if (row['id'] != r.id) throw const FormatException('实验编号不一致。');
         store._records[r.id] = r;
       }
+      store._library.addAll(
+        _readLibrary(jsonDecode(store._setting('flowLibrary') ?? '[]')),
+      );
+      store._includeLegacy();
       _createRelations(db, store._records.values);
       // A cover is a local display preference, separate from original evidence.
       db.execute('''
@@ -885,7 +893,7 @@ class LabStore extends ChangeNotifier {
     String key = 'records',
   }) {
     final list = (data[key] as List).map((json) {
-      if (const {5, 6, notebookSchema}.contains(data['schema']) &&
+      if (const {5, 6, 7, notebookSchema}.contains(data['schema']) &&
           (json['participants'] is! List ||
               (json['steps'] as List).any(
                 (s) => s['sampleIds'] is! List || s['enteredAt'] is! String,
@@ -991,7 +999,8 @@ class LabStore extends ChangeNotifier {
   }
 
   int get trashCount =>
-      trashEntries.length + records.fold<int>(0, (n, r) => n + r.deletedSteps.length);
+      trashEntries.length +
+      records.fold<int>(0, (n, r) => n + r.deletedSteps.length);
   Future<void> emptyTrash(int expectedVersion) async {
     if (expectedVersion != dataVersion) throw StateError('回收站已更新，请确认最新内容。');
     final keys = <String>{
@@ -1025,6 +1034,7 @@ class LabStore extends ChangeNotifier {
     Set<String> purges = const {},
     List<LabRecord> importedHistory = const [],
     Map<String, _Template> templates = const {},
+    Map<String, FlowItem> libraryChanges = const {},
     List<FlowStage> stages = const [],
     Map<String, List<String>> clearedVersions = const {},
   }) {
@@ -1111,6 +1121,8 @@ class LabStore extends ChangeNotifier {
       if (binding != null)
         _set('instrument/' + _validId(binding.id), binding.value);
       _set('current', nextSelection ?? '');
+      if (libraryChanges.isNotEmpty)
+        _set('flowLibrary', jsonEncode(_libraryJson(libraryChanges)));
       if (stages.isNotEmpty) {
         _set('flowTemplates', jsonEncode([...flowTemplates, ...stages]));
       }
@@ -1134,10 +1146,12 @@ class LabStore extends ChangeNotifier {
     _purged.addAll(added);
     _clearVersions.addAll(cleared);
     _templates.addAll(templates);
+    _library.addAll(libraryChanges);
     _records
       ..clear()
       ..addAll(next);
     _selected = nextSelection;
+    if (templates.isNotEmpty || stages.isNotEmpty) _includeLegacy();
     _writeArchives(
       archiveError == null
           ? updates.keys.map((k) => next[k]).whereType<LabRecord>()
@@ -1209,6 +1223,7 @@ class LabStore extends ChangeNotifier {
   }
 
   Map<String, dynamic> backupData() => {
+    'flowLibrary': _libraryJson(),
     'flowTemplates': flowTemplates.map((s) => s.toJson()).toList(),
     'schema': notebookSchema,
     'templates': _templateList(_templates),
@@ -1244,6 +1259,7 @@ class LabStore extends ChangeNotifier {
         data['schema'] != 4 &&
         data['schema'] != 5 &&
         data['schema'] != 6 &&
+        data['schema'] != 7 &&
         data['schema'] != notebookSchema)
       throw const FormatException('备份版本不兼容。');
     if (data['files'] is! Map ||
@@ -1254,6 +1270,7 @@ class LabStore extends ChangeNotifier {
     try {
       final source = _decodeRecords(data, {});
       _readStages(data['flowTemplates']);
+      _readLibrary(data['flowLibrary']);
       final history = _decodeRecords(data, {}, key: 'history');
       final markers = _readPurges(data);
       final seen = _readCleared(data['clearedVersions'], markers);
@@ -1292,6 +1309,10 @@ class LabStore extends ChangeNotifier {
     Map<String, File> stagedFiles,
   ) async {
     final parsed = _parseBackup(data);
+    final libraryChanges = _mergeLibrary(
+      _readLibrary(data['flowLibrary']),
+      backup: true,
+    );
     final stages = _newStages(data);
     final (
       :source,
@@ -1371,6 +1392,7 @@ class LabStore extends ChangeNotifier {
     }
     if (startingVersion != dataVersion) throw StateError('接收期间实验有更新，请重新恢复。');
     if (changes.isNotEmpty ||
+        libraryChanges.isNotEmpty ||
         stages.isNotEmpty ||
         templates.isNotEmpty ||
         imported.isNotEmpty ||
@@ -1378,6 +1400,7 @@ class LabStore extends ChangeNotifier {
       _commit(
         changes,
         importedHistory: imported,
+        libraryChanges: libraryChanges,
         stages: stages,
         templates: templates,
         local: true,
@@ -1409,6 +1432,7 @@ class LabStore extends ChangeNotifier {
     }
     return {
       'schema': notebookSchema,
+      'flowLibrary': _libraryJson(),
       'flowTemplates': flowTemplates.map((s) => s.toJson()).toList(),
       'templates': _templateList(_templates),
       'purged': _purged.toList()..sort(),
@@ -1422,8 +1446,9 @@ class LabStore extends ChangeNotifier {
     Map<String, dynamic> json, {
     Map<String, File> stagedFiles = const {},
   }) async {
-    if (json['schema'] != notebookSchema && json['schema'] != 6)
+    if (!const {notebookSchema, 7, 6}.contains(json['schema']))
       throw const FormatException('实验数据版本不兼容');
+    final libraryChanges = _mergeLibrary(_readLibrary(json['flowLibrary']));
     final stages = _newStages(json);
     final remoteTemplates = _readTemplates(json['templates'] ?? []);
     final startingVersion = dataVersion;
@@ -1527,16 +1552,22 @@ class LabStore extends ChangeNotifier {
     final templates = _mergeTemplates(_templates, remoteTemplates);
     if (changes.isNotEmpty ||
         removed.isNotEmpty ||
+        libraryChanges.isNotEmpty ||
         templates.isNotEmpty ||
         stages.isNotEmpty)
       _commit(
         changes.values.toList(),
         stages: stages,
+        libraryChanges: libraryChanges,
         purges: removed,
         templates: templates,
         clearedVersions: seen,
       );
-    return changes.length + removed.length + templates.length + stages.length;
+    return changes.length +
+        removed.length +
+        templates.length +
+        stages.length +
+        libraryChanges.length;
   }
 
   String archivePath(LabRecord r) {

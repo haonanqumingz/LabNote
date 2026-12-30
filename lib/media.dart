@@ -28,6 +28,58 @@ void _notice(BuildContext context, String text) {
 File _pending(LabStore store) => File(p.join(store.rootPath, '.camera-target'));
 bool _picking = false;
 
+// The clipboard is accessed only after the user explicitly presses Paste.
+Future<String> pasteFlowPhoto(LabStore store) async {
+  const empty = FormatException('剪贴板没有可用图片，请复制图片后重试或选择添加照片。');
+  File? file;
+  Directory? scratch;
+  try {
+    if (LabPlatform.current == LabPlatform.android) {
+      final path = await const MethodChannel(
+        'org.labnote/clipboard',
+      ).invokeMethod<String>('image');
+      if (path == null || !p.basename(path).startsWith('labnote-paste-'))
+        throw empty;
+      file = File(path);
+    } else if (Platform.isWindows) {
+      scratch = await Directory.systemTemp.createTemp('labnote-paste-');
+      file = File(p.join(scratch.path, 'clipboard.png'));
+      final process = await Process.run(
+        p.join(
+          Platform.environment['SystemRoot']!,
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe',
+        ),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-STA',
+          '-Command',
+          r'''
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$picture = [Windows.Forms.Clipboard]::GetImage()
+if (!$picture) {exit 1}
+try {$picture.Save($env:LABNOTE_PASTE, [Drawing.Imaging.ImageFormat]::Png)}
+finally {$picture.Dispose()}
+''',
+        ],
+        environment: {'LABNOTE_PASTE': file.path},
+      );
+      if (process.exitCode != 0) throw empty;
+    } else {
+      throw empty;
+    }
+    await _checkPhoto(file);
+    return await store.importFile(file);
+  } finally {
+    if (file != null && await file.exists()) await file.delete();
+    if (scratch != null) await scratch.delete();
+  }
+}
+
 Future<void> _checkPhoto(File file) async {
   final ext = p.extension(file.path).toLowerCase();
   if (!const [

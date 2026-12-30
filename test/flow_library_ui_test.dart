@@ -1,0 +1,253 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:labnote/flow.dart';
+import 'package:labnote/flow_detail.dart';
+import 'package:labnote/flow_library_page.dart';
+import 'package:labnote/lab_platform.dart';
+import 'package:labnote/media.dart';
+import 'package:labnote/model.dart';
+import 'package:labnote/sample_process.dart';
+import 'navigation.dart';
+
+void main() {
+  late LabStore store;
+  late Directory root;
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('lab-flow-ui-');
+    store = await LabStore.open(root);
+  });
+  tearDown(() async {
+    LabPlatform.debugOverride = null;
+    store.dispose();
+    await root.delete(recursive: true);
+  });
+  test('Android 粘贴图片保留入库的独立副本，不删除非临时文件', () async {
+    LabPlatform.debugOverride = LabPlatform.android;
+    const channel = MethodChannel('org.labnote/clipboard');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final file = File('${root.path}/labnote-paste-1.png');
+    final bytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    );
+    await file.writeAsBytes(bytes);
+    String? path = file.path;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'image');
+      return path;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final name = await pasteFlowPhoto(store);
+    expect(await file.exists(), isFalse);
+    final stored = store.mediaFile(name);
+    path = stored.path;
+    await expectLater(pasteFlowPhoto(store), throwsFormatException);
+    expect(await stored.readAsBytes(), bytes);
+    path = null;
+    await expectLater(pasteFlowPhoto(store), throwsFormatException);
+  });
+  for (final phone in [true, false]) {
+    void size(WidgetTester t) {
+      LabPlatform.debugOverride = phone
+          ? LabPlatform.android
+          : LabPlatform.windows;
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = phone
+          ? const Size(320, 660)
+          : const Size(1270, 800);
+      addTearDown(t.view.reset);
+    }
+
+    testWidgets('拖动调整模块内步骤的实际执行次序 · 手机 $phone', (t) async {
+      size(t);
+      final ids = [
+        for (final name in ['冲洗', '检查'])
+          store.saveLibraryItem(FlowItem(kind: FlowKind.step, name: name)).id,
+      ];
+      store.saveLibraryItem(
+        FlowItem(kind: FlowKind.module, name: '模块甲', children: ids),
+      );
+      await t.pumpWidget(MaterialApp(home: FlowLibraryPage(store)));
+      await t.pumpAndSettle();
+      await pressNav(t, find.text('Module'));
+      await pressNav(t, find.text('模块甲'));
+      final handles = find.byIcon(Icons.drag_handle);
+      await t.ensureVisible(handles.last);
+      await t.pumpAndSettle();
+      final delta = t.getCenter(handles.last) - t.getCenter(handles.first);
+      await t.timedDrag(
+        handles.first,
+        delta + const Offset(0, 20),
+        const Duration(milliseconds: 600),
+      );
+      await t.pumpAndSettle();
+      await pressNav(t, find.text('保存 Module'));
+      final module = store.library(FlowKind.module).single;
+      expect(module.children, ids.reversed.toList());
+      expect(store.libraryPlan(module).tasks.first.name, '检查');
+    });
+    testWidgets('四级就地新建、设备参数和筛选 · 手机 $phone', (t) async {
+      size(t);
+      await t.pumpWidget(MaterialApp(home: FlowLibraryPage(store)));
+      await t.pumpAndSettle();
+      Future<void> tap(String s) => pressNav(t, find.text(s));
+      Future<void> write(int i, String s) async {
+        final field = find.byType(TextFormField).at(i);
+        await t.ensureVisible(field);
+        await t.enterText(field, s);
+        await t.pumpAndSettle();
+      }
+
+      await tap('新建 Flow');
+      await write(0, '器件流程');
+      await tap('新建 Module');
+      await write(0, '图形转移');
+      await tap('新建 Step');
+      await write(0, '刻蚀');
+      await tap('新建 Recipe');
+      await write(0, '方案 A');
+      await write(1, '设备 A');
+      await write(2, '刻蚀类');
+      await tap('添加参数');
+      await write(3, '时间');
+      await write(4, '2.00');
+      await write(5, 'min');
+      for (final k in ['Recipe', 'Step', 'Module', 'Flow']) {
+        await tap('保存 $k');
+      }
+      final task = store
+          .libraryPlan(store.library(FlowKind.flow).single)
+          .tasks
+          .single;
+      expect(task.preset, {'设备': '设备 A', '时间 (min)': '2.00'});
+      expect(find.text('器件流程'), findsOneWidget);
+      await tap('Recipe');
+      expect(find.text('方案 A'), findsOneWidget);
+      await tap('全部设备');
+      await pressNav(t, find.text('设备 A').last);
+      expect(find.text('方案 A'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+    testWidgets('导入模块、乱序完成、行内填写、草稿保护、另存配方及两个对比模式 · 手机 $phone', (t) async {
+      size(t);
+      final a = LabSample(label: 'S1'), b = LabSample(label: 'S2');
+      FlowWorkspace w() => FlowWorkspace(store, '测试');
+      await w().addSamples([a, b]);
+      final r = store.saveLibraryItem(
+        FlowItem(
+          kind: FlowKind.recipe,
+          name: '配方 A',
+          equipment: 'P1',
+          params: const [FlowParam('时长', '7', 's')],
+        ),
+      );
+      final s = store.saveLibraryItem(
+        FlowItem(kind: FlowKind.step, name: '开窗', children: [r.id]),
+      );
+      final m = store.saveLibraryItem(
+        FlowItem(kind: FlowKind.module, name: '光刻模块', children: [s.id, s.id]),
+      );
+      await w().apply(store.libraryPlan(m), {b.id});
+      await t.pumpWidget(
+        MaterialApp(
+          home: FlowDetail(store: store, project: '测试', sampleId: a.id),
+        ),
+      );
+      await t.pumpAndSettle();
+      Future<void> tap(String s) => pressNav(t, find.text(s));
+      await tap('添加工艺步骤');
+      await pressNav(t, find.textContaining('从库中添加 Module'));
+      await tap('光刻模块');
+      await tap('加入本片');
+      SampleRoute route() => w().route(a.id);
+      final tasks = route().plan!.tasks;
+      await pressNav(t, find.byKey(ValueKey(('finish-task', tasks.last.id))));
+      expect(route().doneCount, 1);
+      expect(route().current[tasks.last.id]!.step.fields['时长 (s)'], '7');
+      await pressNav(t, find.byKey(ValueKey(('record-task', tasks.first.id))));
+      final input = find.byKey(const ValueKey('flow-preset:时长 (s)'));
+      await t.ensureVisible(input);
+      await t.enterText(input, '8');
+      await t.enterText(find.byKey(const ValueKey('flow-note')), '观察 A');
+      await t.pumpAndSettle();
+      expect(find.text('粘贴图片'), findsOneWidget);
+      await tap('收起');
+      await pressNav(t, find.byKey(ValueKey(('finish-task', tasks.first.id))));
+      expect(route().doneCount, 1);
+      expect(find.text('观察 A'), findsOneWidget);
+      await tap('保存记录');
+      expect(route().doneCount, 2);
+      expect(route().current[tasks.first.id]!.step.fields['时长 (s)'], '8');
+      expect(w().route(b.id).doneCount, 0);
+      expect(store.drafts, isEmpty);
+      await pressNav(t, find.textContaining('1.1 · 开窗'));
+      await tap('另存为新 Recipe');
+      await tap('保存 Recipe');
+      expect(
+        store
+            .library(FlowKind.recipe)
+            .singleWhere((i) => i.id != r.id)
+            .params
+            .single
+            .value,
+        '8',
+      );
+      await pressNav(t, find.byTooltip('对比样品'));
+      expect(find.textContaining('待做'), findsWidgets);
+      expect(find.textContaining('已完成'), findsWidgets);
+      await tap('仅看差异');
+      await tap('自由滑动');
+      for (final id in [a.id, b.id]) {
+        expect(find.byKey(ValueKey(('free', id))), findsOneWidget);
+      }
+      await tap('自动对齐');
+      expect(t.takeException(), isNull);
+    });
+  }
+  test('历史记录不受待做计划影响，同序重复步骤可比较，参数与状态差异都保留', () async {
+    final a = LabSample(label: 'A'), b = LabSample(label: 'B');
+    FlowWorkspace w() => FlowWorkspace(store, '测试');
+    final plan = FlowPlan(
+      name: '测试',
+      stages: [
+        FlowStage(
+          name: '光刻',
+          tasks: [
+            for (var n = 0; n < 4; n++)
+              FlowTask(name: '重复', params: [FlowParam('时间', '$n', 's')]),
+          ],
+        ),
+      ],
+    );
+    await w().addSamples([a, b], plan: plan);
+    for (final n in [3, 1]) {
+      await w().append(a.id, [
+        LabStep(
+          kind: 'process',
+          title: '重复',
+          sampleIds: [a.id],
+          fields: {'时间 (s)': '10'},
+        ),
+      ], task: plan.tasks[n]);
+    }
+    List<ComparisonEntry> data(String id) =>
+        comparisonHistory(id, store.records, processHistory(id, store.records));
+    final rows = alignComparison([data(a.id), data(b.id)]);
+    expect(rows, [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ]);
+    expect(processHistory(b.id, store.records), isEmpty);
+    expect(differentRow([data(a.id)[0], data(b.id)[0]]), isFalse);
+    expect(differentRow([data(a.id)[1], data(b.id)[1]]), isTrue);
+    expect(differingFields([data(a.id)[1], data(b.id)[1]]), {'时间 (s)'});
+    await w().rework(a.id, w().route(a.id).current[plan.tasks.last.id]!, '异常');
+    expect(data(a.id).last.status, '待返工');
+    expect(processHistory(a.id, store.records, full: true), hasLength(2));
+  });
+}

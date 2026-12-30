@@ -19,6 +19,42 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.labnote/clipboard")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "image") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val clip = getSystemService(android.content.ClipboardManager::class.java).primaryClip
+                val source = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                if (source == null || source.scheme != "content") {
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+                Thread {
+                    var temp: File? = null
+                    try {
+                        val ext = when (contentResolver.getType(source)) {
+                            "image/png" -> ".png"
+                            "image/jpeg" -> ".jpg"
+                            "image/webp" -> ".webp"
+                            "image/gif" -> ".gif"
+                            "image/heic" -> ".heic"
+                            "image/heif" -> ".heif"
+                            else -> throw IOException()
+                        }
+                        val file = File.createTempFile("labnote-paste-", ext, cacheDir)
+                        temp = file
+                        contentResolver.openInputStream(source)?.use { input ->
+                            file.outputStream().use { output -> input.copyTo(output) }
+                        } ?: throw IOException()
+                        runOnUiThread { result.success(file.absolutePath) }
+                    } catch (_: Exception) {
+                        temp?.delete()
+                        runOnUiThread { result.error("clipboard", "无法读取图片，请使用添加照片。", null) }
+                    }
+                }.start()
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.labnote/update")
             .setMethodCallHandler { call, result ->
                 if (call.method == "install") requestUpdate(call.arguments as? String, result)

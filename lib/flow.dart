@@ -8,12 +8,74 @@ String _key(String? value) {
   return value;
 }
 
+class FlowParam {
+  final String name, value, unit;
+  const FlowParam(this.name, [this.value = '', this.unit = '']);
+  String get label => unit.isEmpty ? name : '$name ($unit)';
+  Map<String, String> toJson() => {'name': name, 'value': value, 'unit': unit};
+  factory FlowParam.fromJson(Map<String, dynamic> j) =>
+      FlowParam(j['name'], j['value'], j['unit']);
+
+  static void validate(List<FlowParam> params) {
+    final labels = <String>{'实际参数', '异常', '设备'};
+    for (final p in params) {
+      if (p.name.trim().isEmpty || !labels.add(p.label.trim())) {
+        throw const FormatException('请填写不重复的参数名，设备、实际参数和异常为专用字段。');
+      }
+    }
+  }
+}
+
 class FlowTask {
-  final String id, name, hint;
-  FlowTask({String? id, required this.name, this.hint = ''}) : id = _key(id);
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'hint': hint};
-  factory FlowTask.fromJson(Map<String, dynamic> j) =>
-      FlowTask(id: j['id'] as String, name: j['name'], hint: j['hint'] ?? '');
+  final String id, name, hint, equipment, note, recipeName;
+  final String? sourceStepId, sourceRecipeId;
+  final List<FlowParam> params;
+  FlowTask({
+    String? id,
+    required this.name,
+    this.hint = '',
+    this.equipment = '',
+    this.note = '',
+    this.recipeName = '',
+    this.sourceStepId,
+    this.sourceRecipeId,
+    List<FlowParam> params = const [],
+  }) : id = _key(id),
+       params = List.unmodifiable(params) {
+    FlowParam.validate(params);
+  }
+  Map<String, String> get preset => {
+    if (equipment.isNotEmpty) '设备': equipment,
+    for (final p in params) p.label: p.value,
+  };
+  String get summary => [
+    recipeName,
+    hint,
+    ...preset.entries.map((e) => '${e.key} ${e.value}'.trim()),
+    note,
+  ].where((v) => v.isNotEmpty).join(' · ');
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'hint': hint,
+    if (equipment.isNotEmpty) 'equipment': equipment,
+    if (note.isNotEmpty) 'note': note,
+    if (recipeName.isNotEmpty) 'recipeName': recipeName,
+    if (sourceStepId != null) 'sourceStepId': sourceStepId,
+    if (sourceRecipeId != null) 'sourceRecipeId': sourceRecipeId,
+    if (params.isNotEmpty) 'params': [for (final p in params) p.toJson()],
+  };
+  factory FlowTask.fromJson(Map<String, dynamic> j) => FlowTask(
+    id: j['id'] as String,
+    name: j['name'],
+    hint: j['hint'] ?? '',
+    equipment: j['equipment'] ?? '',
+    note: j['note'] ?? '',
+    recipeName: j['recipeName'] ?? '',
+    sourceStepId: j['sourceStepId'],
+    sourceRecipeId: j['sourceRecipeId'],
+    params: [for (final p in j['params'] as List? ?? []) FlowParam.fromJson(p)],
+  );
 }
 
 class FlowStage {
@@ -380,6 +442,14 @@ class FlowWorkspace {
   late final LabRecord? book = records.where((r) => r.flow != null).firstOrNull;
   late final FlowBook data = book?.flow ?? const FlowBook();
   String get goal => book?.purpose ?? '';
+  DateTime addedAt(LabSample s) =>
+      s.createdAt ??
+      (records
+              .where((r) => r.participants.any((m) => m.id == s.id))
+              .map((r) => r.created)
+              .toList()
+            ..sort())
+          .first;
   List<FlowPlan> get plans => data.plans;
   late final List<LabSample> samples = {
     for (final r in records.reversed)

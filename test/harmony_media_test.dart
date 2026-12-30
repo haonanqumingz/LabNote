@@ -38,7 +38,7 @@ void main() {
         'labnote-capture-11111111-1111-1111-1111-111111111111',
       ),
     ).create();
-    store = await LabStore.open(Directory(p.join(root.path, 'notebook-v7')));
+    store = await LabStore.open(Directory(p.join(root.path, 'notebook-v8')));
     await store.save(LabRecord(title: '薄膜', sample: 'A'));
     calls = [];
     picked = null;

@@ -3,8 +3,50 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'lab_platform.dart';
-import 'media.dart' show pickFlowPhotos, previewFile, recordAudio;
+import 'media.dart'
+    show pickFlowPhotos, pasteFlowPhoto, previewFile, recordAudio;
 import 'model.dart';
+import 'flow.dart';
+
+String flowDraftKey(String project, String sampleId, String taskId) =>
+    'flow.' + jsonEncode([project, sampleId, taskId, false, false]);
+
+Widget inlineFlowEntry(
+  FlowWorkspace w,
+  String id,
+  FlowTask task,
+  VoidCallback close,
+) {
+  final route = w.route(id);
+  return _Entry(
+    key: ValueKey((w.project, id, task.id)),
+    store: w.store,
+    samples: [
+      for (final s in w.samples)
+        if (s.id == id || w.matchingTask(id, s.id, task) != null) s,
+    ],
+    sampleId: id,
+    project: w.project,
+    stage: route.plan!.stageOf(task.id).name,
+    task: task.name,
+    hint: task.summary,
+    preset: task.preset,
+    noteOnly: false,
+    repair: false,
+    previous: route.events
+        .where((e) => e.link.task == task.id && e.isProcess)
+        .lastOrNull
+        ?.step,
+    draftKey: flowDraftKey(w.project, id, task.id),
+    inlineDone: (entries) async {
+      if (entries != null) {
+        await w.append(id, entries, task: task);
+        clearFlowEntryDraft(w.store, entries.first.id);
+      }
+      close();
+    },
+  );
+}
 
 /// Compose a process (or note) and its per-sample readings. The caller binds the
 /// returned steps to the plan and saves them together in a single revision.
@@ -18,6 +60,7 @@ Future<List<LabStep>?> composeFlowEntry(
   String task = '',
   String taskId = '',
   String hint = '',
+  Map<String, String> preset = const {},
   bool noteOnly = false,
   bool repair = false,
   LabStep? previous,
@@ -33,6 +76,7 @@ Future<List<LabStep>?> composeFlowEntry(
     stage: stage,
     task: task,
     hint: hint,
+    preset: preset,
     noteOnly: noteOnly,
     repair: repair,
     previous: previous,
@@ -84,12 +128,16 @@ void clearFlowEntryDraft(LabStore store, String stepId) {
 }
 
 class _Entry extends StatefulWidget {
+  final Future<void> Function(List<LabStep>?)? inlineDone;
+  final Map<String, String> preset;
   final LabStore store;
   final List<LabSample> samples;
   final String sampleId, project, stage, task, hint, draftKey;
   final bool noteOnly, repair;
   final LabStep? previous;
   const _Entry({
+    super.key,
+    this.inlineDone,
     required this.store,
     required this.samples,
     required this.sampleId,
@@ -97,6 +145,7 @@ class _Entry extends StatefulWidget {
     required this.stage,
     required this.task,
     required this.hint,
+    required this.preset,
     required this.noteOnly,
     required this.repair,
     required this.previous,
@@ -148,7 +197,12 @@ class _EntryState extends State<_Entry> {
     super.initState();
     _chosen.add(widget.sampleId);
     final raw = widget.store.readDraft(widget.draftKey);
-    if (raw == null) return;
+    if (raw == null) {
+      for (final e in widget.preset.entries) {
+        _field('preset:' + e.key).text = e.value;
+      }
+      return;
+    }
     try {
       final draft = jsonDecode(raw) as Map;
       // The app could have exited after saving but before clearing the draft.
@@ -203,7 +257,8 @@ class _EntryState extends State<_Entry> {
           'labels': {for (final s in _samples) s.id: s.label},
           'text': {
             for (final e in _fields.entries)
-              if (e.value.text.isNotEmpty) e.key: e.value.text,
+              if (e.value.text.isNotEmpty || e.key.startsWith('preset:'))
+                e.key: e.value.text,
           },
           'samples': _chosen.toList(),
           'time': _time?.toUtc().toIso8601String(),
@@ -246,7 +301,7 @@ class _EntryState extends State<_Entry> {
     if (discard != true || !mounted) return;
     try {
       widget.store.writeDraft(widget.draftKey, null);
-      Navigator.pop(context);
+      await _finish(null);
     } catch (_) {
       setState(() => _error = '清除草稿失败，请稍后重试。');
     }
@@ -309,6 +364,21 @@ class _EntryState extends State<_Entry> {
       }
     } catch (e) {
       if (mounted) setState(() => _error = '无法添加照片，请检查文件和访问权限。$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _paste() async {
+    setState(() => _busy = true);
+    try {
+      final name = await pasteFlowPhoto(widget.store);
+      if (mounted) _change(() => _files.add(name));
+    } catch (e) {
+      if (mounted)
+        setState(
+          () => _error = e is FormatException ? e.message : '粘贴失败，请使用添加照片。',
+        );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -400,6 +470,14 @@ class _EntryState extends State<_Entry> {
     }).toList();
   }
 
+  Future<void> _finish(List<LabStep>? steps) async {
+    if (widget.inlineDone != null) {
+      await widget.inlineDone!(steps);
+    } else {
+      Navigator.pop(context, steps);
+    }
+  }
+
   Future<void> _save({bool asNote = false}) async {
     if (_recording != null) {
       setState(() => _error = '有一段未完成的录音，请先点「恢复录音」核对。');
@@ -413,6 +491,13 @@ class _EntryState extends State<_Entry> {
           ? _value('title')
           : widget.task;
       final actual = _value('actual'), text = _value('note');
+      final values = {
+        for (final e in _fields.entries)
+          if (e.key.startsWith('preset:') &&
+              (!note ||
+                  widget.preset[e.key.substring(7)] != e.value.text.trim()))
+            e.key.substring(7): e.value.text.trim(),
+      };
       final time = _time ?? DateTime.now();
       if (time.isAfter(DateTime.now())) {
         throw const FormatException('实际时间不能晚于现在。');
@@ -422,7 +507,8 @@ class _EntryState extends State<_Entry> {
         throw const FormatException('附加读数需随工艺保存，请先清空读数再改存为随记。');
       }
       final readings = note ? <LabStep>[] : _readings(time);
-      if (actual.isEmpty &&
+      if (!values.values.any((v) => v.isNotEmpty) &&
+          actual.isEmpty &&
           text.isEmpty &&
           readings.isEmpty &&
           _files.isEmpty) {
@@ -442,12 +528,13 @@ class _EntryState extends State<_Entry> {
         sampleIds: _chosen.toList(),
         files: _files.toList(),
         fields: {
+          ...values,
           if (actual.isNotEmpty) '实际参数': actual,
           if (_warning) '异常': '待处理',
         },
       );
       _draft(first.id);
-      Navigator.pop(context, [first, ...readings]);
+      await _finish([first, ...readings]);
     } on FormatException catch (e) {
       if (mounted)
         setState(() {
@@ -578,6 +665,13 @@ class _EntryState extends State<_Entry> {
         icon: const Icon(Icons.add_photo_alternate_outlined),
         label: const Text('添加照片'),
       ),
+      if (LabPlatform.current == LabPlatform.android ||
+          LabPlatform.current.desktop)
+        OutlinedButton.icon(
+          onPressed: _paste,
+          icon: const Icon(Icons.content_paste),
+          label: const Text('粘贴图片'),
+        ),
       if (LabPlatform.current.mobile)
         OutlinedButton.icon(
           onPressed: _record,
@@ -711,6 +805,15 @@ class _EntryState extends State<_Entry> {
                               ),
                             ),
                           ],
+                          if (widget.preset.isNotEmpty)
+                            const Text('已带入计划值，请核对实际参数'),
+                          for (final key in {
+                            ...widget.preset.keys,
+                            ..._fields.keys
+                                .where((s) => s.startsWith('preset:'))
+                                .map((s) => s.substring(7)),
+                          })
+                            _input('preset:' + key, key),
                           _input(
                             'actual',
                             '实际参数或完成情况',
@@ -774,7 +877,7 @@ class _EntryState extends State<_Entry> {
                         ? null
                         : _draftError != null
                         ? _discard
-                        : () => Navigator.pop(context),
+                        : () => _finish(null),
                     child: Text(
                       _draftError != null
                           ? '放弃'

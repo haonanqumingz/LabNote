@@ -262,7 +262,7 @@ void main() {
     );
   }
 
-  for (final version in <int?>[null, 2, 3, 4, 5, 6]) {
+  for (final version in <int?>[null, 2, 3, 4, 5, 6, 7]) {
     for (final oldHost in [true, false]) {
       test(
         'reject ${version == null
@@ -273,6 +273,8 @@ void main() {
             ? '0.2.0'
             : version == 4
             ? '1.0.x'
+            : version == 7
+            ? '2.0.x'
             : '1.1.0'} ${oldHost ? 'desktop' : 'phone'} before pairing or data access',
         () async {
           final stage = Directory('${sandbox.path}/must-not-create');
@@ -312,7 +314,7 @@ void main() {
                   isA<SyncError>().having(
                     (e) => e.message,
                     'message',
-                    contains('2.0.0'),
+                    contains('2.1.0'),
                   ),
                 ),
               ),

@@ -21,7 +21,7 @@ let handler,
   released = 0;
 const foreground = () => handler.onForeground();
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-const root = '/files/notebook-v7';
+const root = '/files/notebook-v8';
 const stage = (n) => root + '/recording-' + n + '.m4a';
 const sample = root + '/media/' + 'f'.repeat(64) + '.wav';
 const formal = sample.replace('.wav', '.m4a');
@@ -230,7 +230,7 @@ async function run() {
   granted = true;
   for (const n of [
     '/other',
-    '/files/notebook-v70/recording-11.m4a',
+    '/files/notebook-v80/recording-11.m4a',
     root + '/media/../../recording-33.m4a',
     root + '/labnote.db',
     root + '/recording-12.mp3',

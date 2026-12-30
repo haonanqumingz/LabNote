@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/model.dart';
+import 'package:labnote/flow.dart';
 import 'package:labnote/sync.dart';
 import 'package:labnote/sync_channel.dart';
 
@@ -355,6 +356,37 @@ void main() {
       pair,
       pairing: false,
     );
+
+    test('两端同步独立配方，删除和重连不影响已分配的工艺参数', () async {
+      final recipe = desktop.saveLibraryItem(
+        FlowItem(
+          kind: FlowKind.recipe,
+          name: '配方 A',
+          equipment: 'A',
+          params: const [FlowParam('时间', '30.0', 's')],
+        ),
+      );
+      await exchange();
+      final step = phone.saveLibraryItem(
+        FlowItem(kind: FlowKind.step, name: '测试工艺', children: [recipe.id]),
+      );
+      final sample = LabSample(label: 'S1');
+      await FlowWorkspace(
+        phone,
+        '新项目',
+      ).addSamples([sample], plan: phone.libraryPlan(step));
+      await exchange();
+      desktop.removeLibraryItem(desktop.libraryItem(step.id)!);
+      desktop.removeLibraryItem(desktop.libraryItem(recipe.id)!);
+      await exchange();
+      expect(await exchange(), [0, 0]);
+      for (final side in [desktop, phone]) {
+        expect(side.library(FlowKind.recipe), isEmpty);
+        final w = FlowWorkspace(side, '新项目');
+        expect(w.route(sample.id).plan!.tasks.single.preset['时间 (s)'], '30.0');
+        expect(w.samples.single.createdAt, sample.createdAt);
+      }
+    });
 
     test(
       'losing the final receipt then retrying does not duplicate a reading or history',
