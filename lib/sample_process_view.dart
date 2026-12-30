@@ -4,7 +4,7 @@ import 'model.dart';
 import 'flow.dart';
 import 'lab_platform.dart';
 import 'project_form.dart';
-import 'report.dart' show SampleExportButton;
+import 'report.dart' show ComparisonExportButton, SampleExportButton;
 import 'sample_lineage.dart';
 import 'sample_process.dart';
 import 'media.dart' show previewFile;
@@ -273,7 +273,7 @@ class _ComparisonState extends State<_Comparison> {
   late final _columns = [widget.left, widget.initial];
   late final _profiles = [widget.left, ...widget.others];
   bool _free = false, _onlyChanges = false;
-  late List<List<int?>> _rows = _align();
+  late SampleComparison _comparison = SampleComparison(_columns);
 
   Future<void> _saveGroup() async {
     final project = _columns.first.records.first.project;
@@ -337,16 +337,6 @@ class _ComparisonState extends State<_Comparison> {
       ).showSnackBar(const SnackBar(content: Text('已保存到样品对比中的实验分组。')));
   }
 
-  List<ComparisonEntry?> _entries(List<int?> row) => [
-    for (final (col, n) in row.indexed)
-      n == null ? null : _columns[col].comparison[n],
-  ];
-  List<List<int?>> _align() {
-    final rows = alignComparison([for (final p in _columns) p.comparison]);
-    if (_onlyChanges) rows.removeWhere((row) => !differentRow(_entries(row)));
-    return rows;
-  }
-
   @override
   void dispose() {
     _horizontal.dispose();
@@ -356,7 +346,7 @@ class _ComparisonState extends State<_Comparison> {
   void _update(VoidCallback edit) {
     setState(() {
       edit();
-      _rows = _align();
+      _comparison = SampleComparison(_columns, onlyChanges: _onlyChanges);
     });
   }
 
@@ -649,8 +639,8 @@ class _ComparisonState extends State<_Comparison> {
   );
 
   Widget _row(int index) {
-    final row = _rows[index];
-    final differences = differingFields(_entries(row).nonNulls);
+    final row = _comparison.rows[index];
+    final differences = differingFields(_comparison.entries(row).nonNulls);
     return _divided(
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -719,7 +709,7 @@ class _ComparisonState extends State<_Comparison> {
                 ),
                 if (_free)
                   Flexible(child: _freeColumns(theme))
-                else if (_rows.isEmpty)
+                else if (_comparison.rows.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(20),
                     child: Text(_onlyChanges ? '没有发现差异。' : '所选样品暂无工艺计划或记录。'),
@@ -728,7 +718,7 @@ class _ComparisonState extends State<_Comparison> {
                   Flexible(
                     child: _ProcessList(
                       key: ValueKey(_columns.map((p) => p.sample.id).join(',')),
-                      itemCount: _rows.length,
+                      itemCount: _comparison.rows.length,
                       itemBuilder: (_, i) => _row(i),
                     ),
                   ),
@@ -813,6 +803,12 @@ class _ComparisonState extends State<_Comparison> {
                   label: const Text('仅看差异'),
                   selected: _onlyChanges,
                   onSelected: (v) => _update(() => _onlyChanges = v),
+                ),
+              if (LabPlatform.current.desktop)
+                ComparisonExportButton(
+                  store: widget.store,
+                  comparison: _comparison,
+                  free: _free,
                 ),
             ],
           ),

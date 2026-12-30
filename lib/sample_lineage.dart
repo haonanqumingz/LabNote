@@ -70,6 +70,23 @@ class SampleProfile {
   }
 }
 
+/// The view and its export share the same frozen column order and row filter.
+class SampleComparison {
+  SampleComparison(List<SampleProfile> profiles, {this.onlyChanges = false})
+    : columns = List.unmodifiable(profiles) {
+    rows = alignComparison([for (final p in columns) p.comparison]);
+    if (onlyChanges) rows.removeWhere((row) => !differentRow(entries(row)));
+  }
+
+  final List<SampleProfile> columns;
+  final bool onlyChanges;
+  late final List<List<int?>> rows;
+  List<ComparisonEntry?> entries(List<int?> row) => [
+    for (final (col, n) in row.indexed)
+      n == null ? null : columns[col].comparison[n],
+  ];
+}
+
 class SampleExperiment extends StatefulWidget {
   const SampleExperiment({
     super.key,

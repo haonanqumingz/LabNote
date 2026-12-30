@@ -1,10 +1,14 @@
 part of 'report.dart';
 
-Future<void> writeSampleReport(
+enum SampleImages { none, thumbnail, fullSize }
+
+/// Returns the number of requested pictures that could not be embedded.
+Future<int> writeSampleReport(
   LabStore store,
   SampleProfile profile,
   File target, {
   bool overwrite = false,
+  SampleImages images = SampleImages.none,
 }) async {
   final version = store.dataVersion;
   void check() {
@@ -15,11 +19,20 @@ Future<void> writeSampleReport(
     }
   }
 
-  Future<void> write(File file) => _writeFile(
-    file,
-    check,
-    (out, csv) => csv ? _sampleCsv(out, profile) : _sampleHtml(out, profile),
-  );
+  return _writeExport(target, overwrite, check, (out, csv) async {
+    if (!csv) return _sampleHtml(out, store, profile, images);
+    await _sampleCsv(out, profile);
+    return 0;
+  });
+}
+
+Future<T> _writeExport<T>(
+  File target,
+  bool overwrite,
+  void Function() check,
+  Future<T> Function(RandomAccessFile out, bool csv) render,
+) async {
+  Future<T> write(File file) => _writeFile(file, check, render);
   if (!overwrite) return write(target);
 
   // Finish and validate a sibling file before replacing the confirmed target.
@@ -33,7 +46,7 @@ Future<void> writeSampleReport(
   final dir = await target.parent.createTemp('.labnote-export-');
   final staged = File(p.join(dir.path, 'report${p.extension(target.path)}'));
   try {
-    await write(staged);
+    final result = await write(staged);
     final current = await target.stat();
     if (current.modified != original.modified ||
         current.size != original.size ||
@@ -43,6 +56,7 @@ Future<void> writeSampleReport(
     }
     check();
     await staged.rename(target.path);
+    return result;
   } finally {
     if (await staged.exists()) await staged.delete();
     await dir.delete();
@@ -105,7 +119,13 @@ Future<void> _sampleCsv(RandomAccessFile out, SampleProfile profile) async {
   }
 }
 
-Future<void> _sampleHtml(RandomAccessFile out, SampleProfile profile) async {
+Future<int> _sampleHtml(
+  RandomAccessFile out,
+  LabStore store,
+  SampleProfile profile,
+  SampleImages images,
+) async {
+  var missing = 0;
   final h = const HtmlEscape().convert;
   final sample = profile.sample;
   final details = [
@@ -116,7 +136,7 @@ Future<void> _sampleHtml(RandomAccessFile out, SampleProfile profile) async {
   await out.writeString('''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
 <title>${h(sample.label)} · 工艺履历</title><style>$_styles</style></head>
 <body><main><header><div><b>LabNote</b>　样品工艺履历　·　${profile.process.length} 条记录</div>
 <h1>${h(sample.label)}</h1><div>${h(details)}</div></header>''');
@@ -147,12 +167,84 @@ Future<void> _sampleHtml(RandomAccessFile out, SampleProfile profile) async {
       article.write('</tbody></table>');
     }
     if (step.note.isNotEmpty) article.write('<p>${h(step.note)}</p>');
-    await out.writeString('$article</article>');
+    await out.writeString(article.toString());
+    if (images != SampleImages.none) {
+      missing += await _writePhotos(
+        out,
+        store,
+        _photos(step),
+        i + 1,
+        limit: images == SampleImages.thumbnail ? 960 : null,
+      );
+    }
+    await out.writeString('</article>');
   }
   await out.writeString(
     '<footer>仅含已关联到本片的工艺、随记、计时和实测。导出于 ${_when(DateTime.now())}（本机时间）</footer></main></body></html>',
   );
+  return missing;
 }
+
+Future<(File, bool)?> _desktopTarget(
+  BuildContext context,
+  String name,
+  bool csv,
+  String label,
+  String description,
+) async {
+  final target = await _chooseReport(name, csv, label);
+  if (target == null) return null;
+  final exists = await target.exists();
+  if (!context.mounted) return null;
+  if (exists) {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('覆盖已有文件？'),
+        content: Text(
+          '用${description}替换以下文件的内容，包括你在表格中手动修改的内容。\n\n${target.path}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('确认覆盖'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return null;
+  }
+  return (target, exists);
+}
+
+Future<SampleImages?> _chooseImages(BuildContext context, int count) =>
+    showDialog<SampleImages>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('HTML 工艺履历 · 步骤图片'),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 10),
+            child: Text('所选记录包含 $count 张图片。内嵌后可以离线查看和打印，分享前请核对图片内容。'),
+          ),
+          for (final (mode, title, hint) in [
+            (SampleImages.none, '不带图片', '只导出文字和参数'),
+            (SampleImages.thumbnail, '内嵌缩略图', '长边最多 960 像素，适合组会和分享'),
+            (SampleImages.fullSize, '内嵌原图尺寸', '按原分辨率转为 PNG，不含拍摄元数据，文件较大'),
+          ])
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              title: Text(title),
+              subtitle: Text(hint),
+              onTap: () => Navigator.pop(c, mode),
+            ),
+        ],
+      ),
+    );
 
 class SampleExportButton extends StatelessWidget {
   const SampleExportButton({
@@ -195,6 +287,15 @@ class SampleExportButton extends StatelessWidget {
       if (include == null || !context.mounted) return;
       if (include) selected = full;
     }
+    var images = SampleImages.none;
+    if (LabPlatform.current.desktop && !csv) {
+      final count = selected.process.expand((e) => _photos(e.step)).length;
+      if (count > 0) {
+        final choice = await _chooseImages(context, count);
+        if (choice == null || !context.mounted) return;
+        images = choice;
+      }
+    }
     String message;
     Directory? temp;
     try {
@@ -210,45 +311,23 @@ class SampleExportButton extends StatelessWidget {
         );
         target = File(p.join(temp.path, name));
       } else {
-        final chosen = await _chooseReport(
+        final chosen = await _desktopTarget(
+          context,
           name,
           csv,
           csv ? 'CSV 工艺参数表' : 'HTML 工艺履历',
+          '样品「${profile.sample.label}」的工艺记录',
         );
         if (chosen == null) return;
-        target = chosen;
-        if (await target.exists()) {
-          if (!context.mounted) return;
-          replace =
-              await showDialog<bool>(
-                context: context,
-                builder: (c) => AlertDialog(
-                  title: const Text('覆盖已有文件？'),
-                  content: Text(
-                    '用样品「${profile.sample.label}」的工艺记录替换以下文件的内容，包括你在表格中手动修改的内容。\n\n${target.path}',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(c, false),
-                      child: const Text('取消'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(c, true),
-                      child: const Text('确认覆盖'),
-                    ),
-                  ],
-                ),
-              ) ??
-              false;
-          if (!replace) return;
-        }
+        (target, replace) = chosen;
       }
       if (version != store.dataVersion) throw StateError('实验已更新，请重新导出。');
-      await writeSampleReport(
+      final missing = await writeSampleReport(
         store,
         selected,
         target,
         overwrite: temp == null && replace,
+        images: images,
       );
       if (temp != null) {
         if (!await DeviceFiles.current.exportReport(target, replace: replace))
@@ -256,6 +335,7 @@ class SampleExportButton extends StatelessWidget {
         message = '${profile.sample.label} 的工艺已导出到所选位置。';
       } else {
         message = '${profile.sample.label} 的工艺已导出到 ${target.path}';
+        if (missing > 0) message += '。$missing 张图片缺失或无法读取，已在报告中标注。';
       }
     } catch (e) {
       message = switch (e) {

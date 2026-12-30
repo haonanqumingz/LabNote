@@ -11,8 +11,10 @@ import 'device_files.dart';
 import 'lab_platform.dart';
 import 'model.dart';
 import 'sample_lineage.dart';
+import 'sample_process.dart';
 
 part 'sample_report.dart';
+part 'comparison_report.dart';
 
 String _when(DateTime date) => date.toLocal().toString().substring(0, 19);
 Iterable<String> _photos(LabStep step) => step.files.where(
@@ -164,15 +166,15 @@ Future<void> _csv(RandomAccessFile out, LabRecord record) async {
 }
 
 // Re-encode one display copy at a time. This also avoids embedding EXIF locations.
-Future<String?> _photo(File original) async {
+Future<String?> _photo(File original, {int? limit = 1440}) async {
   try {
     final codec = await ui.instantiateImageCodecWithSize(
       await ui.ImmutableBuffer.fromFilePath(original.path),
       getTargetSize: (width, height) {
-        const limit = 1440;
+        if (limit == null) return const ui.TargetImageSize();
         if (width > limit && width >= height)
-          return const ui.TargetImageSize(width: limit);
-        if (height > limit) return const ui.TargetImageSize(height: limit);
+          return ui.TargetImageSize(width: limit);
+        if (height > limit) return ui.TargetImageSize(height: limit);
         return const ui.TargetImageSize();
       },
     );
@@ -194,6 +196,29 @@ Future<String?> _photo(File original) async {
     return null;
   }
   return null;
+}
+
+Future<int> _writePhotos(
+  RandomAccessFile out,
+  LabStore store,
+  Iterable<String> files,
+  int number, {
+  int? limit = 1440,
+}) async {
+  var missing = 0;
+  for (final (j, file) in files.indexed) {
+    final label = '图 $number-${j + 1}';
+    final png = await _photo(store.mediaFile(file), limit: limit);
+    if (png == null) {
+      missing++;
+      await out.writeString('<p>$label · 原图缺失或无法读取</p>');
+    } else {
+      await out.writeString(
+        '<figure><img src="data:image/png;base64,$png" alt="$label"><figcaption>$label</figcaption></figure>',
+      );
+    }
+  }
+  return missing;
 }
 
 const _styles = '''
@@ -276,18 +301,7 @@ ${_details(record).entries.map((e) => '<dt>${e.key}</dt><dd>${h(e.value)}</dd>')
     }
     if (step.note.isNotEmpty) await out.writeString('<p>${h(step.note)}</p>');
     if (photos) {
-      for (final (j, file) in images.indexed) {
-        final png = await _photo(store.mediaFile(file));
-        final label = '图 ${i + 1}-${j + 1}';
-        if (png == null) {
-          missing++;
-          await out.writeString('<p>$label · 原图缺失或无法读取</p>');
-        } else {
-          await out.writeString(
-            '<figure><img src="data:image/png;base64,$png" alt="$label"><figcaption>$label</figcaption></figure>',
-          );
-        }
-      }
+      missing += await _writePhotos(out, store, images, i + 1);
     } else if (images.isNotEmpty) {
       await out.writeString('<p><small>${images.length} 张照片未导出</small></p>');
     }
