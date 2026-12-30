@@ -279,6 +279,7 @@ void main() {
     Future<void> menu(int i) =>
         pressNav(t, find.byKey(ValueKey(('recipe-menu', step.id, i))));
     Future<void> tap(String label) => pressNav(t, find.text(label).last);
+    await pressNav(t, find.byKey(ValueKey(('recipe-toggle', step.id))));
     await menu(0);
     await tap('编辑 Recipe');
     await t.enterText(find.byType(TextFormField).first, '配方甲修改');
@@ -410,7 +411,7 @@ void main() {
     expect(route().next!.name, '形貌复核');
     expect(route().events, hasLength(1));
     expect(store.drafts, isEmpty);
-    await tap('1.1 · 匀胶');
+    await tap('查看记录');
     await tap('另存为新 Step');
     await tap('保存 Step');
     expect(

@@ -331,7 +331,12 @@ void main() {
       expect(route().current[tasks.first.id]!.step.fields['时长 (s)'], '8');
       expect(w().route(b.id).doneCount, 0);
       expect(store.drafts, isEmpty);
-      await pressNav(t, find.textContaining('1.1 · 开窗'));
+      await pressNav(
+        t,
+        phone
+            ? find.textContaining('1.1 · 开窗')
+            : find.byKey(ValueKey(('step-record', tasks.first.id))),
+      );
       await tap('另存为新 Recipe');
       await tap('保存 Recipe');
       expect(
@@ -355,6 +360,79 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+  testWidgets('Windows 点 Step 原位展开所有配方，查看和收起不改动样品', (t) async {
+    LabPlatform.debugOverride = LabPlatform.windows;
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1200, 510);
+    addTearDown(t.view.reset);
+    final sample = LabSample(label: 'S01');
+    final task = FlowTask(
+      name: '匀胶',
+      recipes: [
+        TaskRecipe(
+          name: '1',
+          equipment: '设备甲',
+          params: const [FlowParam('转速', '3000', 'rpm')],
+          note: '正胶',
+        ),
+        TaskRecipe(
+          name: '2',
+          equipment: '设备乙',
+          params: const [
+            FlowParam('转速', '4000', 'rpm'),
+            FlowParam('时间', '40', 's'),
+          ],
+          note: '厚度复核',
+        ),
+        TaskRecipe(name: '3', equipment: '设备丙', note: '暂未设置转速'),
+      ],
+    );
+    FlowWorkspace w() => FlowWorkspace(store, '工艺');
+    await w().addSamples([sample]);
+    await w().explore(task, {sample.id}, []);
+    await t.pumpWidget(
+      MaterialApp(
+        home: FlowDetail(store: store, project: '工艺', sampleId: sample.id),
+      ),
+    );
+    await t.pumpAndSettle();
+    final version = store.dataVersion;
+    final header = find.textContaining('1.1　匀胶');
+    Finder choice(int i) => find.byKey(ValueKey(('recipe-choice', task.id, i)));
+    expect(choice(0), findsNothing);
+    await pressNav(t, header);
+    expect(header.hitTestable(), findsOneWidget);
+    expect(choice(2).hitTestable(), findsOneWidget);
+    for (final (i, recipe) in task.recipes.indexed) {
+      expect(choice(i), findsOneWidget);
+      for (final text in [
+        recipe.name,
+        recipe.equipment,
+        recipe.note,
+        for (final p in recipe.params) '${p.value} ${p.unit}',
+      ]) {
+        expect(
+          find.descendant(of: choice(i), matching: find.textContaining(text)),
+          findsWidgets,
+        );
+      }
+      if (i > 0)
+        expect(
+          t.getTopLeft(choice(i)).dy,
+          greaterThan(t.getTopLeft(choice(i - 1)).dy),
+        );
+    }
+    expect(find.text('保存记录'), findsNothing);
+    t.view.physicalSize = const Size(490, 890);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.textContaining('厚度复核'), findsWidgets);
+    await pressNav(t, header);
+    expect(choice(1), findsNothing);
+    expect(store.dataVersion, version);
+    expect(w().route(sample.id).events, isEmpty);
+    expect(store.drafts, isEmpty);
+  });
   testWidgets('Windows 先选再记录，草稿不被切换覆盖，快捷完成只采用一套配方', (t) async {
     LabPlatform.debugOverride = LabPlatform.windows;
     t.view.devicePixelRatio = 1;
@@ -393,23 +471,36 @@ void main() {
     await t.pumpAndSettle();
     Future<void> choose(FlowTask task, int i) =>
         pressNav(t, find.byKey(ValueKey(('recipe-choice', task.id, i))));
+    await pressNav(t, find.byKey(ValueKey(('recipe-toggle', tasks.last.id))));
     await choose(tasks.last, 1);
     await pressNav(t, find.byKey(ValueKey(('finish-task', tasks.last.id))));
     expect(route().doneCount, 1);
     final quick = route().current[tasks.last.id]!;
     expect(quick.link.recipe!.name, '配方乙');
     expect(quick.step.fields, {'设备': '设备乙', '时间 (s)': '40'});
+    await choose(tasks.last, 0);
+    expect(route().current[tasks.last.id]!.link.recipe!.name, '配方乙');
+    await pressNav(t, find.text('1.2 · 复涂'));
+    expect(
+      find.byKey(ValueKey(('recipe-choice', tasks.last.id, 0))),
+      findsNothing,
+    );
     expect(route().next!.id, tasks.first.id);
     await pressNav(t, find.byKey(ValueKey(('record-task', tasks.first.id))));
     final speed = find.byKey(const ValueKey('flow-preset:主转速 (rpm)'));
     final time = find.byKey(const ValueKey('flow-preset:时间 (s)'));
     expect(speed, findsOneWidget);
+    await pressNav(t, find.byKey(ValueKey(('recipe-toggle', tasks.first.id))));
     await choose(tasks.first, 1);
     expect(speed, findsNothing);
     expect(time, findsOneWidget);
     await t.ensureVisible(time);
     await t.enterText(time, '47');
     await t.pumpAndSettle();
+    final toggle = find.byKey(ValueKey(('recipe-toggle', tasks.first.id)));
+    await pressNav(t, toggle);
+    await pressNav(t, toggle);
+    expect(find.text('47'), findsOneWidget);
     await choose(tasks.first, 0);
     expect(find.textContaining('这一步有未保存的草稿'), findsOneWidget);
     expect(route().next!.recipeName, '配方乙');

@@ -3,51 +3,203 @@ import 'package:flutter/material.dart';
 import 'flow.dart';
 import 'flow_catalog.dart';
 import 'flow_library_page.dart';
+import 'lab_platform.dart';
 import 'model.dart';
 
 class RecipeChoices extends StatelessWidget {
-  const RecipeChoices(this.task, this.onSelect, {this.menu, super.key});
+  const RecipeChoices(
+    this.task,
+    this.onSelect, {
+    this.menu,
+    this.compact = false,
+    super.key,
+  });
   final FlowTask task;
   final ValueChanged<FlowTask> onSelect;
   final Widget Function(int)? menu;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => Wrap(
-    spacing: 8,
-    runSpacing: 4,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: [
-      Text(
-        task.recipes.length > 1 ? '本步配方 · 单选' : '本步配方',
-        style: Theme.of(context).textTheme.labelMedium,
-      ),
-      for (final (i, choice) in task.recipes.indexed)
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: ChoiceChip(
-                key: ValueKey(('recipe-choice', task.id, i)),
-                label: Text(
-                  task.recipes.where((r) => r.label == choice.label).length > 1
-                      ? '${i + 1} · ${choice.label}'
-                      : choice.label,
-                  overflow: TextOverflow.ellipsis,
+  Widget build(BuildContext context) {
+    if (LabPlatform.current.desktop) {
+      // AlertDialog queries intrinsic dimensions, which LayoutBuilder cannot provide.
+      if (compact) return _rows(context, compact: true);
+      return LayoutBuilder(
+        builder: (context, constraints) =>
+            _rows(context, compact: constraints.maxWidth < 650),
+      );
+    }
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          task.recipes.length > 1 ? '本步配方 · 单选' : '本步配方',
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+        for (final (i, choice) in task.recipes.indexed)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: ChoiceChip(
+                  key: ValueKey(('recipe-choice', task.id, i)),
+                  label: Text(
+                    task.recipes.where((r) => r.label == choice.label).length >
+                            1
+                        ? '${i + 1} · ${choice.label}'
+                        : choice.label,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  tooltip: choice.description.isEmpty
+                      ? choice.label
+                      : choice.description,
+                  selected: i == task.recipeIndex,
+                  onSelected: (selected) {
+                    if (selected) onSelect(task.selectRecipe(i));
+                  },
                 ),
-                tooltip: choice.description.isEmpty
-                    ? choice.label
-                    : choice.description,
-                selected: i == task.recipeIndex,
-                onSelected: (selected) {
-                  if (selected) onSelect(task.selectRecipe(i));
-                },
               ),
+              if (menu != null) menu!(i),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _rows(BuildContext context, {required bool compact}) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final notes = task.recipes.any((r) => r.note.isNotEmpty);
+    Widget columns(Widget name, Widget equipment, Widget params, Widget note) =>
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: 5, child: name),
+            const SizedBox(width: 16),
+            Expanded(flex: 4, child: equipment),
+            const SizedBox(width: 16),
+            Expanded(flex: 7, child: params),
+            if (notes) ...[
+              const SizedBox(width: 16),
+              Expanded(flex: 5, child: note),
+            ],
+          ],
+        );
+    Widget row(int i, TaskRecipe r) {
+      final selected = i == task.recipeIndex;
+      final title = Text(
+        r.label,
+        style: theme.textTheme.titleSmall?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: selected ? colors.primary : colors.onSurface,
+        ),
+      );
+      final params = Wrap(
+        spacing: 15,
+        runSpacing: 4,
+        children: [
+          for (final p in r.params)
+            Text(
+              '${p.name}  ${p.value.isEmpty ? "—" : p.value}${p.unit.isEmpty ? "" : " ${p.unit}"}',
             ),
-            if (menu != null) menu!(i),
+          if (r.params.isEmpty) const Text('未设置参数'),
+        ],
+      );
+      return Material(
+        color: selected
+            ? colors.primary.withValues(alpha: .075)
+            : colors.surface,
+        child: Semantics(
+          selected: selected,
+          inMutuallyExclusiveGroup: true,
+          child: InkWell(
+            key: ValueKey(('recipe-choice', task.id, i)),
+            onTap: () {
+              if (!selected) onSelect(task.selectRecipe(i));
+            },
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 44,
+                  child: Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    size: 19,
+                    color: selected ? colors.primary : colors.outline,
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: compact
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 4,
+                            children: [
+                              title,
+                              if (r.equipment.isNotEmpty)
+                                Text('设备 · ${r.equipment}'),
+                              params,
+                              if (r.note.isNotEmpty) Text('备注 · ${r.note}'),
+                            ],
+                          )
+                        : columns(
+                            title,
+                            Text(r.equipment.isEmpty ? '—' : r.equipment),
+                            params,
+                            Text(r.note.isEmpty ? '—' : r.note),
+                          ),
+                  ),
+                ),
+                if (menu != null)
+                  SizedBox(width: 48, child: menu!(i))
+                else
+                  const SizedBox(width: 12),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: DefaultTextStyle.merge(
+        style: theme.textTheme.bodyMedium,
+        child: Column(
+          children: [
+            if (!compact)
+              Padding(
+                padding: EdgeInsets.fromLTRB(44, 9, menu == null ? 12 : 48, 9),
+                child: DefaultTextStyle.merge(
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                  child: columns(
+                    const Text('配方名称'),
+                    const Text('设备'),
+                    const Text('工艺参数'),
+                    const Text('备注'),
+                  ),
+                ),
+              ),
+            for (final (i, recipe) in task.recipes.indexed) ...[
+              if (i > 0 || !compact) const Divider(height: 1),
+              row(i, recipe),
+            ],
           ],
         ),
-    ],
-  );
+      ),
+    );
+  }
 }
 
 Future<FlowPlan?> editFlowPlan(
@@ -651,8 +803,12 @@ class _FlowEditorState extends State<_FlowEditor> {
                             t.original!,
                             (task) => _update(() => t.original = task),
                           ),
-                        if (t.original?.summary.isNotEmpty == true)
-                          Text(t.original!.summary),
+                        if (t.original?.summary.isNotEmpty == true &&
+                            (!LabPlatform.current.desktop ||
+                                t.original!.recipes.length <= 1))
+                          Text(t.original!.summary)
+                        else if (t.original?.note.isNotEmpty == true)
+                          Text(t.original!.note),
                         Wrap(
                           children: [
                             TextButton.icon(

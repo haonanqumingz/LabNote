@@ -254,6 +254,7 @@ class _FlowDetailState extends State<FlowDetail> {
 
   String query = '';
   final expanded = <String, bool>{};
+  final _expandedRecipes = <String, GlobalKey>{};
   final scrolling = ScrollController();
   final _insertedRow = GlobalKey();
   String? _insertedTaskId;
@@ -518,7 +519,7 @@ class _FlowDetailState extends State<FlowDetail> {
     final recipe = TaskRecipe.fromItem(item, source: items.firstOrNull?.id);
     var before = false;
     final completed = w.route(id).current.containsKey(task.id);
-    await showProjectForm(
+    final added = await showProjectForm(
       context,
       title: '为「${task.name}」添加配方',
       submit: '添加到本步',
@@ -546,6 +547,9 @@ class _FlowDetailState extends State<FlowDetail> {
       ],
       save: () => _setRecipe(w, task.insertRecipe(recipe, before: before)),
     );
+    if (added && mounted && LabPlatform.current.desktop) {
+      _showRecipes(task.id);
+    }
   }
 
   Widget _recipeMenu(FlowWorkspace w, FlowTask task, int index) {
@@ -626,6 +630,9 @@ class _FlowDetailState extends State<FlowDetail> {
     if (!mounted || !removed) return;
     setState(() {
       if (tasks.any((t) => t.id == _inline)) _inline = null;
+      for (final t in tasks) {
+        _expandedRecipes.remove(t.id);
+      }
       if (tasks.any((t) => t.id == _insertedTaskId)) _insertedTaskId = null;
       if (task == null || stage.tasks.length == 1) expanded.remove(stage.id);
     });
@@ -965,8 +972,13 @@ class _FlowDetailState extends State<FlowDetail> {
             onChanged: (v) => note = v.trim(),
           ),
         if (draft.recipes.length > 1)
-          RecipeChoices(draft, (task) => change(() => draft = task)),
-        if (draft.hasRecipe)
+          RecipeChoices(
+            draft,
+            (task) => change(() => draft = task),
+            compact: true,
+          ),
+        if (draft.hasRecipe &&
+            (!LabPlatform.current.desktop || draft.recipes.length == 1))
           Text(
             [
               if (draft.recipeName.isNotEmpty) 'Recipe · ${draft.recipeName}',
@@ -1314,9 +1326,29 @@ class _FlowDetailState extends State<FlowDetail> {
   Future<bool> _correct(FlowEvent e) =>
       editStep(context, store, target: e.record, step: e.step, sampleId: id);
 
-  Widget _stepTile({
+  void _showRecipes(String taskId) {
+    final key = _expandedRecipes[taskId] ?? GlobalKey();
+    setState(() => _expandedRecipes[taskId] = key);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final row = key.currentContext;
+      if (!mounted || row == null || !scrolling.hasClients) return;
+      // Reveal rows below the fold. Keep the Step heading in view for long lists.
+      final fits = row.size!.height <= scrolling.position.viewportDimension;
+      Scrollable.ensureVisible(
+        row,
+        duration: const Duration(milliseconds: 180),
+        alignmentPolicy: fits
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+            : ScrollPositionAlignmentPolicy.explicit,
+      );
+    });
+  }
+
+  Widget _stepTile(
+    FlowWorkspace w, {
     Key? key,
     Widget? leading,
+    FlowTask? recipeTask,
     required Widget title,
     required Widget subtitle,
     required Widget trailing,
@@ -1325,7 +1357,46 @@ class _FlowDetailState extends State<FlowDetail> {
   }) {
     // Leave the whole line available to measurements on a phone.
     final narrow = inPlan && MediaQuery.sizeOf(context).width < 550;
-    return ListTile(
+    if (recipeTask != null &&
+        recipeTask.hasRecipe &&
+        LabPlatform.current.desktop) {
+      final open = _expandedRecipes.containsKey(recipeTask.id);
+      title = Wrap(
+        spacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          title,
+          Semantics(
+            expanded: open,
+            child: Row(
+              key: ValueKey(('recipe-toggle', recipeTask.id)),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${recipeTask.recipes.length} 套配方',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                Icon(
+                  open ? Icons.expand_less : Icons.expand_more,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+      onTap = () {
+        if (open) {
+          setState(() => _expandedRecipes.remove(recipeTask.id));
+        } else {
+          _showRecipes(recipeTask.id);
+        }
+      };
+    }
+    final tile = ListTile(
       key: key,
       minVerticalPadding: 10,
       contentPadding: inPlan
@@ -1344,6 +1415,7 @@ class _FlowDetailState extends State<FlowDetail> {
       trailing: narrow ? null : trailing,
       onTap: onTap,
     );
+    return recipeTask == null ? tile : _withRecipes(w, recipeTask, tile);
   }
 
   Widget _row(
@@ -1361,8 +1433,14 @@ class _FlowDetailState extends State<FlowDetail> {
     final task = number.isEmpty
         ? null
         : r.plan?.tasks.where((t) => t.id == e.link.task).firstOrNull;
+    final expandable =
+        LabPlatform.current.desktop &&
+        planMenu != null &&
+        task?.hasRecipe == true;
     return _stepTile(
+      w,
       inPlan: planMenu != null,
+      recipeTask: expandable ? task : null,
       key: planMenu != null && task?.id == _insertedTaskId && task != null
           ? _insertedRow
           : null,
@@ -1397,7 +1475,7 @@ class _FlowDetailState extends State<FlowDetail> {
         ),
       ),
       subtitle: InkWell(
-        onTap: e.isProcess ? () => _correct(e) : null,
+        onTap: e.isProcess && !expandable ? () => _correct(e) : null,
         child: Text(
           [
             if (task != null && task.name != s.title) '方案 · ${task.name}',
@@ -1416,6 +1494,12 @@ class _FlowDetailState extends State<FlowDetail> {
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (expandable)
+                  TextButton(
+                    key: ValueKey(('step-record', e.link.task)),
+                    onPressed: () => _open(w, e),
+                    child: const Text('查看记录'),
+                  ),
                 if (!timeline)
                   IconButton(
                     tooltip: '修改记录：${s.title}',
@@ -1481,6 +1565,32 @@ class _FlowDetailState extends State<FlowDetail> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _withRecipes(FlowWorkspace w, FlowTask task, Widget step) {
+    final key = _expandedRecipes[task.id];
+    if (key == null || !task.hasRecipe || !LabPlatform.current.desktop)
+      return step;
+    return Column(
+      key: key,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        step,
+        if (w.route(id).current.containsKey(task.id))
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Text('计划配方 · 修改选择不会改写已完成的记录'),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          child: RecipeChoices(
+            task,
+            (updated) => _guard(() => _setRecipe(w, updated)),
+            menu: (i) => _recipeMenu(w, task, i),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1571,7 +1681,9 @@ class _FlowDetailState extends State<FlowDetail> {
                 )
               else
                 _stepTile(
+                  w,
                   key: t.id == _insertedTaskId ? _insertedRow : null,
+                  recipeTask: t,
                   title: Text(
                     '$index.' + (i + 1).toString() + '　' + t.name,
                     style: TextStyle(
@@ -1585,15 +1697,17 @@ class _FlowDetailState extends State<FlowDetail> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (t.hasRecipe && LabPlatform.current.desktop) ...[
-                        RecipeChoices(
-                          t,
-                          (task) => _guard(() => _setRecipe(w, task)),
-                          menu: (i) => _recipeMenu(w, t, i),
-                        ),
-                        if (t.details.isNotEmpty)
+                        if (t.hint.isNotEmpty || t.note.isNotEmpty)
                           Text(
-                            t.details,
-                            maxLines: 3,
+                            [
+                              t.hint,
+                              t.note,
+                            ].where((s) => s.isNotEmpty).join(' · '),
+                          ),
+                        if (!_expandedRecipes.containsKey(t.id))
+                          Text(
+                            '已选 · ${t.recipe!.label}',
+                            maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                       ] else if (t.summary.isNotEmpty)
@@ -1787,9 +1901,13 @@ class _FlowDetailState extends State<FlowDetail> {
           ),
         ),
       if (plan != null && tab == 0 && r.status == '进行中' && r.next != null)
-        const Padding(
-          padding: EdgeInsets.only(bottom: 12),
-          child: Text('点步骤记录，点铅笔修改实测。点右侧三点菜单可调整本片计划、前后插入工艺。'),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(
+            LabPlatform.current.desktop && plan.tasks.any((t) => t.hasRecipe)
+                ? '点步骤展开配方，选好后点「记录」或「完成」。点右侧三点菜单可调整本片计划。'
+                : '点步骤记录，点铅笔修改实测。点右侧三点菜单可调整本片计划、前后插入工艺。',
+          ),
         ),
       if (plan != null)
         for (final (i, stage) in plan.stages.indexed) _stage(w, stage, i + 1),
