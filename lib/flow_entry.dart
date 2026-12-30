@@ -9,6 +9,7 @@ import 'model.dart';
 import 'flow.dart';
 import 'flow_suggestions.dart';
 import 'photo_time.dart';
+import 'project_form.dart' show revealFieldError;
 import 'windows_file_drop.dart';
 
 Widget inlineFlowEntry(
@@ -180,6 +181,9 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
   static final _manualDay = Expando<DateTime>();
   final _photoTimes = <String, DateTime>{};
   final _paramRows = <int>[0];
+  final _rowKeys = <int, GlobalKey>{};
+  final _titleKey = GlobalKey();
+  bool _showParamIssues = false, _checkTitle = false;
   int _nextRow = 1;
   final _fields = <String, TextEditingController>{};
   final _focus = <String, FocusNode>{};
@@ -553,14 +557,13 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
     }
   }
 
-  List<FlowParam> _exploreParams() => [
+  List<FlowParam> get _exploreParams => [
     for (final i in _paramRows)
-      if (['name', 'value', 'unit'].any((k) => _value('temp-$i-$k').isNotEmpty))
-        FlowParam(
-          _value('temp-$i-name'),
-          _value('temp-$i-value'),
-          _value('temp-$i-unit'),
-        ),
+      FlowParam(
+        _value('temp-$i-name'),
+        _value('temp-$i-value'),
+        _value('temp-$i-unit'),
+      ),
   ];
 
   Future<void> _save({bool asNote = false, bool pending = false}) async {
@@ -569,6 +572,22 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
       return;
     }
     FocusScope.of(context).unfocus();
+    final rows = widget.explore == null ? const <FlowParam>[] : _exploreParams;
+    if (widget.explore != null) {
+      final issues = FlowParam.nameErrors(rows, ignoreBlank: true);
+      final missingTitle = !asNote && _value('title').isEmpty;
+      if (missingTitle || issues.isNotEmpty) {
+        setState(() {
+          _showParamIssues = true;
+          _checkTitle = !asNote;
+          _error = null;
+        });
+        revealFieldError(
+          missingTitle ? _titleKey : _rowKeys[_paramRows[issues.keys.first]]!,
+        );
+        return;
+      }
+    }
     setState(() => _busy = true);
     try {
       final note = widget.noteOnly || asNote;
@@ -581,7 +600,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
           : FlowTask(
               name: title,
               equipment: _value('equipment'),
-              params: _exploreParams(),
+              params: rows.where((p) => !p.isBlank).toList(),
               hint: pending ? actual : '',
               note: pending ? text : '',
             );
@@ -594,9 +613,6 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                   widget.preset[e.key.substring(7)] != e.value.text.trim()))
             e.key.substring(7): e.value.text.trim(),
       };
-      if (temporary != null && !note && title.isEmpty) {
-        throw const FormatException('请填写工艺名称。');
-      }
       if (pending) {
         if (_hasReading || _warning || _time != null || _files.isNotEmpty) {
           throw const FormatException('已有附件、读数、异常或实际时间，请完成并记录，或保留草稿后继续。');
@@ -713,9 +729,12 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
     int lines = 1,
     bool number = false,
     SuggestionKind? suggest,
+    String? issue,
   }) {
     final decoration = InputDecoration(
       labelText: label,
+      errorText: issue,
+      errorMaxLines: 8,
       hintText: hint,
       border: const OutlineInputBorder(),
       alignLabelWithHint: true,
@@ -925,6 +944,9 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
         ? null
         : lastDay;
     final photos = _files.where((file) => !isAudioFile(file)).toList();
+    final issues = _showParamIssues
+        ? FlowParam.nameErrors(_exploreParams, ignoreBlank: true)
+        : const <int, String>{};
     final error = _error ?? _draftError;
     return PopScope(
       canPop: !_busy && _draftError == null,
@@ -979,7 +1001,17 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                           const Text('随记只追加履历，不推进工艺进度。')
                         else ...[
                           if (widget.task.isEmpty || widget.repair)
-                            _input('title', '工艺名称', hint: '如匀胶、去胶清洗'),
+                            KeyedSubtree(
+                              key: _titleKey,
+                              child: _input(
+                                'title',
+                                '工艺名称',
+                                hint: '如匀胶、去胶清洗',
+                                issue: _checkTitle && _value('title').isEmpty
+                                    ? '请填写工艺名称'
+                                    : null,
+                              ),
+                            ),
                           if (widget.explore != null) ...[
                             _input(
                               'equipment',
@@ -987,9 +1019,10 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                               hint: '如匀胶机 #1',
                               suggest: SuggestionKind.equipment,
                             ),
-                            for (final i in _paramRows)
+                            for (final (position, i) in _paramRows.indexed)
                               Row(
-                                key: ValueKey(('temp', i)),
+                                key: _rowKeys.putIfAbsent(i, GlobalKey.new),
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 spacing: 6,
                                 children: [
                                   Expanded(
@@ -997,6 +1030,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                                     child: _input(
                                       'temp-$i-name',
                                       '参数名',
+                                      issue: issues[position],
                                       suggest: SuggestionKind.parameter,
                                     ),
                                   ),
@@ -1017,6 +1051,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                                     icon: const Icon(Icons.close),
                                     onPressed: () => _change(() {
                                       _paramRows.remove(i);
+                                      _rowKeys.remove(i);
                                       for (final k in [
                                         'name',
                                         'value',

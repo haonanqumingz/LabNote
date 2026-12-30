@@ -302,13 +302,19 @@ extension FlowLibrary on LabStore {
     }
   }
 
-  void _checkLibraryName(FlowKind kind, String name) {
+  String? libraryNameError(FlowKind kind, String name) {
     final trimmed = name.trim();
     if (_library.values.any(
       (i) => !i.deleted && i.kind == kind && i.name == trimmed,
     )) {
-      throw const FormatException('已有同名条目，请换一个名字。');
+      return '已有同名条目，请换一个名字。';
     }
+    return null;
+  }
+
+  void _checkLibraryName(FlowKind kind, String name) {
+    final issue = libraryNameError(kind, name);
+    if (issue != null) throw FormatException(issue);
   }
 
   FlowItem libraryCopySeed(FlowItem source) {

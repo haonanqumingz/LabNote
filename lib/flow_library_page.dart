@@ -535,6 +535,18 @@ class _EditorState extends State<_Editor> {
   late final parts = [
     for (final id in base?.children ?? <String>[]) (key: UniqueKey(), id: id),
   ];
+  final _nameKey = GlobalKey();
+  bool _showIssues = false;
+  String? get _nameIssue {
+    if (name.trim().isEmpty) return '请填写${kind.description}名称';
+    if (widget.localOnly ||
+        !LabPlatform.current.desktop ||
+        name.trim() == widget.previous?.name)
+      return null;
+    return widget.store.libraryNameError(kind, name);
+  }
+
+  List<FlowParam> get _rows => [for (final p in params) p.value];
   String? error;
   bool changed = false;
   void _change(VoidCallback fn) => setState(() {
@@ -543,6 +555,18 @@ class _EditorState extends State<_Editor> {
     fn();
   });
   void _save() {
+    FocusScope.of(context).unfocus();
+    final rows = _rows;
+    final issues = FlowParam.nameErrors(rows, ignoreBlank: true);
+    final invalidName = _nameIssue != null;
+    if (invalidName || issues.isNotEmpty) {
+      setState(() {
+        _showIssues = true;
+        error = null;
+      });
+      revealFieldError(invalidName ? _nameKey : params[issues.keys.first].key);
+      return;
+    }
     try {
       final item = FlowItem(
         id: widget.previous?.id,
@@ -554,7 +578,7 @@ class _EditorState extends State<_Editor> {
         hint: base?.hint ?? '',
         category: category.trim(),
         equipment: equipment.trim(),
-        params: [for (final p in params) p.value],
+        params: rows.where((p) => !p.isBlank),
         children: parts.map((p) => p.id),
       );
       final saved = widget.localOnly
@@ -599,17 +623,19 @@ class _EditorState extends State<_Editor> {
     ValueChanged<String> update, {
     int lines = 1,
     SuggestionKind? suggest,
+    String? issue,
   }) {
     final decoration = InputDecoration(
       labelText: label,
+      errorText: issue,
+      errorMaxLines: 8,
       isDense: true,
       border: const OutlineInputBorder(),
     );
     void onChanged(String v) {
       changed = true;
       update(v);
-      if (LabPlatform.current.desktop && error != null)
-        setState(() => error = null);
+      if (_showIssues || error != null) setState(() => error = null);
     }
 
     if (LabPlatform.current.desktop && suggest != null) {
@@ -632,6 +658,9 @@ class _EditorState extends State<_Editor> {
   @override
   Widget build(BuildContext context) {
     final child = kind.child;
+    final issues = _showIssues
+        ? FlowParam.nameErrors(_rows, ignoreBlank: true)
+        : const <int, String>{};
     final message = error == null
         ? null
         : Text(
@@ -687,7 +716,15 @@ class _EditorState extends State<_Editor> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (widget.localOnly) const Text('只改当前方案，库内配方与已有记录保持原样。'),
-                    field('${kind.description}名称', name, (v) => name = v),
+                    KeyedSubtree(
+                      key: _nameKey,
+                      child: field(
+                        '${kind.description}名称',
+                        name,
+                        (v) => name = v,
+                        issue: _showIssues ? _nameIssue : null,
+                      ),
+                    ),
                     if (LabPlatform.current.desktop &&
                         !widget.localOnly &&
                         (kind == FlowKind.recipe || kind == FlowKind.flow))
@@ -733,9 +770,10 @@ class _EditorState extends State<_Editor> {
                       ),
                       if (!widget.localOnly)
                         field('工艺类别', category, (v) => category = v),
-                      for (final p in params)
+                      for (final (i, p) in params.indexed)
                         Row(
-                          key: ObjectKey(p),
+                          key: p.key,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           spacing: 6,
                           children: [
                             Expanded(
@@ -744,6 +782,7 @@ class _EditorState extends State<_Editor> {
                                 '参数名',
                                 p.name,
                                 (v) => p.name = v,
+                                issue: issues[i],
                                 suggest: SuggestionKind.parameter,
                               ),
                             ),
@@ -857,6 +896,7 @@ class _EditorState extends State<_Editor> {
 }
 
 class _Param {
+  final key = GlobalKey();
   String name, text, unit;
   _Param(FlowParam p) : name = p.name, text = p.value, unit = p.unit;
   FlowParam get value => FlowParam(name.trim(), text.trim(), unit.trim());

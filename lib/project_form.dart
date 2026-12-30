@@ -1,5 +1,12 @@
 import 'package:flutter/material.dart';
 
+void revealFieldError(GlobalKey key) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final field = key.currentContext;
+    if (field != null) Scrollable.ensureVisible(field, alignment: .25);
+  });
+}
+
 String projectError(Object e) => switch (e) {
   FormatException() => e.message,
   StateError() => e.message,

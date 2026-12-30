@@ -23,12 +23,37 @@ class FlowParam {
   factory FlowParam.fromJson(Map<String, dynamic> j) =>
       FlowParam(j['name'], j['value'], j['unit']);
 
-  static void validate(List<FlowParam> params) {
-    final labels = <String>{'实际参数', '异常', '设备'};
-    for (final p in params) {
-      if (p.name.trim().isEmpty || !labels.add(p.label.trim())) {
-        throw const FormatException('请填写不重复的参数名，设备、实际参数和异常为专用字段。');
+  bool get isBlank =>
+      name.trim().isEmpty && value.trim().isEmpty && unit.trim().isEmpty;
+
+  // Keep the original row numbers until the form has passed validation.
+  static Map<int, String> nameErrors(
+    List<FlowParam> rows, {
+    bool ignoreBlank = false,
+  }) {
+    final errors = <int, String>{};
+    final first = <String, int>{};
+    for (final (i, row) in rows.indexed) {
+      if (ignoreBlank && row.isBlank) continue;
+      final label = row.label.trim();
+      if (row.name.trim().isEmpty) {
+        errors[i] = '请补填参数名';
+      } else if (const {'实际参数', '异常', '设备'}.contains(label)) {
+        errors[i] = '「$label」是专用字段，请换个参数名';
+      } else if (first[label] case final index?) {
+        errors[i] = '与第 ${index + 1} 行重复，请换个参数名';
+      } else {
+        first[label] = i;
       }
+    }
+    return errors;
+  }
+
+  static void validate(List<FlowParam> params) {
+    final errors = nameErrors(params);
+    if (errors.isNotEmpty) {
+      final e = errors.entries.first;
+      throw FormatException('第 ${e.key + 1} 行${e.value}');
     }
   }
 }
