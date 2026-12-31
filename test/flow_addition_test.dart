@@ -7,6 +7,7 @@ import 'package:labnote/lab_platform.dart';
 import 'package:labnote/model.dart';
 import 'package:labnote/report.dart';
 import 'package:labnote/sample_lineage.dart';
+import 'navigation.dart';
 
 void main() {
   late LabStore store;
@@ -117,6 +118,110 @@ void main() {
     await w().supplement(child.id, first(child), extra('1', sample: child));
     expect(totals(child)['刻蚀时间 (s)'], '31');
   });
+  for (final platform in [LabPlatform.windows, LabPlatform.android]) {
+    testWidgets('${platform.label} 返工前后分别追加补做，主记录独立编辑，累计不跨轮', (t) async {
+      LabPlatform.debugOverride = platform;
+      t.view.physicalSize = platform.desktop
+          ? const Size(1280, 960)
+          : const Size(340, 760);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await add('15');
+      final original = first(a);
+      final oldAddition = r(a).events.last;
+      await w().rework(a.id, original, '图形不清');
+      await w().append(a.id, [extra('30')], task: task);
+      await add('5');
+      await add('2');
+      final additions = r(a).sheet.supplements[first(a).key]!;
+      await t.pumpWidget(
+        MaterialApp(
+          home: FlowDetail(store: store, project: '芯片', sampleId: a.id),
+        ),
+      );
+      await t.pumpAndSettle();
+      Finder row(FlowEvent e) => find.byKey(ValueKey(('supplement', e.key)));
+      final base = find.byKey(ValueKey(('record-task', task.id)));
+      final order = [
+        find.textContaining('异常 · 第 1 轮返工前'),
+        row(oldAddition),
+        base,
+        row(additions.first),
+        row(additions.last),
+        find.text('添加步骤'),
+      ];
+      for (var i = 1; i < order.length; i++) {
+        expect(
+          t.getTopLeft(order[i]).dy,
+          greaterThan(t.getTopLeft(order[i - 1]).dy),
+        );
+      }
+      expect(find.text('2 次'), findsOneWidget);
+      expect(find.textContaining('第 2 次补做'), findsOneWidget);
+      expect(find.textContaining('累计 37'), findsOneWidget);
+      expect(find.textContaining('累计 75'), findsOneWidget);
+      expect(r(a).doneCount, 1);
+      final field = find.byKey(const ValueKey('flow-preset:刻蚀时间 (s)'));
+      String value() => t
+          .widget<EditableText>(
+            find.descendant(of: field, matching: find.byType(EditableText)),
+          )
+          .controller
+          .text;
+      await pressNav(t, base);
+      expect(value(), '30');
+      await pressNav(t, row(additions.first));
+      expect(value(), '5');
+      await t.enterText(field, '6');
+      await t.pump(const Duration(milliseconds: 550));
+      await t.pumpAndSettle();
+      expect(totals(a)['刻蚀时间 (s)'], '38');
+      expect(first(a).step.fields['刻蚀时间 (s)'], '30');
+      expect(r(a).byKey[oldAddition.key]!.step.fields['刻蚀时间 (s)'], '15');
+      await pressNav(t, row(additions.last));
+      expect(value(), '2');
+      await pressNav(t, find.text('已复查，确认恢复正常'));
+      expect(find.text('已恢复'), findsOneWidget);
+      expect(find.text('待复查'), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+  }
+  testWidgets('返工前后续步骤的补做随对应历史折叠，撤销后回到该步下方', (t) async {
+    final stage = r(a).plan!.stages.single;
+    final later = FlowTask(name: '检查');
+    await w().insertTask(a.id, stage.id, 1, later);
+    LabStep check() =>
+        LabStep(title: later.name, kind: 'process', sampleIds: [a.id]);
+    await w().append(a.id, [check()], task: later);
+    final addition = check();
+    await w().supplement(a.id, r(a).current[later.id]!, addition);
+    final root = first(a);
+    await w().rework(a.id, root, '重新刻蚀');
+    expect(r(a).sheet.activeTaskFor(addition.id), isNull);
+    await t.pumpWidget(
+      MaterialApp(
+        home: FlowDetail(store: store, project: '芯片', sampleId: a.id),
+      ),
+    );
+    await t.pumpAndSettle();
+    final row = find.byKey(ValueKey(('supplement', addition.id)));
+    final fold = find.byKey(ValueKey(('fold-round', root.key)));
+    expect(row, findsNothing);
+    await pressNav(t, fold);
+    expect(row, findsOneWidget);
+    expect(find.textContaining('1.2　检查 · 第 1 次补做'), findsOneWidget);
+    await pressNav(t, fold);
+    expect(row, findsNothing);
+    await w().undo(a.id);
+    await t.pumpAndSettle();
+    expect(r(a).sheet.activeTaskFor(addition.id), later.id);
+    expect(row, findsOneWidget);
+    expect(
+      t.getTopLeft(row).dy,
+      greaterThan(t.getTopLeft(find.text('1.2　检查')).dy),
+    );
+  });
+
   testWidgets('Windows 步骤菜单打开补做并预览累计值', (t) async {
     t.view.physicalSize = const Size(1280, 960);
     t.view.devicePixelRatio = 1;
@@ -142,7 +247,8 @@ void main() {
     expect(find.text('累计 75'), findsOneWidget);
     await tap(find.text('保存补做'));
     expect(totals(a)['刻蚀时间 (s)'], '75');
-    expect(find.text('补做'), findsOneWidget);
-    expect(find.textContaining('2 次'), findsWidgets);
+    expect(find.textContaining('第 1 次补做'), findsOneWidget);
+    expect(find.textContaining('累计 75'), findsOneWidget);
+    expect(find.byKey(ValueKey(('attempts', task.id))), findsNothing);
   });
 }

@@ -373,7 +373,7 @@ void main() {
         expect(r().events.last.link.additive, isTrue);
         expect(w().route(b.id).events, hasLength(1));
         await open();
-        await tap('原工艺及累计值');
+        await tap('记录详情与附件');
         await pressNav(t, find.byTooltip('记录操作'));
         await tap('编辑本片备注');
         await t.enterText(find.byType(TextField).last, '修改入口');

@@ -48,8 +48,7 @@ FlowDetail? _continuation(LabStore store, String key, String raw) {
           w.data.archived ||
           event.step.inherited ||
           event.step.sampleIds.length != 1 ||
-          !r.current.containsKey(event.link.task) ||
-          r.sheet.attempts[event.link.task]?.last.key != event.key)
+          r.sheet.activeTaskFor(event.key) == null)
         return null;
     }
     if (addition) {

@@ -209,12 +209,14 @@ class _FlowDetailState extends State<FlowDetail> {
         !widget.resumeNote) {
       final r = FlowWorkspace(store, widget.project).route(id);
       final task = widget.resumeTask!;
-      final key = task.startsWith('actual:')
-          ? r.byKey[task.substring(7)]?.link.task
+      final actual = task.startsWith('actual:') ? task.substring(7) : null;
+      final key = actual != null
+          ? r.sheet.activeTaskFor(actual)
           : r.pendingTask(task)?.id;
       if (key != null && r.plan?.tasks.any((t) => t.id == key) == true) {
         expanded[r.plan!.stageOf(key).id] = true;
-        _inline = _insertedTaskId = key;
+        _insertedTaskId = key;
+        _inline = actual != null && r.byKey[actual]!.link.additive ? task : key;
         _scrollToTarget();
         return;
       }
@@ -723,9 +725,6 @@ class _FlowDetailState extends State<FlowDetail> {
   ]) {
     final r = w.route(id);
     final execution = r.current[task?.id];
-    final latest = task == null || execution == null
-        ? null
-        : r.sheet.attempts[task.id]?.last ?? execution;
     return PopupMenuButton<_PlanAction>(
       key: ValueKey(('sample-menu', task?.id ?? stage.id)),
       tooltip: '调整本片${task == null ? "模块" : "步骤"}：${task?.name ?? stage.name}',
@@ -738,7 +737,7 @@ class _FlowDetailState extends State<FlowDetail> {
           case _PlanAction.redo:
             await _redo(w, execution!);
           case _PlanAction.mark:
-            await _mark(w, task!, latest);
+            await _mark(w, task!, execution);
           case _PlanAction.capture:
             await _capture(w, eventKey: execution!.key);
           case _PlanAction.remove:
@@ -1424,7 +1423,14 @@ class _FlowDetailState extends State<FlowDetail> {
             context,
           ).showSnackBar(SnackBar(content: Text('已保存配方 · ${saved.name}')));
       case 'flag':
-        await _guard(() => latest.flag(id, current, !r.issue(e)));
+        final route = latest.route(id);
+        final parent = route.byKey[current.link.parent];
+        final task = parent == null ? null : route.taskById(parent.link.task);
+        if (current.link.additive && task != null && !route.issue(current)) {
+          await _guard(() => _mark(latest, task, current));
+        } else {
+          await _guard(() => latest.flag(id, current, !route.issue(current)));
+        }
       case 'redo':
         await _redo(latest, current);
       case 'compare':
@@ -1625,7 +1631,7 @@ class _FlowDetailState extends State<FlowDetail> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (start != null)
+          if (start != null) ...[
             _historyLine(
               w,
               start,
@@ -1633,6 +1639,8 @@ class _FlowDetailState extends State<FlowDetail> {
               '异常 · 第 $no 轮返工前${round.reason.isEmpty ? "" : " · ${round.reason}"}',
               failed: true,
             ),
+            ..._supplements(w, start, number(start)),
+          ],
           if (later.isNotEmpty)
             TextButton.icon(
               key: ValueKey(('fold-round', round.start)),
@@ -1644,7 +1652,7 @@ class _FlowDetailState extends State<FlowDetail> {
               ),
             ),
           if (open)
-            for (final e in later)
+            for (final e in later) ...[
               _historyLine(
                 w,
                 e,
@@ -1652,9 +1660,185 @@ class _FlowDetailState extends State<FlowDetail> {
                 '第 $no 轮返工前',
                 failed: r.issue(e) || e.link.extra['reportedIssue'] == true,
               ),
+              ..._supplements(w, e, number(e)),
+            ],
         ],
       ),
     );
+  }
+
+  Widget _confirmRecovery(FlowWorkspace w, String taskId) => TextButton.icon(
+    onPressed: () => _guard(() => w.confirmRecovery(id, taskId)),
+    icon: const Icon(Icons.verified_outlined),
+    label: const Text('已复查，确认恢复正常'),
+  );
+
+  Widget _recorded(FlowWorkspace w, FlowEvent e, {Widget? noteButton}) {
+    final s = e.step;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                e.link.additive ? '本次补做' : '实际记录',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              TextButton(
+                key: ValueKey((
+                  'step-record',
+                  e.link.additive ? e.key : e.link.task,
+                )),
+                onPressed: () => _open(w, e),
+                child: const Text('记录详情与附件'),
+              ),
+              ?noteButton,
+            ],
+          ),
+        ),
+        if (!w.data.archived &&
+            !s.inherited &&
+            s.sampleIds.length == 1 &&
+            s.instrument == null &&
+            s.reading == null)
+          inlineRecordedEntry(w, id, e)
+        else
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Text(
+              [
+                if (s.inherited) '分片前的记录只读',
+                if (s.sampleIds.length > 1) '共同记录，请在详情中核对影响范围后更正。',
+                _info(s, id, recipe: e.link.recipe),
+              ].join('\n'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // Keep every addition with the execution it supplemented, including those
+  // inside a collapsed earlier round. Never assign it a new plan number.
+  List<Widget> _supplements(FlowWorkspace w, FlowEvent base, String number) {
+    final r = w.route(id);
+    final rows = r.sheet.supplements[base.key];
+    if (rows == null) return const [];
+    final history = r.historical(base);
+    final task = base.link.task;
+    final colors = Theme.of(context).colorScheme;
+    final total = r
+        .summaryFor(base)
+        .totals
+        .entries
+        .map((f) => '${f.key} 累计 ${f.value}')
+        .join(' · ');
+    final result = <Widget>[];
+    for (final (i, e) in rows.indexed) {
+      final key = 'actual:${e.key}';
+      final open = !history && _inline == key;
+      final last = e == rows.last;
+      final confirm = !history && last && r.sheet.canConfirm(task);
+      final recovered = !history && last && r.sheet.recovered(task);
+      final failed = r.issue(e);
+      final color = failed
+          ? colors.error
+          : history
+          ? colors.onSurfaceVariant
+          : colors.primary;
+      result.add(
+        Container(
+          key: ValueKey(('supplement-entry', e.key)),
+          margin: const EdgeInsets.only(left: 22, right: 8, bottom: 3),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(color: color.withValues(alpha: .42), width: 2),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                key: ValueKey(('supplement', e.key)),
+                tileColor: color.withValues(alpha: .045),
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                minLeadingWidth: 18,
+                horizontalTitleGap: 8,
+                leading: Icon(
+                  failed
+                      ? Icons.cancel
+                      : history
+                      ? Icons.history
+                      : Icons.check_circle,
+                  size: 18,
+                  color: color,
+                ),
+                title: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '$number　${e.step.title} · 第 ${i + 1} 次补做',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: color,
+                      ),
+                    ),
+                    Text(
+                      _when(e.step.time).substring(5),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (failed)
+                      Text('异常', style: TextStyle(color: colors.error)),
+                    if (confirm)
+                      const Text(
+                        '待复查',
+                        style: TextStyle(color: Color(0xff96600b)),
+                      ),
+                    if (recovered)
+                      Text('已恢复', style: TextStyle(color: colors.primary)),
+                    if (e.step.inherited) Text(e.record.splitLabel(e.step)),
+                  ],
+                ),
+                subtitle: Text(
+                  [
+                    if (failed && e.link.extra['issueReason'] is String)
+                      e.link.extra['issueReason'] as String,
+                    _info(e.step, id),
+                    if (last) total,
+                  ].where((s) => s.isNotEmpty).join(' · '),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Icon(
+                  history
+                      ? Icons.chevron_right
+                      : open
+                      ? Icons.expand_less
+                      : Icons.expand_more,
+                  size: 18,
+                ),
+                onTap: () {
+                  if (history) {
+                    _open(w, e);
+                  } else {
+                    setState(() => _inline = open ? null : key);
+                  }
+                },
+              ),
+              if (open && confirm && !w.data.archived)
+                _confirmRecovery(w, task),
+              if (open) _recorded(w, e),
+            ],
+          ),
+        ),
+      );
+    }
+    return result;
   }
 
   Widget _taskRow(
@@ -1669,13 +1853,17 @@ class _FlowDetailState extends State<FlowDetail> {
         colors = Theme.of(context).colorScheme;
     final key = task.id;
     final current = r.current[key];
-    final attempts = sheet.attempts[key] ?? const <FlowEvent>[];
-    final latest = current == null ? null : attempts.lastOrNull ?? current;
+    final attempts =
+        sheet.attempts[key]?.where((e) => !e.link.additive).toList() ??
+        const <FlowEvent>[];
+    final hasSupplements =
+        current != null && sheet.supplements.containsKey(current.key);
     final skipped = r.state.skipped[key];
     final failed =
         sheet.pendingReason(key).isNotEmpty ||
-        (latest != null && r.issue(latest));
-    final recovered = sheet.recovered(key);
+        (current != null && r.issue(current));
+    final recovered = !hasSupplements && sheet.recovered(key);
+    final confirm = !hasSupplements && sheet.canConfirm(key);
     final next = r.next?.id == key && r.status == '进行中';
     final lastRound = r.rounds
         .where((round) => round.keys.any((k) => r.state.links[k]?.task == key))
@@ -1696,20 +1884,20 @@ class _FlowDetailState extends State<FlowDetail> {
     final canWrite = !w.data.archived && skipped == null;
     final color = failed
         ? colors.error
-        : skipped != null || latest == null
+        : skipped != null || current == null
         ? colors.outline
         : const Color(0xff007965);
     final icon = failed
         ? Icons.cancel
         : skipped != null
         ? Icons.skip_next_outlined
-        : latest == null
+        : current == null
         ? Icons.radio_button_unchecked
         : Icons.check_circle;
     final reasons = [
       sheet.pendingReason(key),
-      for (final e in attempts.where(r.issue))
-        if (e.link.extra['issueReason'] case final String reason) reason,
+      if (current != null && r.issue(current))
+        if (current.link.extra['issueReason'] case final String reason) reason,
     ].where((s) => s.isNotEmpty).toSet();
     void toggle() => setState(() {
       _inline = open ? null : key;
@@ -1757,7 +1945,7 @@ class _FlowDetailState extends State<FlowDetail> {
                               ? '异常'
                               : skipped != null
                               ? '已跳过'
-                              : latest == null
+                              : current == null
                               ? '待做'
                               : recovered
                               ? '已恢复'
@@ -1783,31 +1971,29 @@ class _FlowDetailState extends State<FlowDetail> {
                                       : (isRoot ? '返工' : '已重做'),
                                 ),
                               if (recovered) tag('已恢复'),
-                              if (sheet.canConfirm(key))
+                              if (confirm)
                                 tag('待复查', tint: const Color(0xff96600b)),
                               if (retained != null)
                                 tag(
                                   '${anchor?.step.title ?? "上一步"}返工前完成',
                                   tint: const Color(0xff96600b),
                                 ),
-                              if (latest != null && latest.link.additive)
-                                tag('补做'),
                               if (skipped != null)
                                 Text(
                                   skipped.isEmpty ? '已跳过' : '已跳过 · $skipped',
                                 ),
                               if (next) tag('下一步'),
                               if (notes.isNotEmpty) tag('${notes.length} 条随记'),
-                              if (latest != null)
+                              if (current != null)
                                 if (r.fileCounts[(
-                                      latest.record.id,
-                                      latest.step.id,
+                                      current.record.id,
+                                      current.step.id,
                                     )]
                                     case final int count)
                                   tag('关联 $count 个文件'),
-                              if (latest != null)
+                              if (current != null)
                                 Text(
-                                  _when(latest.step.time).substring(5),
+                                  _when(current.step.time).substring(5),
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               if (current != null && current.step.inherited)
@@ -1852,15 +2038,10 @@ class _FlowDetailState extends State<FlowDetail> {
                 style: TextStyle(color: colors.error),
               ),
             ),
-          if (canWrite && sheet.canConfirm(key))
-            TextButton.icon(
-              onPressed: () => _guard(() => w.confirmRecovery(id, key)),
-              icon: const Icon(Icons.verified_outlined),
-              label: const Text('已复查，确认恢复正常'),
-            ),
+          if (canWrite && confirm) _confirmRecovery(w, key),
           if (skipped != null && !w.data.archived)
             Align(alignment: Alignment.centerLeft, child: addNote()),
-          if (latest == null && skipped == null) ...[
+          if (current == null && skipped == null) ...[
             if (canWrite)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1918,66 +2099,25 @@ class _FlowDetailState extends State<FlowDetail> {
                 padding: const EdgeInsets.all(14),
                 child: Text(task.summary),
               ),
-          ] else if (latest != null) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    latest.link.additive
-                        ? '本次补做 · ${r.summaryFor(current!).label}'
-                        : '实际记录',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  TextButton(
-                    key: ValueKey(('step-record', key)),
-                    onPressed: () => _open(w, latest),
-                    child: const Text('记录详情与附件'),
-                  ),
-                  if (!w.data.archived) addNote(),
-                  if (latest != current && current != null)
-                    TextButton(
-                      onPressed: () => _open(w, current),
-                      child: const Text('原工艺及累计值'),
-                    ),
-                ],
-              ),
+          ] else if (current != null)
+            _recorded(
+              w,
+              current,
+              noteButton: w.data.archived ? null : addNote(),
             ),
-            if (canWrite &&
-                !latest.step.inherited &&
-                latest.step.sampleIds.length == 1 &&
-                latest.step.instrument == null &&
-                latest.step.reading == null)
-              inlineRecordedEntry(w, id, latest)
-            else
-              Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  [
-                    if (latest.step.inherited) '分片前的记录只读',
-                    if (latest.step.sampleIds.length > 1)
-                      '共同记录，请在详情中核对影响范围后更正。',
-                    _info(latest.step, id, recipe: latest.link.recipe),
-                  ].join('\n'),
-                ),
-              ),
-          ],
           for (final note in notes.reversed) _row(w, note),
         ],
+        if (current != null) ..._supplements(w, current, number),
         if (historyOpen && attempts.length > 1)
           for (final (i, e) in attempts.indexed.toList().reversed)
-            if (e != latest || !open)
+            if (e != current || !open)
               _historyLine(
                 w,
                 e,
                 number,
                 '第 ${i + 1} 次 · ${r.historical(e)
                     ? "返工前"
-                    : e.link.additive
-                    ? "补做"
-                    : e == latest
+                    : e == current
                     ? "当前"
                     : "原工艺"}',
                 failed: r.issue(e) || e.link.extra['reportedIssue'] == true,

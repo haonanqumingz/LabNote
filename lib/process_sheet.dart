@@ -42,16 +42,31 @@ class ProcessSheet {
     return result;
   }();
 
-  late final Map<String, List<FlowEvent>> attempts = () {
-    final result = <String, List<FlowEvent>>{};
+  late final Map<String, List<FlowEvent>> supplements = () {
     final children = <String, List<FlowEvent>>{};
     for (final e in route.events) {
       if (e.link.additive) (children[e.link.parent] ??= []).add(e);
     }
+    return children;
+  }();
+
+  // A correction draft must target the exact execution, not the most recent
+  // addition to a step, and may never reopen a historical round for editing.
+  String? activeTaskFor(String eventKey) {
+    final event = route.byKey[eventKey];
+    if (event == null) return null;
+    final base = event.link.additive ? route.byKey[event.link.parent] : event;
+    if (base == null || route.current[base.link.task]?.key != base.key)
+      return null;
+    return base.link.task;
+  }
+
+  late final Map<String, List<FlowEvent>> attempts = () {
+    final result = <String, List<FlowEvent>>{};
     void add(FlowEvent e) {
       if (e.link.task.isEmpty || !e.isProcess || e.link.parent.isNotEmpty)
         return;
-      (result[e.link.task] ??= []).addAll([e, ...?children[e.key]]);
+      (result[e.link.task] ??= []).addAll([e, ...?supplements[e.key]]);
     }
 
     for (final round in route.rounds) {
