@@ -2,19 +2,19 @@
 
 在实验室用 Android 手机记录工艺、拍照和录音，回到办公室用 Windows 电脑整理原始数据、比较样品、导出报告。两端都能离线使用，回到同一局域网后再同步，无需注册账号或搭建常驻服务器。
 
-[在线使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Manual.html) · [更新说明与文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v2.3.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
+[在线使用手册](docs/manual.md) · [下载离线图文手册](https://github.com/haonanqumingz/LabNote/releases/download/v2.4.0/LabNote-2.4.0-Manual.html) · [更新说明与文件校验值](https://github.com/haonanqumingz/LabNote/releases/tag/v2.4.0) · [全部版本](https://github.com/haonanqumingz/LabNote/releases)
 
 ## 下载安装
 
-**升级前请在手机和电脑上分别[备份并校验](#备份与换机)。** 两端都更新到 v2.3.0，确认原有项目、样品和附件齐全后再同步。删除和恢复操作也会同步。
+**升级前请在手机和电脑上分别[备份并校验](#备份与换机)。** 两端都更新到 v2.4.0，确认原有项目、样品和附件齐全后再同步。删除和恢复操作也会同步。
 
-| 平台 | v2.3.0 正式版 | 备用下载（第三方） | 安装方法 |
+| 平台 | v2.4.0 正式版 | 备用下载（第三方） | 安装方法 |
 | --- | --- | --- | --- |
-| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Android.apk) | [备用 APK](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |
-| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Windows-x64.zip) | [备用 ZIP](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.3.0/LabNote-2.3.0-Windows-x64.zip) | 退出旧版，完整解压到新目录，打开 `Windows` 文件夹中的 `LabNote.exe`。保留同目录的 DLL 和 `data` 文件夹。 |
+| Android 7.0 及以上 | [**下载 Android APK**](https://github.com/haonanqumingz/LabNote/releases/download/v2.4.0/LabNote-2.4.0-Android.apk) | [备用 APK](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.4.0/LabNote-2.4.0-Android.apk) | 在手机上打开 APK，已有旧版时选「更新」。如提示先卸载，请取消并保留旧版数据。 |
+| Windows x64 | [**下载 Windows 便携版 ZIP**](https://github.com/haonanqumingz/LabNote/releases/download/v2.4.0/LabNote-2.4.0-Windows-x64.zip) | [备用 ZIP](https://gh-proxy.com/https://github.com/haonanqumingz/LabNote/releases/download/v2.4.0/LabNote-2.4.0-Windows-x64.zip) | 退出旧版，完整解压到新目录，打开 `Windows` 文件夹中的 `LabNote.exe`。保留同目录的 DLL 和 `data` 文件夹。 |
 
 <details>
-<summary>手机扫码下载 Android v2.3.0</summary>
+<summary>手机扫码下载 Android v2.4.0</summary>
 
 | GitHub 直连 | 备用下载（gh-proxy.com） |
 | --- | --- |
@@ -24,21 +24,23 @@
 
 </details>
 
-从 v2.0.8 或更早版本升级时，首次启动会复制旧库并核对附件，请预留空间。旧版保留升级前的库，无法看到新记录，请避免两边交替录入。v2.2.0 试用版可沿用现有实验库。
+从 v2.0.8 或更早版本升级时，首次启动会复制旧库并核对附件，请预留空间。旧版保留升级前的库，无法看到新记录，请避免两边交替录入。v2.3.0 正式版和 v2.2.0、v2.3.x 试用版沿用现有 v9 实验库。
 
-如果 GitHub 下载缓慢，可选择上表的备用线路。浏览器下载后，请与[发布页的 SHA-256](https://github.com/haonanqumingz/LabNote/releases/tag/v2.3.0) 核对，一致后再安装。
+如果 GitHub 下载缓慢，可选择上表的备用线路。浏览器下载后，请与[发布页的 SHA-256](https://github.com/haonanqumingz/LabNote/releases/tag/v2.4.0) 核对，一致后再安装。
 
 HarmonyOS 暂时只提供[工程源码与验证说明](#鸿蒙开发与验证)，本次没有发布鸿蒙安装包。
 
-## v2.3.0 更新内容
+## v2.4.0 更新内容
 
-| 场景 | 操作 |
+| 常用操作 | 在哪里找到 |
 | --- | --- |
-| 规划流程 | 在「Flow 库」组合流程、模块、步骤和配方。可给单片插入步骤、调整计划。Windows 支持展开候选配方对比，也能把试出来的工艺回存到库。 |
-| 分片与同炉记录 | 点样品卡片「⋮ → 从当前进度分片」继承母片历史。一起处理多片时，填写共同备注，再展开「单片备注」记录各自的炉内位置或观察。 |
-| 执行与返工 | 「处理已做记录」和「调整计划」分组显示。可跳过计划步骤、补做并累计指定参数，或选择需要返工的步骤，保留原始记录。 |
-| 查找与追溯 | 按位置、状态筛选，按母片归组。从模板菜单打开「使用过的样品」，一起查看样品当前的关键结果。 |
-| 复盘与交接 | 对比计划和实际记录，按步骤对齐或自由滚动。Windows 支持导出 CSV、差异高亮 HTML、带照片的单片履历和离线项目交接包。 |
+| 继续记录 | 打开「项目」就能看到最近使用的样品卡片，手机可左右滑动。点「记录下一步」直接填写。 |
+| 看进度、找样品 | 项目内的样品列表可以按状态筛选，支持卡片和精简列表。跨项目查找时进入「样品库」，可按项目、位置筛选或按母片归组。 |
+| 调整流程 | 工艺单上添加和排序模块，展开模块后添加和排序步骤，进入步骤再选择配方。点步骤可直接修改参数、加备注或图片，未完成的输入自动保存在本机。 |
+| 返工与补做 | 打开步骤菜单「再做一次」。重做时可自选范围，原记录按轮次保留。补做时，每次操作排在所属记录后面，累计值按轮计算。 |
+| 复用模板 | 在「Flow 库」管理流程、模块、步骤和配方。原有项目方案仍可在项目右上角「⋮ → 已有项目方案」中查看、编辑和套用。 |
+| 找对比结论 | 电脑左侧、手机底部都能进入「样品对比」。以前的实验分组与新保存的结论统一列在「已保存的对比」。 |
+| Windows 快速搜索 | 浏览时按 Ctrl+K，查找项目、样品、流程、模块、步骤或配方。用上下键选择，回车打开。弹窗和编辑页中暂停快捷搜索。 |
 
 ## 检查更新与备用下载
 
@@ -50,9 +52,9 @@ Windows 点右上角「检查更新」，Android 点「我的」→「检查更�
 
 | 想做什么 | 操作方法 |
 | --- | --- |
-| 给整个项目改名 | 电脑点左侧项目名旁的「⋮」，手机在「项目」页长按项目名。选「编辑项目」可修改名称、研究目的和颜色。样品、方案、独立实验及分组会一起更新。 |
-| 暂时收起项目 | 选「归档项目」，项目会从日常列表和提醒中隐藏。需要继续时，展开首页「已归档项目」，点「⋮」→「取消归档」。 |
-| 修改样品编号 | 点样品卡片右上角「⋮」→「编辑样品」，也可点详情页编号旁的铅笔。可修改材料、批次、母片和备注，用曾用编号仍能找到这片样品。 |
+| 给整个项目改名 | 进入「项目」页，点项目名旁的「⋮」，手机也可长按项目名。选「编辑项目」可修改名称、研究目的和颜色。样品、方案、独立实验及已保存的对比会一起更新。 |
+| 暂时收起项目 | 选「归档项目」，项目会从日常列表和提醒中隐藏。需要继续时，展开「项目」页的「已归档项目」，点「⋮」→「取消归档」。 |
+| 修改样品编号 | 点样品卡片右上角「⋮」→「编辑样品」。可修改材料、批次、母片和备注，用曾用编号仍能找到这片样品。 |
 | 给新样品套用同一方案 | 选「复制样品方案」并输入新编号。新样品从零进度开始，原片的记录、附件和封面留在原片。 |
 | 把样品移到另一个项目 | 先保存涉及多片样品的草稿，再选「移动到其他项目」。工艺、进度、返工历史和附件随样品移动。共同做过的步骤在两个项目中各自保留，之后独立编辑。 |
 | 删除或找回项目、样品 | 选「删除项目」或「删除样品」，核对影响范围后移入回收站。电脑从「设置」、手机从「我的」打开「回收站」恢复。若两者都已删除，先恢复项目，再恢复样品。 |
@@ -69,20 +71,20 @@ Windows 点右上角「检查更新」，Android 点「我的」→「检查更�
 
 ## 界面预览
 
-| Windows 按母片归组 | Android 步骤菜单 |
+| Windows 项目总览 | Android 项目样品列表 |
 | :---: | :---: |
-| <img src="docs/screenshots/v230-windows.png" alt="按母片归组，显示位置、状态和关键结果" width="690"> | <img src="docs/screenshots/v230-phone-menu.png" alt="区分更正记录、补做、返工与调整计划" width="245"> |
+| <img src="docs/screenshots/v240-windows.png" alt="从最近使用的样品卡片继续记录，或打开项目" width="690"> | <img src="docs/screenshots/v240-phone.png" alt="按状态筛选样品，在卡片上查看工艺进度" width="245"> |
 
-[手机样品库](docs/screenshots/v230-phone.png) · [电脑步骤菜单](docs/screenshots/v230-windows-menu.png) · [编辑样品](docs/screenshots/v207-edit-sample.png) · [选择性返工](docs/screenshots/v207-rework.png) · [步骤文件关联](docs/screenshots/v207-files.png) · [快捷录音](docs/screenshots/v207-recording.png)
+[电脑工艺单与补做记录](docs/screenshots/v240-sheet.png) · [手机跨项目样品库](docs/screenshots/v240-catalog.png) · [手机样品对比](docs/screenshots/v240-compare.png) · [Windows 快速搜索](docs/screenshots/v240-search.png)
 
-预览来自界面测试，使用虚构项目和样品。部分操作示例沿用旧版截图。
+预览由 v2.4.0 界面测试生成，项目和样品均为示例。
 
 ## 记录一次实验
 
-1. 在首页点「新建项目」，填写项目名称。添加样品 `S01` 和 `S02`，可以先选工艺方案，也可以直接记录。
+1. 在「项目」页点「新建项目」，填写项目名称。添加样品 `S01` 和 `S02`，可以先选工艺方案，也可以直接记录。
 2. 两片一起清洗时，在 S01 打开这一步，在「适用样品」中同时选中 S02，填好实际参数后保存。单独检查 S01 时只选 S01。
 3. 在手机上点「录音」→「开始录音」→「停止并添加」，试听后点「保存记录」。只想记现象时可写「随记」，保留下一步的进度。
-4. 如果 S01 只需重做第 2 和第 4 步，点第 2 步的「从这步返工」，选择「自定义返工范围」并勾选第 4 步。第 3 步和 S02 的进度保持不变。
+4. 如果 S01 只需重做第 2 和第 4 步，打开第 2 步的「⋮ → 再做一次」，点「仅当前步骤」后再勾选第 4 步，点「确认再做」。第 3 步和 S02 的进度保持不变。
 5. 在样品详情点「导出工艺」，选择 CSV 或 HTML。可用 Excel 整理参数，也可以在浏览器中把 HTML 打印成 PDF。
 
 ## 配对与同步
@@ -96,7 +98,7 @@ Windows 点右上角「检查更新」，Android 点「我的」→「检查更�
 
 ## 仪器文件归档
 
-仪器电脑无需安装 LabNote。将原件带回办公室，打开样品的「工艺履历」，点具体步骤，再选「添加文件」「关联文件夹」，也可把多个文件或一个文件夹拖入窗口。核对样品、步骤和文件清单后再确认。
+仪器电脑无需安装 LabNote。将原件带回办公室，在工艺单展开已完成的步骤，点「记录详情与附件」，再选「添加文件」「关联文件夹」，也可把多个文件或一个文件夹拖入窗口。核对样品、步骤和文件清单后再确认。
 
 | 文件位置 | 选择 | 保存结果 |
 | --- | --- | --- |

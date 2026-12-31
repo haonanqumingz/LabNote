@@ -18,7 +18,7 @@ part 'project_management.dart';
 part 'relationships.dart';
 part 'instrument_data.dart';
 
-const labNoteVersion = '2.3.3';
+const labNoteVersion = '2.4.0';
 const notebookSchema = 9;
 
 // Keep additive JSON metadata on read/edit/write. Unknown data must never
