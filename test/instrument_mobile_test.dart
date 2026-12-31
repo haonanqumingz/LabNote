@@ -92,7 +92,7 @@ void main() {
       expect(store.drafts.length, 1);
       expect(store.current!.steps.length, 1);
       await _tap(tester, find.byTooltip('返回'));
-      await pressNav(tester, find.text('首页'));
+      await pressNav(tester, find.text('项目'));
       await _tap(tester, find.textContaining('条记录未保存'));
       await _tap(tester, find.text('仪器数据登记'));
       await _tap(tester, find.text('继续填写'));
@@ -149,7 +149,7 @@ void main() {
       expect(store.current!.steps, isEmpty);
       expect(store.current!.title, '已更新实验');
       await _back(tester);
-      await pressNav(tester, find.text('首页'));
+      await pressNav(tester, find.text('项目'));
       await _tap(tester, find.textContaining('条记录未保存'));
       await _tap(tester, find.text('仪器数据登记'));
       expect(find.text('草稿的原记录已变更'), findsOneWidget);

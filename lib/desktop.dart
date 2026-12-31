@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'quick_search.dart';
 
 import 'actions.dart';
@@ -9,8 +8,6 @@ import 'backup_page.dart';
 import 'desktop_sample_library.dart';
 import 'desktop_samples.dart';
 import 'notebook_home.dart';
-import 'flow.dart';
-import 'management_menu.dart';
 import 'flow_detail.dart';
 import 'flow_projects.dart';
 import 'help.dart';
@@ -27,7 +24,7 @@ import 'update_dialog.dart';
 
 enum _Page {
   home,
-  directory,
+  catalog,
   record,
   experiments,
   samples,
@@ -51,7 +48,6 @@ String _clock(DateTime value) {
 
 const _green = Color(0xff007964);
 const _corners = BorderRadius.all(Radius.circular(9));
-const _projectColors = [Color(0xff219980), Color(0xff8773ca), Color(0xffdc9637)];
 
 /// The desktop shell shares the selected experiment and editor with Android.
 class DesktopShell extends StatefulWidget {
@@ -119,7 +115,6 @@ class _DesktopShellState extends State<DesktopShell> {
   @override
   void initState() {
     super.initState();
-    HardwareKeyboard.instance.addHandler(_shortcut);
     _lastOpenId = store.current?.id;
     if (widget.guideOnLaunch) {
       offerIntroduction(context, store, desktop: true, onNew: () => _projects(create: true));
@@ -135,20 +130,6 @@ class _DesktopShellState extends State<DesktopShell> {
     } finally {
       _searching = false;
     }
-  }
-
-  bool _shortcut(KeyEvent event) {
-    if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.keyK ||
-        !HardwareKeyboard.instance.isControlPressed) return false;
-    _search();
-    return true;
-  }
-
-  @override
-  void dispose() {
-    HardwareKeyboard.instance.removeHandler(_shortcut);
-    super.dispose();
   }
 
   @override
@@ -235,10 +216,9 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Widget _mainPage() {
-    if (_page == _Page.home || _page == _Page.directory)
+    if (_page == _Page.home)
       return NotebookHome(
         key: ValueKey(_page),
-        projectsOnly: _page == _Page.directory,
         store: store,
         create: () => _projects(create: true),
         openProject: (name) => _projects(project: name),
@@ -249,6 +229,7 @@ class _DesktopShellState extends State<DesktopShell> {
         store: store,
         desktop: true,
         openLegacy: () => _go(_Page.experiments),
+        openTemplates: () => openTemplates(context, store),
         openInstrumentArchive: () => openInstrumentDesktop(context, store),
         openLocalArchive: store.current == null ? null : () => _go(_Page.record, tab: _Tab.files),
       );
@@ -260,6 +241,7 @@ class _DesktopShellState extends State<DesktopShell> {
       onOpenBook: _openRecord,
       onProjectChanged: (project) => setState(() => _project = project),
       view: switch (_page) {
+        _Page.catalog => ProjectView.catalog,
         _Page.comparison => ProjectView.comparison,
         _Page.templates => ProjectView.templates,
         _ => ProjectView.project,
@@ -350,7 +332,9 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => quickSearchScope(context, store, _content(context));
+
+  Widget _content(BuildContext context) {
     final record = store.current;
     return LayoutBuilder(
       builder: (context, size) {
@@ -358,7 +342,7 @@ class _DesktopShellState extends State<DesktopShell> {
         final drawer = width < 680;
         final main = const {
           _Page.home,
-          _Page.directory,
+          _Page.catalog,
           _Page.projects,
           _Page.comparison,
           _Page.templates,
@@ -581,12 +565,7 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Widget _navigation(bool compact) {
-    final projects = store.activeProjects.toList();
-    final projectColors = {
-      for (final r in store.records)
-        if (r.flow != null && r.flow!.color != 0) r.project: Color(r.flow!.color),
-    };
-    Widget item(String text, IconData icon, VoidCallback tap, bool selected, {Color? dot}) {
+    Widget item(String text, IconData icon, VoidCallback tap, bool selected) {
       final fg = selected ? _accent : _ink;
       return Padding(
         padding: const EdgeInsets.only(bottom: 3),
@@ -599,11 +578,11 @@ class _DesktopShellState extends State<DesktopShell> {
               onTap: tap,
               borderRadius: _corners,
               child: Padding(
-                padding: EdgeInsets.symmetric(vertical: dot != null && !compact ? 1 : 11, horizontal: 10),
+                padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 10),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(icon, size: dot == null ? 18 : 13, color: dot ?? fg),
+                    Icon(icon, size: 18, color: fg),
                     if (!compact) ...[
                       const SizedBox(width: 10),
                       Expanded(
@@ -617,21 +596,6 @@ class _DesktopShellState extends State<DesktopShell> {
                           ),
                         ),
                       ),
-                      if (dot != null)
-                        SizedBox.square(
-                          dimension: 36,
-                          child: ProjectMenu(
-                            FlowWorkspace(store, text),
-                            changed: (name) {
-                              if (!mounted || _project != text) return;
-                              if (name == null) {
-                                _go(_Page.home);
-                              } else {
-                                _projects(project: name);
-                              }
-                            },
-                          ),
-                        ),
                     ],
                   ],
                 ),
@@ -678,18 +642,17 @@ class _DesktopShellState extends State<DesktopShell> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                item('首页', Icons.home_outlined, () => _go(_Page.home), _page == _Page.home),
                 item(
                   '项目',
                   Icons.folder_outlined,
-                  () => _go(_Page.directory),
-                  _page == _Page.directory,
+                  () => _go(_Page.home),
+                  _page == _Page.home || _page == _Page.projects,
                 ),
                 item(
                   '样品库',
                   Icons.layers_outlined,
-                  () => _projects(project: _project),
-                  _page == _Page.projects,
+                  () => _go(_Page.catalog),
+                  _page == _Page.catalog,
                 ),
                 item(
                   'Flow 库',
@@ -703,24 +666,6 @@ class _DesktopShellState extends State<DesktopShell> {
                   () => _go(_Page.comparison, project: _project),
                   _page == _Page.comparison,
                 ),
-                if (projects.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  if (compact)
-                    Divider(color: _line)
-                  else
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(11, 0, 0, 8),
-                      child: Text('我的项目', style: _small),
-                    ),
-                  for (var i = 0; i < projects.length; i++)
-                    item(
-                      projects[i],
-                      Icons.square_rounded,
-                      () => _projects(project: projects[i]),
-                      _project == projects[i] && _page == _Page.projects,
-                      dot: projectColors[projects[i]] ?? _projectColors[i % _projectColors.length],
-                    ),
-                ],
               ],
             ),
           ),
@@ -732,9 +677,9 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   String get _title => switch (_page) {
-    _Page.home => '首页',
-    _Page.directory => '项目',
-    _Page.projects => '项目',
+    _Page.home => '项目',
+    _Page.catalog => '样品库',
+    _Page.projects => '样品列表',
     _Page.templates => 'Flow 库',
     _Page.comparison => '样品对比',
     _Page.settings => '设置',

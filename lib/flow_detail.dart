@@ -7,6 +7,7 @@ import 'flow_editor.dart';
 import 'flow_entry.dart';
 import 'flow_library_page.dart';
 import 'lab_platform.dart';
+import 'quick_search.dart' show quickSearchScope;
 import 'media.dart' show previewFile;
 import 'model.dart';
 import 'project_form.dart';
@@ -188,7 +189,7 @@ Future<({Set<String> keys, String reason})?> _chooseRework(
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, (keys: selected, reason: reason)),
-            child: const Text('确认返工'),
+            child: const Text('确认再做'),
           ),
         ],
       ),
@@ -2236,9 +2237,9 @@ class _FlowDetailState extends State<FlowDetail> {
           const PopupMenuItem(value: 'save', child: Text('存回 Flow 库')),
         if (!w.data.archived) ...[
           if (r.rounds.isNotEmpty && r.status == '进行中')
-            const PopupMenuItem(value: 'repair', child: Text('添加补救工艺')),
+            const PopupMenuItem(value: 'repair', child: Text('记录补救措施')),
           if (r.canUndo)
-            const PopupMenuItem(value: 'undo', child: Text('撤销本次返工')),
+            const PopupMenuItem(value: 'undo', child: Text('撤销上次再做')),
         ],
       ],
       onSelected: (v) => _guard(() async {
@@ -2451,7 +2452,10 @@ class _FlowDetailState extends State<FlowDetail> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      quickSearchScope(context, store, _content(), editing: _inline != null);
+
+  Widget _content() => ListenableBuilder(
     listenable: store,
     builder: (context, _) {
       final w = FlowWorkspace(store, widget.project);

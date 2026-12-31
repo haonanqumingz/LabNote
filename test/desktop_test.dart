@@ -122,7 +122,9 @@ void main() {
     await tester.tap(find.byTooltip('导航菜单'));
     await tester.pumpAndSettle();
     await pressNav(tester, find.text('Flow 库'));
-    await pressNav(tester, find.text('单步工艺模板'));
+    expect(find.text('单步工艺模板'), findsNothing);
+    await openSettings(tester);
+    await pressNav(tester, find.text('旧版单步模板'));
     await tester.pumpAndSettle();
     expect(find.text('匀胶'), findsOneWidget);
     expect(find.text('曝光与显影'), findsOneWidget);

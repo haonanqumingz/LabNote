@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'actions.dart' show openTemplates;
 import 'flow.dart';
 import 'flow_catalog.dart';
 import 'flow_suggestions.dart';
@@ -203,13 +202,6 @@ class FlowLibraryPage extends StatelessWidget {
     child: Scaffold(
       appBar: AppBar(
         title: const Text('Flow 库'),
-        actions: [
-          TextButton.icon(
-            onPressed: () => openTemplates(context, store),
-            icon: const Icon(Icons.history, size: 18),
-            label: const Text('单步工艺模板'),
-          ),
-        ],
         bottom: TabBar(
           labelPadding: const EdgeInsets.symmetric(horizontal: 4),
           tabs: [for (final k in FlowKind.values) Tab(text: k.label)],

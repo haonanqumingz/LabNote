@@ -321,12 +321,12 @@ class _ComparisonState extends State<_Comparison> {
     final ok = await showProjectForm(
       context,
       title: '保存对比结论',
-      submit: '保存分组',
+      submit: '保存对比',
       fields: (_) => [
-        Text('保存到「' + (project.isEmpty ? '未分组' : project) + '」的实验分组'),
+        Text('所属项目「' + (project.isEmpty ? '未分组' : project) + '」'),
         Text(members.map((s) => s.label).join('、')),
         TextField(
-          decoration: const InputDecoration(labelText: '分组名称'),
+          decoration: const InputDecoration(labelText: '对比名称'),
           onChanged: (v) => title = v.trim(),
         ),
         TextField(
@@ -341,7 +341,7 @@ class _ComparisonState extends State<_Comparison> {
         ),
       ],
       save: () async {
-        if (title.isEmpty) throw const FormatException('请填写分组名称。');
+        if (title.isEmpty) throw const FormatException('请填写对比名称。');
         if (!widget.store.records.toSet().containsAll(
           _columns.expand((p) => p.records),
         ))
@@ -360,7 +360,7 @@ class _ComparisonState extends State<_Comparison> {
     if (mounted && ok)
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('已保存到样品对比中的实验分组。')));
+      ).showSnackBar(const SnackBar(content: Text('请在「样品对比 → 已保存的对比」查看。')));
   }
 
   @override

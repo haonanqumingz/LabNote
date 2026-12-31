@@ -305,7 +305,6 @@ void main() {
     await t.enterText(find.byType(TextField).last, '电镜中心');
     await tap('保存状态');
     expect(w().route(b.id).state.statusNote, '电镜中心');
-    await pressNav(t, find.byTooltip('筛选样品状态'));
     await tap('进行中 · 1');
     expect(find.text('S02'), findsNothing);
     await tap('批量追加工艺');

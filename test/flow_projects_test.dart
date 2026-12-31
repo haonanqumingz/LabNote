@@ -53,6 +53,9 @@ void main() {
   testWidgets(
     'phone creates project and multiple samples, rejects duplicates without writing partial results',
     (tester) async {
+      store.importPreset(
+        deviceTemplates().firstWhere((p) => p.name == 'MOS 电容'),
+      );
       await showProjects(tester, mobile: true);
       expect(find.byTooltip('检查更新'), findsOneWidget);
       await tap(tester, find.text('新建项目'));
@@ -69,7 +72,7 @@ void main() {
       await tester.enterText(find.byType(TextField).first, 'S01、S02\nS03');
       await tester.enterText(find.byType(TextField).at(1), 'SiGe');
       await tap(tester, find.byType(DropdownButtonFormField<FlowPlan>));
-      await tap(tester, find.text('MOS 电容').last);
+      await tap(tester, find.text('Flow 库 · MOS 电容').last);
       await tap(tester, find.text('确认添加'));
       final w = FlowWorkspace(store, '混合沟道');
       expect(w.samples.map((s) => s.label), ['S01', 'S02', 'S03']);
@@ -95,16 +98,24 @@ void main() {
   );
 
   testWidgets(
-    'phone saves a device template to the empty project and preselects it for the first batch after editing',
+    'phone can edit an existing local plan and preselect it for the first batch',
     (tester) async {
       const project = '器件工艺';
       await FlowWorkspace(store, project).create('首批');
+      await FlowWorkspace(
+        store,
+        project,
+      ).savePlan(deviceTemplates().firstWhere((p) => p.name == 'MOS 电容'));
       await showProjects(tester, mobile: true);
-      await tap(tester, find.text('工艺方案'));
-      await tap(tester, find.text('MOS 电容'));
+      await tap(tester, find.byTooltip('管理项目 器件工艺'));
+      await tap(tester, find.text('已有项目方案'));
+      expect(find.text('MOS 电容'), findsOneWidget);
+      await tap(tester, find.text('编辑方案'));
       await tester.enterText(find.byType(TextFormField).first, '电容第一版');
       await tap(tester, find.text('保存方案'));
       expect(FlowWorkspace(store, project).plans.single.name, '电容第一版');
+      await tap(tester, find.byTooltip('管理项目 器件工艺'));
+      await tap(tester, find.text('已有项目方案'));
       await tap(tester, find.text('添加样品'));
       await tester.enterText(find.byType(TextField).first, 'A01、A02');
       await tap(tester, find.text('确认添加'));
@@ -143,9 +154,10 @@ void main() {
       await current().addSamples(samples.skip(1).toList());
       await showProjects(tester, selected: name);
       expect(find.text('检查更新'), findsOneWidget);
-      await tap(tester, find.text('工艺方案'));
+      await tap(tester, find.byTooltip('管理项目 光刻对比'));
+      await tap(tester, find.text('已有项目方案'));
       await tap(tester, find.text('应用到样品'));
-      expect(find.text('T01'), findsNothing);
+      expect(find.widgetWithText(CheckboxListTile, 'T01'), findsNothing);
       await tap(tester, find.text('全选'));
       await tap(tester, find.text('确认应用'));
       expect(
@@ -168,13 +180,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tap(tester, find.text('新建分组'));
+      expect(find.text('已保存的对比'), findsOneWidget);
+      await tap(tester, find.text('记录结论'));
       await tester.enterText(find.byType(TextFormField).at(0), '温度对照');
       await tester.enterText(find.byType(TextFormField).at(1), '对比接触电阻');
       await tester.enterText(find.byType(TextFormField).at(2), '需要复测');
       await tap(tester, find.text('T01'));
       await tap(tester, find.text('T03'));
-      await tap(tester, find.text('保存分组'));
+      await tap(tester, find.text('保存对比'));
       expect(find.text('温度对照'), findsOneWidget);
       final group = store.records.singleWhere(
         (r) => r.title.startsWith('实验分组'),
@@ -190,6 +203,28 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('空白样品直接套用 Flow 库流程，保留同项目已分配的工艺', (t) async {
+    final first = LabSample(label: 'A'), second = LabSample(label: 'B');
+    const project = '器件';
+    FlowWorkspace workspace() => FlowWorkspace(store, project);
+    final original = deviceTemplates().first;
+    final imported = deviceTemplates().last;
+    store.importPreset(imported);
+    await workspace().addSamples([first], plan: original);
+    await workspace().addSamples([second]);
+    await showProjects(t, selected: project);
+    await tap(t, find.text('从 Flow 库套用'));
+    await tap(t, find.text(imported.name));
+    expect(find.widgetWithText(CheckboxListTile, 'A'), findsNothing);
+    await tap(t, find.widgetWithText(CheckboxListTile, 'B'));
+    await tap(t, find.text('确认应用'));
+    expect(workspace().route(first.id).plan?.name, original.name);
+    expect(workspace().route(second.id).plan?.name, imported.name);
+    expect(workspace().route(second.id).plan?.sourceFlowId, isNotNull);
+    expect(find.text('从 Flow 库套用'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets('Windows 自由滑动区分空列和待做列，添加和移除样品后分栏对应', (t) async {
     final a = LabSample(label: 'A01'),
@@ -266,7 +301,7 @@ void main() {
       await tap(tester, find.byTooltip('保存对比结论'));
       await tester.enterText(find.byType(TextField).first, '对比组');
       await tester.enterText(find.byType(TextField).last, '保留两片复查');
-      await tap(tester, find.text('保存分组'));
+      await tap(tester, find.text('保存对比'));
       final group = store.records.singleWhere(isComparisonGroup);
       expect(group.conclusion, '保留两片复查');
       expect(group.participants.map((p) => p.id), [s.id, b.id]);
@@ -304,7 +339,8 @@ void main() {
       expect(find.textContaining('二号项目'), findsWidgets);
       Navigator.of(tester.element(find.text('样品工艺对比'))).pop();
       await tester.pumpAndSettle();
-      await tap(tester, find.text('项目进度'));
+      await tap(tester, find.byTooltip('精简列表'));
+      expect(find.byTooltip('卡片'), findsOneWidget);
       await tap(tester, find.byTooltip('更改 A01 的状态'));
       await tap(tester, find.text('暂停').last);
       expect(find.text('A01'), findsNothing);

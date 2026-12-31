@@ -336,7 +336,14 @@ void main() {
       Future<void> tap(String label) => pressNav(t, find.text(label));
       if (phone) {
         await pressNav(t, find.widgetWithText(NavigationDestination, '项目'));
-        await t.longPress(find.text('光刻').first);
+        final project = find.byKey(const ValueKey(('project', '光刻')));
+        await t.scrollUntilVisible(
+          project,
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await t.pumpAndSettle();
+        await t.longPress(project);
         await t.pumpAndSettle();
       } else {
         await pressNav(t, find.byTooltip('管理项目 光刻'));
@@ -353,11 +360,7 @@ void main() {
       );
       await tap('保存修改');
       expect(w('改进').samples.length, 2);
-      if (phone) {
-        await tap('改进');
-      } else {
-        await pressNav(t, find.byTooltip('改进'));
-      }
+      await pressNav(t, find.byKey(const ValueKey(('project', '改进'))));
       await pressNav(t, find.byTooltip('管理样品 S01'));
       await tap('编辑样品');
       await t.enterText(

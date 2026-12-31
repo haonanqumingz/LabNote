@@ -40,13 +40,19 @@ Widget projectColors(int selected, ValueChanged<int> choose) => Column(
   ],
 );
 
-enum _Action { create, edit, archive, delete, export }
+enum _Action { create, plans, edit, archive, delete, export }
 
 class ProjectMenu extends StatelessWidget {
   final FlowWorkspace workspace;
   final ValueChanged<String?>? changed;
-  final VoidCallback? create;
-  const ProjectMenu(this.workspace, {super.key, this.changed, this.create});
+  final VoidCallback? create, openPlans;
+  const ProjectMenu(
+    this.workspace, {
+    super.key,
+    this.changed,
+    this.create,
+    this.openPlans,
+  });
   static Map<_Action, String> _labels(FlowWorkspace w) => {
     _Action.edit: '编辑项目',
     if (LabPlatform.current.desktop) _Action.export: '导出项目交接包',
@@ -93,11 +99,17 @@ class ProjectMenu extends StatelessWidget {
         create?.call();
         return;
       }
+      if (a == _Action.plans) {
+        openPlans?.call();
+        return;
+      }
       _run(context, workspace, a, changed);
     },
     itemBuilder: (_) => [
       if (create != null)
         const PopupMenuItem(value: _Action.create, child: Text('新建项目')),
+      if (openPlans != null)
+        const PopupMenuItem(value: _Action.plans, child: Text('已有项目方案')),
       for (final e in _labels(workspace).entries)
         PopupMenuItem(
           value: e.key,
@@ -141,7 +153,7 @@ class ProjectMenu extends StatelessWidget {
           Text(
             w.data.archived
                 ? '让「${w.project}」重新出现在项目列表中。'
-                : '将「${w.project}」从日常列表和提醒中隐藏，所有记录保留。可在首页的「已归档项目」中查看和取消归档。',
+                : '将「${w.project}」从日常列表和提醒中隐藏，所有记录保留。可在「项目」页的「已归档项目」中查看和取消归档。',
           )
         else ...[
           TextFormField(

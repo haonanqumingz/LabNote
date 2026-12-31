@@ -145,6 +145,56 @@ void main() {
     expect(route().stageCount, 1);
   });
 
+  testWidgets('快捷搜索支持库中四级、方向键和回车，弹窗和编辑页不被打断', (t) async {
+    t.view.physicalSize = const Size(1280, 860);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    FlowItem? previous;
+    for (final kind in FlowKind.values.reversed) {
+      previous = store.saveLibraryItem(
+        FlowItem(
+          kind: kind,
+          name: '对照${kind.label}',
+          children: [if (previous != null) previous.id],
+        ),
+      );
+    }
+    await t.pumpWidget(MaterialApp(home: DesktopShell(store: store)));
+    await t.pumpAndSettle();
+    Future<void> shortcut() async {
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await t.pumpAndSettle();
+    }
+
+    final search = find.byKey(const ValueKey('quick-search'));
+    await pressNav(t, find.text('新建项目'));
+    await shortcut();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(search, findsNothing);
+    await pressNav(t, find.text('取消'));
+    await shortcut();
+    await t.enterText(search, '对照');
+    await t.pumpAndSettle();
+    for (final k in FlowKind.values) {
+      expect(find.text('对照${k.label}'), findsOneWidget);
+    }
+    for (final key in [
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.arrowUp,
+      LogicalKeyboardKey.enter,
+    ]) {
+      await t.sendKeyEvent(key);
+      await t.pumpAndSettle();
+    }
+    expect(find.text('编辑 模块'), findsOneWidget);
+    await shortcut();
+    expect(search, findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
   test('返工拒绝空选择、缺起点、越界及过期记录，保持原进度', () async {
     for (int i = 0; i < 3; i++) {
       await save();
@@ -571,6 +621,15 @@ void main() {
 
     await go('S01');
     expect(find.text('器件  /  S01'), findsOneWidget);
+    final task = find.byKey(ValueKey(('record-task', plan.tasks.first.id)));
+    await pressNav(t, task);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-search')), findsNothing);
+    expect(find.byKey(const ValueKey('flow-actual')), findsOneWidget);
+    await pressNav(t, task);
     await go('参考配方');
     expect(find.text('编辑 配方'), findsOneWidget);
   });
@@ -716,14 +775,14 @@ void main() {
       );
       await pressNav(t, find.text('再做一次'));
       expect(find.text('已选 2 步'), findsOneWidget);
-      await pressNav(t, find.text('确认返工'));
+      await pressNav(t, find.text('确认再做'));
       expect(route().current.keys, [second.tasks.last.id]);
       expect(route().pendingRework, {
         first.tasks.first.id,
         first.tasks.last.id,
       });
       await pressNav(t, find.text('更多'));
-      await pressNav(t, find.text('撤销本次返工'));
+      await pressNav(t, find.text('撤销上次再做'));
       await pressNav(
         t,
         find.byKey(ValueKey(('sample-menu', first.tasks.first.id))),
@@ -745,7 +804,7 @@ void main() {
         t.view.viewInsets = const FakeViewPadding(bottom: 300);
         await t.pumpAndSettle();
       }
-      await pressNav(t, find.text('确认返工'));
+      await pressNav(t, find.text('确认再做'));
       expect(route().rounds.single.reason, '跨阶段核对');
       expect(route().current.keys, [first.tasks.last.id]);
       expect(route().pendingRework, {
@@ -976,15 +1035,14 @@ void main() {
         );
         await t.pumpAndSettle();
         if (width < 600) {
-          await pressNav(t, find.text('项目'));
-          await pressNav(t, find.text('器件').first);
+          await pressNav(t, find.byTooltip('器件'));
           await t.pumpAndSettle();
           expect(find.byTooltip('检查更新'), findsOneWidget);
         } else {
           expect(find.text('检查更新'), findsOneWidget);
           await pressNav(t, find.byTooltip('器件'));
         }
-        expect(find.text('工艺方案'), findsOneWidget);
+        expect(find.textContaining('样品列表 ·'), findsOneWidget);
         await t.tap(find.text('S01').first);
         await t.pumpAndSettle();
         expect(
@@ -1017,12 +1075,12 @@ void main() {
       }
 
       await redoSecond();
-      await pressNav(t, find.text('确认返工'));
+      await pressNav(t, find.text('确认再做'));
       expect(route().rounds.single.keys, [original[1]]);
       expect(route().doneCount, 4);
       expect(find.text('待返工'), findsOneWidget);
       await pressNav(t, find.text('更多'));
-      await pressNav(t, find.text('撤销本次返工'));
+      await pressNav(t, find.text('撤销上次再做'));
       expect(route().doneCount, 5);
       await redoSecond();
       await pressNav(t, find.byKey(ValueKey(('rework', original[3]))));
@@ -1030,7 +1088,7 @@ void main() {
       expect(route().rounds, isEmpty);
       await redoSecond();
       await pressNav(t, find.byKey(ValueKey(('rework', original[3]))));
-      await pressNav(t, find.text('确认返工'));
+      await pressNav(t, find.text('确认再做'));
       expect(route().rounds.single.keys, [original[1], original[3]]);
       expect(route().doneCount, 3);
       expect(find.text('待返工'), findsOneWidget);
@@ -1068,7 +1126,7 @@ void main() {
       await tap(find.byTooltip('调整本片步骤：匀胶'));
       await tap(find.text('再做一次'));
       expect(find.text('已选 4 步'), findsOneWidget);
-      await tap(find.text('确认返工'));
+      await tap(find.text('确认再做'));
       expect(route().doneCount, 1);
       final fold = find.text('返工前已做 · 1.3、1.4、1.5（3 步）');
       final history = find.textContaining('1.2　匀胶 · 异常');

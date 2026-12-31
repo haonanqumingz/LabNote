@@ -56,13 +56,12 @@ class NotebookHome extends StatefulWidget {
     required this.openProject,
     required this.openRecord,
     this.mobile = false,
-    this.projectsOnly = false,
   });
   final LabStore store;
   final VoidCallback create;
   final ValueChanged<String> openProject;
   final ValueChanged<LabRecord> openRecord;
-  final bool mobile, projectsOnly;
+  final bool mobile;
   @override
   State<NotebookHome> createState() => _NotebookHomeState();
 }
@@ -113,7 +112,6 @@ class _NotebookHomeState extends State<NotebookHome> {
         old.addAll(
           w.records.where((r) => needsArchive(r) && search.matches(r)),
         );
-      if (widget.projectsOnly && !searching) continue;
       for (final sample in w.samples) {
         final r = w.route(sample.id);
         if (searching) {
@@ -351,7 +349,7 @@ class _NotebookHomeState extends State<NotebookHome> {
       );
     }
 
-    final label = widget.projectsOnly ? '我的项目' : '首页';
+    const label = '项目总览';
     return SafeArea(
       child: Align(
         alignment: Alignment.topCenter,
@@ -385,7 +383,7 @@ class _NotebookHomeState extends State<NotebookHome> {
                 ],
               ),
               const SizedBox(height: 14),
-              if (!widget.projectsOnly) PendingDrafts(store: store),
+              PendingDrafts(store: store),
               if (records.isNotEmpty)
                 TextField(
                   controller: query,
@@ -463,6 +461,23 @@ class _NotebookHomeState extends State<NotebookHome> {
                 heading(searching ? '匹配的样品' : '最近使用'),
                 LayoutBuilder(
                   builder: (_, box) {
+                    if (widget.mobile && !searching && shown.length > 1) {
+                      return SingleChildScrollView(
+                        key: const PageStorageKey('recent-samples'),
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 12,
+                          children: [
+                            for (final item in shown)
+                              SizedBox(
+                                width: (box.maxWidth - 28).clamp(260.0, 360.0),
+                                child: sampleTile(item),
+                              ),
+                          ],
+                        ),
+                      );
+                    }
                     final cols = (box.maxWidth / 330).floor().clamp(1, 3);
                     return Wrap(
                       spacing: 12,
@@ -478,10 +493,10 @@ class _NotebookHomeState extends State<NotebookHome> {
                 ),
               ],
               if (matchingProjects.isNotEmpty) ...[
-                if (!widget.projectsOnly || searching)
-                  heading(searching ? '匹配的项目' : '我的项目'),
+                heading(searching ? '匹配的项目' : '我的项目'),
                 for (final w in matchingProjects)
                   ListTile(
+                    key: ValueKey(('project', w.project)),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 6),
                     leading: Icon(
                       Icons.folder_outlined,
@@ -489,7 +504,11 @@ class _NotebookHomeState extends State<NotebookHome> {
                           ? colors.primary
                           : Color(w.data.color),
                     ),
-                    title: Text(w.project.isEmpty ? '未分组' : w.project),
+                    title: Tooltip(
+                      triggerMode: TooltipTriggerMode.manual,
+                      message: w.project.isEmpty ? '未分组' : w.project,
+                      child: Text(w.project.isEmpty ? '未分组' : w.project),
+                    ),
                     subtitle: w.goal.isEmpty
                         ? null
                         : Text(
@@ -501,10 +520,7 @@ class _NotebookHomeState extends State<NotebookHome> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(w.samples.length.toString() + ' 片'),
-                        if (widget.mobile)
-                          ProjectMenu(w)
-                        else
-                          const Icon(Icons.chevron_right),
+                        ProjectMenu(w),
                       ],
                     ),
                     onTap: () => widget.openProject(w.project),
@@ -513,6 +529,7 @@ class _NotebookHomeState extends State<NotebookHome> {
               ],
               if (archived.isNotEmpty && !searching)
                 ExpansionTile(
+                  key: const PageStorageKey('archived-projects'),
                   leading: const Icon(Icons.inventory_2_outlined),
                   title: const Text('已归档项目'),
                   children: [
@@ -597,12 +614,6 @@ class NotebookSettings extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               if (!desktop) PendingDrafts(store: store),
-              if (openTemplates != null)
-                row(
-                  Icons.dashboard_customize_outlined,
-                  '工艺模板库',
-                  openTemplates!,
-                ),
               const Divider(),
               Text('数据管理', style: theme.textTheme.titleSmall),
               if (instrument != null) instrument!,
@@ -617,6 +628,10 @@ class NotebookSettings extends StatelessWidget {
                 ),
               if (store.records.any(needsArchive))
                 row(Icons.history, '旧版与待归属记录', openLegacy),
+              if (openTemplates != null &&
+                  (store.customTemplates.isNotEmpty ||
+                      store.records.any(needsArchive)))
+                row(Icons.history_edu_outlined, '旧版单步模板', openTemplates!),
               row(
                 Icons.sync,
                 '设备同步',

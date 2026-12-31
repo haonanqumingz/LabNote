@@ -321,7 +321,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
       : widget.noteOnly
       ? '现场随记'
       : widget.repair
-      ? '补救工艺'
+      ? '记录补救措施'
       : widget.previous != null
       ? '记录重做步骤'
       : '记录工艺';
@@ -1436,7 +1436,7 @@ class _EntryState extends State<_Entry> with WindowsFileDrop {
                                   ),
                               ],
                             ),
-                            const Text('补救工艺按实际时间追加，保留下一步返工任务。'),
+                            const Text('补救措施按实际时间追加，保留下一步待重做的步骤。'),
                           ],
                           if (previous.isNotEmpty) ...[
                             Text('上次 · $previous'),

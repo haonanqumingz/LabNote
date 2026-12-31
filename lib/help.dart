@@ -58,7 +58,7 @@ class _IntroductionState extends State<_Introduction> {
     final first = page == 0;
     final last = page == 2;
     final (heading, body) = switch (page) {
-      0 => ('记下第一条观察', '在首页新建项目，添加 S01、S02。打开 S02，添加模块和步骤，展开步骤点「随记」写下观察。'),
+      0 => ('记下第一条观察', '在「项目」页新建项目，添加 S01、S02。打开 S02，添加模块和步骤，展开步骤点「随记」写下观察。'),
       1 => ('这条记录属于哪片？', '先点 S02，试着记录单片检查。再点「全部 2 片」，看看共同清洗的记录会放在哪里。练习不会保存。'),
       _ => (
         '从样品接着记',
@@ -181,7 +181,7 @@ class _IntroductionState extends State<_Introduction> {
                                   Text(
                                     desktop
                                         ? '记录保存在本机。右上角「使用手册」可查同步、导出和检查更新。'
-                                        : '记录保存在本机。点首页问号可查同步、导出和检查更新。',
+                                        : '记录保存在本机。点「项目」页问号可查同步、导出和检查更新。',
                                     style: TextStyle(color: colors.primary),
                                   ),
                                 ],
