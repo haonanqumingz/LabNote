@@ -436,8 +436,9 @@ void main() {
     await pressNav(t, find.text('1.1　清洗'));
     expect(find.textContaining('分片前的记录只读'), findsOneWidget);
     await pressNav(t, find.text('记录详情与附件'));
+    await pressNav(t, find.byTooltip('记录操作'));
     expect(find.text('更正记录'), findsNothing);
     expect(find.text('移到回收站'), findsNothing);
-    expect(find.text('从这步返工'), findsOneWidget);
+    expect(find.text('再做一次'), findsOneWidget);
   });
 }

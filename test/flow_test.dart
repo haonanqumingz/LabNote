@@ -1090,6 +1090,7 @@ void main() {
       await tap(find.text('已复查，确认恢复正常'));
       expect(find.text('已恢复'), findsOneWidget);
       await tap(find.text('记录详情与附件'));
+      await pressNav(t, find.byTooltip('记录操作'));
       await tap(find.text('历次对比'));
       expect(find.textContaining('3000 rpm'), findsWidgets);
       expect(find.textContaining('初次数据'), findsWidgets);

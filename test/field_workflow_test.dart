@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:labnote/backup.dart';
+import 'package:labnote/drafts.dart';
 import 'package:labnote/flow.dart';
 import 'package:labnote/flow_detail.dart';
 import 'package:labnote/flow_library_page.dart';
@@ -121,6 +122,65 @@ void main() {
       restored.dispose();
     }
   });
+  test('跨样品随记只关联各自的步骤，保留异常、同步备份和移除步骤前的内容', () async {
+    final other = FlowTask(name: second.name);
+    await w().customize(
+      b.id,
+      FlowPlan(
+        name: '对照',
+        stages: [
+          FlowStage(name: '热处理', tasks: [other]),
+        ],
+      ),
+    );
+    await w().markPending(a.id, second.id, '待复查');
+    final legacy = LabStep(
+      kind: 'note',
+      title: '现场随记',
+      note: '旧随记',
+      sampleIds: [a.id],
+    );
+    await w().append(a.id, [legacy]);
+    final note = LabStep(
+      kind: 'note',
+      title: '检查 · 随记',
+      note: '核对边缘',
+      sampleIds: [a.id, b.id],
+    );
+    await w().append(a.id, [note], task: second);
+    expect(r().doneCount, 0);
+    expect(r().sheet.pendingReason(second.id), '待复查');
+    expect(r().locked, isEmpty);
+    final phone = await LabStore.open(Directory('${root.path}/phone'));
+    final restored = await LabStore.open(Directory('${root.path}/restore'));
+    try {
+      await phone.mergeSnapshot(await store.snapshot());
+      await restoreBackup(
+        restored,
+        await createBackup(phone, Directory('${root.path}/backup')),
+      );
+      for (final copy in [store, phone, restored]) {
+        final projectCopy = FlowWorkspace(copy, project);
+        final route = projectCopy.route(a.id);
+        expect(route.sheet.notes[second.id]!.single.key, note.id);
+        expect(route.byKey[legacy.id]!.link.noteTaskId, isNull);
+        expect(
+          projectCopy.route(b.id).sheet.notes[other.id]!.single.key,
+          note.id,
+        );
+      }
+      final original = w().route(b.id).plan!;
+      await w().removePending(b.id, other.id);
+      expect(w().route(b.id).events.single.step.note, '核对边缘');
+      await w().apply(original, {b.id});
+      expect(w().route(b.id).sheet.notes, isEmpty);
+      expect(r().sheet.notes[second.id]!.single.key, note.id);
+    } finally {
+      phone.dispose();
+      restored.dispose();
+    }
+  });
+
   for (final platform in [LabPlatform.windows, LabPlatform.android]) {
     group(platform.label, () {
       Future<void> mount(WidgetTester t, Widget child) async {
@@ -153,6 +213,14 @@ void main() {
       testWidgets('取消勾选后只保留本片备注，现场随记不推进进度', (t) async {
         await mount(t, detail());
         await pressNav(t, find.text('更多'));
+        expect(find.text('按时间'), findsOneWidget);
+        expect(find.text('存回 Flow 库'), findsOneWidget);
+        for (final label in ['编辑样品', '从当前进度分片', '展开全部', '随记']) {
+          expect(find.text(label), findsNothing);
+        }
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+        await pressNav(t, find.byKey(ValueKey(('record-task', second.id))));
         await pressNav(t, find.text('随记'));
         Future<void> tap(String label) => pressNav(t, find.text(label));
         await tap('全选');
@@ -168,6 +236,57 @@ void main() {
         expect(r().events.single.step.sampleNotes, {a.id: '观察 S01'});
         expect(r().doneCount, 0);
         expect(w().route(b.id).events, isEmpty);
+        expect(find.text('检查 · 随记'), findsOneWidget);
+        expect(find.text('方案外记录'), findsNothing);
+        await pressNav(t, find.byKey(ValueKey(('record-task', first.id))));
+        expect(find.text('检查 · 随记'), findsNothing);
+        await pressNav(t, find.text('更多'));
+        await pressNav(t, find.text('按时间'));
+        expect(find.textContaining('检查 · 随记'), findsOneWidget);
+      });
+      testWidgets('已做步骤可单独写随记，保留共同工艺和进度', (t) async {
+        await shared();
+        final original = r().current[first.id]!.step.toJson();
+        await mount(t, detail());
+        await pressNav(t, find.byKey(ValueKey(('record-task', first.id))));
+        await pressNav(t, find.text('随记'));
+        await t.enterText(find.byKey(const ValueKey('flow-note')), '复查炉口');
+        await pressNav(t, find.text('保存记录'));
+        expect(r().doneCount, 1);
+        expect(r().next?.id, second.id);
+        expect(r().current[first.id]!.step.toJson(), original);
+        expect(w().route(b.id).events, hasLength(1));
+        expect(find.textContaining('复查炉口'), findsOneWidget);
+        await pressNav(t, find.text('记录详情与附件'));
+        expect(find.text('移到回收站'), findsNothing);
+        expect(find.text('从这步返工'), findsNothing);
+        await pressNav(t, find.byTooltip('记录操作'));
+        expect(find.text('编辑本片备注'), findsOneWidget);
+        expect(find.text('移到回收站'), findsOneWidget);
+      });
+      testWidgets('随记草稿不覆盖步骤草稿，步骤完成后仍能从草稿箱恢复随记', (t) async {
+        await mount(t, detail());
+        await pressNav(t, find.byKey(ValueKey(('record-task', second.id))));
+        final input = find.byKey(const ValueKey('flow-note'));
+        await t.enterText(input, '步骤备注');
+        await pressNav(t, find.text('随记'));
+        await t.enterText(input.last, '检查时观察');
+        await t.pumpAndSettle();
+        await pressNav(t, find.text('保留草稿'));
+        expect(find.text('步骤备注'), findsOneWidget);
+        final key = flowDraftKey(project, a.id, second.id, note: true);
+        expect(store.readDraft(key), contains('检查时观察'));
+        await pressNav(t, find.byKey(ValueKey(('finish-task', second.id))));
+        expect(r().doneCount, 1);
+        expect(r().current[second.id]!.step.note, '步骤备注');
+        openDrafts(t.element(find.byType(FlowDetail)), store);
+        await t.pumpAndSettle();
+        await pressNav(t, find.text('样品记录草稿'));
+        expect(find.text('检查时观察'), findsOneWidget);
+        await pressNav(t, find.text('保存记录'));
+        expect(store.readDraft(key), isNull);
+        expect(r().sheet.notes[second.id]!.single.step.note, '检查时观察');
+        expect(r().doneCount, 1);
       });
       testWidgets('按位置和母片查找跨代子片，修改位置与外发说明', (t) async {
         final c = (await w().splitSample(a.id, [
@@ -255,6 +374,7 @@ void main() {
         expect(w().route(b.id).events, hasLength(1));
         await open();
         await tap('原工艺及累计值');
+        await pressNav(t, find.byTooltip('记录操作'));
         await tap('编辑本片备注');
         await t.enterText(find.byType(TextField).last, '修改入口');
         await tap('保存备注');

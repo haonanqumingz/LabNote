@@ -28,6 +28,20 @@ class ProcessSheet {
     return List<FlowStage>.unmodifiable(stages);
   }();
 
+  // Orphaned and legacy notes remain visible outside the modules.
+  late final Map<String, List<FlowEvent>> notes = () {
+    final tasks =
+        route.plan?.tasks.map((t) => t.id).toSet() ?? const <String>{};
+    final result = <String, List<FlowEvent>>{};
+    for (final e in route.events) {
+      final key = e.link.noteTaskId;
+      if (key != null && tasks.contains(key) && e.step.kind == 'note') {
+        (result[key] ??= []).add(e);
+      }
+    }
+    return result;
+  }();
+
   late final Map<String, List<FlowEvent>> attempts = () {
     final result = <String, List<FlowEvent>>{};
     final children = <String, List<FlowEvent>>{};

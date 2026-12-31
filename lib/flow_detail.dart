@@ -7,7 +7,6 @@ import 'flow_editor.dart';
 import 'flow_entry.dart';
 import 'flow_library_page.dart';
 import 'lab_platform.dart';
-import 'management_menu.dart';
 import 'media.dart' show previewFile;
 import 'model.dart';
 import 'project_form.dart';
@@ -205,7 +204,9 @@ class _FlowDetailState extends State<FlowDetail> {
   @override
   void initState() {
     super.initState();
-    if (widget.draftKey != null && widget.resumeTask != null) {
+    if (widget.draftKey != null &&
+        widget.resumeTask != null &&
+        !widget.resumeNote) {
       final r = FlowWorkspace(store, widget.project).route(id);
       final task = widget.resumeTask!;
       final key = task.startsWith('actual:')
@@ -242,6 +243,8 @@ class _FlowDetailState extends State<FlowDetail> {
         if (!w.samples.any((s) => s.id == id)) return;
         final task = widget.resumeTask == null
             ? (widget.draftKey == null ? route.next : null)
+            : widget.resumeNote
+            ? route.taskById(widget.resumeTask!)
             : route.pendingTask(widget.resumeTask!);
         if (widget.draftKey != null &&
             store.readDraft(widget.draftKey!) == null)
@@ -253,6 +256,11 @@ class _FlowDetailState extends State<FlowDetail> {
           return;
         }
         if (widget.resumeTask != null && task == null) return;
+        if (widget.resumeNote && w.data.archived) return;
+        if (widget.resumeNote && task != null) {
+          _inline = task.id;
+          _revealStep(route.plan!.stageOf(task.id), task);
+        }
         if (!widget.resumeNote && route.status != '进行中') return;
         _compose(
           w,
@@ -324,7 +332,7 @@ class _FlowDetailState extends State<FlowDetail> {
   }) => _guard(() async {
     final r = w.route(id);
     final stage = task == null ? '' : r.plan!.stageOf(task.id).name;
-    final previous = task == null
+    final previous = task == null || note
         ? null
         : r.events
               .where((e) => e.link.task == task.id && e.isProcess)
@@ -353,25 +361,28 @@ class _FlowDetailState extends State<FlowDetail> {
               (!repair &&
                   (task == null
                       ? w.route(s.id).status == '进行中'
-                      : w.matchingTask(id, s.id, task) != null)))
+                      : w.matchingTask(id, s.id, task, note: note) != null)))
             s,
       ],
       sampleId: id,
       stage: stage,
       task: task?.name ?? '',
       taskId: task?.id ?? '',
-      hint: task?.summary ?? '',
+      hint: note ? '' : task?.summary ?? '',
       preset: repair || note ? const {} : task?.preset ?? const {},
       noteOnly: note,
       repair: repair,
       previous: previous,
     );
     if (result == null) return;
-    await w.append(id, result, task: task, repair: repair);
+    // Inline changes to an existing execution can finish saving under the note dialog.
+    final target = note && task != null ? FlowWorkspace(store, w.project) : w;
+    if (target.data.archived) throw StateError('项目已归档，随记草稿保留在本机。');
+    await target.append(id, result, task: task, repair: repair);
     clearFlowEntryDraft(store, result.first.id);
     if (!mounted) return;
     setState(() {
-      if (result.first.kind == 'note' || repair)
+      if ((result.first.kind == 'note' && task == null) || repair)
         tab = 2;
       else {
         tab = 0;
@@ -1036,7 +1047,6 @@ class _FlowDetailState extends State<FlowDetail> {
             expanded.clear();
             _inline = null;
             _visibleHistory.clear();
-            _allHistory = false;
             for (final s in updated.plan?.stages ?? const <FlowStage>[]) {
               if (s.tasks.any((t) => tasks.contains(t.id))) {
                 expanded[s.id] = true;
@@ -1144,12 +1154,77 @@ class _FlowDetailState extends State<FlowDetail> {
         if (r.eligibleResult(event))
           for (final f in event.metrics.entries) (event.key, f.key, f.value),
     ];
+    final actions = <String, String>{
+      if (!w.data.archived) ...{
+        if (!s.inherited && s.instrument == null) 'edit': '更正记录',
+        if (!s.inherited &&
+            (s.sampleIds.length > 1 || s.sampleNotes.containsKey(id)))
+          'sample-note': '编辑本片备注',
+        'flag': r.issue(e) ? '标为已处理' : '标记异常',
+        if (r.active.contains(e)) 'redo': '再做一次',
+      },
+      if (e.link.attemptGroup.isNotEmpty) 'compare': '历次对比',
+      if (e.isProcess || e.link.repair) 'recipe': '另存为新配方',
+      if (LabPlatform.current.desktop &&
+          e.isProcess &&
+          !e.link.additive &&
+          !e.link.removed &&
+          !r.historical(e) &&
+          !r.issue(e))
+        'step': '另存为新步骤',
+      if (!w.data.archived && !s.inherited) 'delete': '移到回收站',
+    };
     (String, String)? pin;
     String? image;
     final action = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(e.link.additive ? '补做 · ${s.title}' : s.title),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(e.link.additive ? '补做 · ${s.title}' : s.title),
+            ),
+            if (!w.data.archived && results.isNotEmpty)
+              PopupMenuButton<(String, String)>(
+                tooltip: '设置关键结果',
+                icon: Icon(
+                  results.any((m) => pins.contains((m.$1, m.$2)))
+                      ? Icons.star
+                      : Icons.star_outline,
+                ),
+                onSelected: (value) {
+                  pin = value;
+                  Navigator.pop(c, 'pin');
+                },
+                itemBuilder: (_) => [
+                  for (final item in results)
+                    CheckedPopupMenuItem(
+                      value: (item.$1, item.$2),
+                      checked: pins.contains((item.$1, item.$2)),
+                      child: Text('${item.$2} · ${item.$3}'),
+                    ),
+                ],
+              ),
+            if (actions.isNotEmpty)
+              PopupMenuButton<String>(
+                tooltip: '记录操作',
+                icon: const Icon(Icons.more_vert),
+                onSelected: (key) => Navigator.pop(c, key),
+                itemBuilder: (_) => [
+                  for (final item in actions.entries)
+                    PopupMenuItem(
+                      value: item.key,
+                      child: Text(
+                        item.value,
+                        style: item.key == 'delete'
+                            ? TextStyle(color: Theme.of(c).colorScheme.error)
+                            : null,
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
         content: SizedBox(
           width: 490,
           child: SingleChildScrollView(
@@ -1172,31 +1247,6 @@ class _FlowDetailState extends State<FlowDetail> {
                 SelectableText(
                   _info(s, id, recipe: e.link.recipe, empty: '未填参数'),
                 ),
-                if (!w.data.archived && results.isNotEmpty)
-                  PopupMenuButton<(String, String)>(
-                    onSelected: (value) {
-                      pin = value;
-                      Navigator.pop(c, 'pin');
-                    },
-                    itemBuilder: (_) => [
-                      for (final item in results)
-                        CheckedPopupMenuItem(
-                          value: (item.$1, item.$2),
-                          checked: pins.contains((item.$1, item.$2)),
-                          child: Text('${item.$2} · ${item.$3}'),
-                        ),
-                    ],
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 10),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.star_outline, size: 18),
-                          Text('  设置关键结果 ▾'),
-                        ],
-                      ),
-                    ),
-                  ),
                 if (r.additions.containsKey(e.key))
                   Text(
                     r.summaryFor(e).label,
@@ -1247,21 +1297,6 @@ class _FlowDetailState extends State<FlowDetail> {
                     ),
                 ],
                 if (e.isProcess || e.link.repair)
-                  TextButton(
-                    onPressed: () => Navigator.pop(c, 'recipe'),
-                    child: const Text('另存为新配方'),
-                  ),
-                if (LabPlatform.current.desktop &&
-                    e.isProcess &&
-                    !e.link.additive &&
-                    !e.link.removed &&
-                    !r.historical(e) &&
-                    !r.issue(e))
-                  TextButton(
-                    onPressed: () => Navigator.pop(c, 'step'),
-                    child: const Text('另存为新步骤'),
-                  ),
-                if (e.isProcess || e.link.repair)
                   StepFiles(
                     store: store,
                     recordId: e.record.id,
@@ -1272,49 +1307,6 @@ class _FlowDetailState extends State<FlowDetail> {
                   Text(
                     '历史 · ' + (round.reason.isEmpty ? '返工前记录' : round.reason),
                   ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(c, 'flag'),
-                      child: Text(r.issue(e) ? '标为已处理' : '标记异常'),
-                    ),
-                    if (_canAdd(w, e))
-                      TextButton(
-                        onPressed: () => Navigator.pop(c, 'supplement'),
-                        child: const Text('补做一次（累加）'),
-                      ),
-                    if (r.active.contains(e))
-                      TextButton(
-                        onPressed: () => Navigator.pop(c, 'redo'),
-                        child: const Text('从这步返工'),
-                      ),
-                    if (e.link.attemptGroup.isNotEmpty)
-                      TextButton(
-                        onPressed: () => Navigator.pop(c, 'compare'),
-                        child: const Text('历次对比'),
-                      ),
-                    if (!s.inherited &&
-                        !w.data.archived &&
-                        (s.sampleIds.length > 1 ||
-                            s.sampleNotes.containsKey(id)))
-                      TextButton(
-                        onPressed: () => Navigator.pop(c, 'sample-note'),
-                        child: const Text('编辑本片备注'),
-                      ),
-                    if (!s.inherited && s.instrument == null)
-                      TextButton(
-                        onPressed: () => Navigator.pop(c, 'edit'),
-                        child: const Text('更正记录'),
-                      ),
-                    if (!s.inherited)
-                      TextButton(
-                        onPressed: () => Navigator.pop(c, 'delete'),
-                        child: const Text('移到回收站'),
-                      ),
-                  ],
-                ),
               ],
             ),
           ),
@@ -1336,7 +1328,7 @@ class _FlowDetailState extends State<FlowDetail> {
       case 'pin':
         final key = pin!;
         await _guard(
-          () => w.pinResult(id, key.$1, key.$2, !pins.contains(key)),
+          () => latest.pinResult(id, key.$1, key.$2, !pins.contains(key)),
         );
       case 'sample-note':
         var text = current.step.sampleNotes[id] ?? '';
@@ -1400,9 +1392,7 @@ class _FlowDetailState extends State<FlowDetail> {
           ),
         );
         if (updated != null)
-          await _guard(() => w.captionPhoto(e, file, updated));
-      case 'supplement':
-        await _supplement(latest, current);
+          await _guard(() => latest.captionPhoto(current, file, updated));
       case 'step':
         await _capture(latest, eventKey: current.key);
       case 'recipe':
@@ -1544,7 +1534,6 @@ class _FlowDetailState extends State<FlowDetail> {
   }
 
   final _visibleHistory = <String>{};
-  bool _allHistory = false;
   String? _focusModule;
   final _moduleKey = GlobalKey();
   void _scrollToTarget() {
@@ -1562,15 +1551,8 @@ class _FlowDetailState extends State<FlowDetail> {
     });
   }
 
-  void _toggleHistory(String key, SampleRoute r) {
+  void _toggleHistory(String key) {
     setState(() {
-      if (_allHistory) {
-        _allHistory = false;
-        _visibleHistory.addAll([
-          ...r.sheet.attempts.keys,
-          for (final round in r.rounds) round.start,
-        ]);
-      }
       if (!_visibleHistory.remove(key)) _visibleHistory.add(key);
     });
   }
@@ -1619,7 +1601,7 @@ class _FlowDetailState extends State<FlowDetail> {
         if (r.byKey[key] case final e?) e,
     ];
     final colors = Theme.of(context).colorScheme;
-    final open = _allHistory || _visibleHistory.contains(round.start);
+    final open = _visibleHistory.contains(round.start);
     String number(FlowEvent e) {
       final i = plan.stages.indexWhere(
         (s) => s.tasks.any((t) => t.id == e.link.task),
@@ -1655,7 +1637,7 @@ class _FlowDetailState extends State<FlowDetail> {
             TextButton.icon(
               key: ValueKey(('fold-round', round.start)),
               style: TextButton.styleFrom(alignment: Alignment.centerLeft),
-              onPressed: () => _toggleHistory(round.start, r),
+              onPressed: () => _toggleHistory(round.start),
               icon: Icon(open ? Icons.expand_less : Icons.expand_more),
               label: Text(
                 '返工前已做 · ${later.map(number).join("、")}（${later.length} 步）',
@@ -1703,7 +1685,13 @@ class _FlowDetailState extends State<FlowDetail> {
     final retained = current == null ? null : sheet.retainedBefore(current);
     final anchor = retained == null ? null : r.byKey[retained.start];
     final open = _inline == key;
-    final historyOpen = _allHistory || _visibleHistory.contains(key);
+    final historyOpen = _visibleHistory.contains(key);
+    final notes = sheet.notes[key] ?? const <FlowEvent>[];
+    Widget addNote() => TextButton.icon(
+      onPressed: () => _compose(w, task: task, note: true),
+      icon: const Icon(Icons.note_add_outlined, size: 17),
+      label: const Text('随记'),
+    );
     final number = '$index.${position + 1}';
     final canWrite = !w.data.archived && skipped == null;
     final color = failed
@@ -1809,6 +1797,7 @@ class _FlowDetailState extends State<FlowDetail> {
                                   skipped.isEmpty ? '已跳过' : '已跳过 · $skipped',
                                 ),
                               if (next) tag('下一步'),
+                              if (notes.isNotEmpty) tag('${notes.length} 条随记'),
                               if (latest != null)
                                 if (r.fileCounts[(
                                       latest.record.id,
@@ -1834,7 +1823,7 @@ class _FlowDetailState extends State<FlowDetail> {
               if (attempts.length > 1)
                 TextButton(
                   key: ValueKey(('attempts', key)),
-                  onPressed: () => _toggleHistory(key, r),
+                  onPressed: () => _toggleHistory(key),
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 5),
                     minimumSize: const Size(44, 36),
@@ -1869,6 +1858,8 @@ class _FlowDetailState extends State<FlowDetail> {
               icon: const Icon(Icons.verified_outlined),
               label: const Text('已复查，确认恢复正常'),
             ),
+          if (skipped != null && !w.data.archived)
+            Align(alignment: Alignment.centerLeft, child: addNote()),
           if (latest == null && skipped == null) ...[
             if (canWrite)
               Padding(
@@ -1904,6 +1895,7 @@ class _FlowDetailState extends State<FlowDetail> {
                       ),
                       child: const Text('编辑步骤'),
                     ),
+                    addNote(),
                   ],
                 ),
               ),
@@ -1944,6 +1936,7 @@ class _FlowDetailState extends State<FlowDetail> {
                     onPressed: () => _open(w, latest),
                     child: const Text('记录详情与附件'),
                   ),
+                  if (!w.data.archived) addNote(),
                   if (latest != current && current != null)
                     TextButton(
                       onPressed: () => _open(w, current),
@@ -1971,11 +1964,11 @@ class _FlowDetailState extends State<FlowDetail> {
                 ),
               ),
           ],
+          for (final note in notes.reversed) _row(w, note),
         ],
         if (historyOpen && attempts.length > 1)
           for (final (i, e) in attempts.indexed.toList().reversed)
-            if ((e != latest || !open) &&
-                (!_allHistory || !r.historical(e) || e.link.additive))
+            if (e != latest || !open)
               _historyLine(
                 w,
                 e,
@@ -2088,7 +2081,6 @@ class _FlowDetailState extends State<FlowDetail> {
 
   Widget _options(FlowWorkspace w) {
     final r = w.route(id);
-    final sample = w.samples.firstWhere((s) => s.id == id);
     return PopupMenuButton<String>(
       tooltip: '更多',
       child: const Padding(
@@ -2100,21 +2092,13 @@ class _FlowDetailState extends State<FlowDetail> {
       ),
       itemBuilder: (_) => [
         PopupMenuItem(value: 'time', child: Text(tab == 2 ? '按流程' : '按时间')),
-        PopupMenuItem(
-          value: 'history',
-          child: Text(_allHistory ? '仅看最新' : '展开全部'),
-        ),
         if (r.plan != null || r.active.isNotEmpty)
           const PopupMenuItem(value: 'save', child: Text('存回 Flow 库')),
         if (!w.data.archived) ...[
-          const PopupMenuItem(value: 'note', child: Text('随记')),
           if (r.rounds.isNotEmpty && r.status == '进行中')
             const PopupMenuItem(value: 'repair', child: Text('添加补救工艺')),
           if (r.canUndo)
             const PopupMenuItem(value: 'undo', child: Text('撤销本次返工')),
-          const PopupMenuItem(value: 'edit', child: Text('编辑样品')),
-          if (LabPlatform.current.desktop)
-            const PopupMenuItem(value: 'split', child: Text('从当前进度分片')),
         ],
       ],
       onSelected: (v) => _guard(() async {
@@ -2125,31 +2109,12 @@ class _FlowDetailState extends State<FlowDetail> {
               query = '';
               _inline = null;
             });
-          case 'history':
-            setState(() {
-              tab = 0;
-              _allHistory = !_allHistory;
-              _visibleHistory.clear();
-              expanded.clear();
-              if (_allHistory)
-                for (final s in r.sheet.modules) expanded[s.id] = true;
-            });
           case 'save':
             await _capture(w);
-          case 'note':
-            await _compose(w, note: true);
           case 'repair':
             await _compose(w, repair: true);
           case 'undo':
             await w.undo(id);
-          case 'edit':
-          case 'split':
-            await manageSample(
-              context,
-              w,
-              sample,
-              v == 'edit' ? SampleAction.edit : SampleAction.split,
-            );
         }
       }),
     );
@@ -2329,6 +2294,7 @@ class _FlowDetailState extends State<FlowDetail> {
     final free = r.events.where(
       (e) =>
           e.link.task.isEmpty &&
+          !r.sheet.notes.containsKey(e.link.noteTaskId) &&
           !e.link.removed &&
           e.link.parent.isEmpty &&
           !r.historical(e) &&

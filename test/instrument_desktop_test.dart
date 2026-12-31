@@ -166,7 +166,8 @@ void main() {
     expect(r.fileCounts.values.single, 3);
     expect(w().route(b.id).fileCounts, isEmpty);
     expect(w().book!.toJson().toString(), isNot(contains(source.path)));
-    await pressNav(t, find.text('从这步返工'));
+    await pressNav(t, find.byTooltip('记录操作'));
+    await pressNav(t, find.text('再做一次'));
     await pressNav(t, find.text('确认返工'));
     expect(accepting, isFalse);
     expect(w().route(a.id).doneCount, 0);

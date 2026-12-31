@@ -340,6 +340,7 @@ void main() {
       expect(store.drafts, isEmpty);
       await tap('1.1　开窗');
       await tap('记录详情与附件');
+      await pressNav(t, find.byTooltip('记录操作'));
       await tap('另存为新配方');
       await tap('保存 配方');
       expect(

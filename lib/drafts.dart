@@ -39,6 +39,7 @@ FlowDetail? _continuation(LabStore store, String key, String raw) {
       return null;
     final w = FlowWorkspace(store, project);
     final r = w.route(id);
+    final note = values[3] as bool;
     final addition = task?.startsWith(additionDraftPrefix) == true;
     final editing = task?.startsWith('actual:') == true;
     if (editing) {
@@ -64,8 +65,9 @@ FlowDetail? _continuation(LabStore store, String key, String raw) {
         (task != null &&
             !addition &&
             !editing &&
-            r.pendingTask(task) == null) ||
-        (!editing && values[3] != true && r.status != '进行中'))
+            (note ? r.taskById(task) : r.pendingTask(task)) == null) ||
+        (note && w.data.archived) ||
+        (!editing && !note && r.status != '进行中'))
       return null;
     return FlowDetail(
       store: store,
@@ -73,7 +75,7 @@ FlowDetail? _continuation(LabStore store, String key, String raw) {
       sampleId: id,
       startEntry: true,
       resumeTask: task,
-      resumeNote: values[3] as bool,
+      resumeNote: note,
       resumeRepair: values[4] as bool,
       draftKey: key,
     );

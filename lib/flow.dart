@@ -6,8 +6,12 @@ part 'flow_addition.dart';
 part 'flow_results.dart';
 part 'process_sheet.dart';
 
-String flowDraftKey(String project, String sampleId, String taskId) =>
-    'flow.' + jsonEncode([project, sampleId, taskId, false, false]);
+String flowDraftKey(
+  String project,
+  String sampleId,
+  String taskId, {
+  bool note = false,
+}) => 'flow.' + jsonEncode([project, sampleId, taskId, note, false]);
 
 String _key(String? value) {
   if (value == null) return newLabId();
@@ -404,6 +408,11 @@ class FlowLink {
   final Set<String> archivedSources;
   bool get removed => archivedTask.isNotEmpty;
   String get attemptGroup => removed ? archivedTask : task;
+  // A note belongs to a step without executing or locking that step.
+  String? get noteTaskId => switch (extra['noteTaskId']) {
+    final String id => id,
+    _ => null,
+  };
   final bool repair;
   final bool additive;
   final Set<String>? sumFields;
@@ -504,9 +513,31 @@ class FlowState {
     plan: clearPlan ? null : plan ?? this.plan,
     status: status ?? this.status,
     rounds: List.unmodifiable(rounds ?? this.rounds),
-    links: Map.unmodifiable(links ?? this.links),
+    links: Map.unmodifiable(
+      clearPlan || plan != null
+          ? _linksForPlan(links ?? this.links, clearPlan ? null : plan)
+          : links ?? this.links,
+    ),
     issues: Map.unmodifiable(issues ?? this.issues),
   );
+
+  // Keep notes in the timeline after a step is removed. Reusing a template
+  // can reuse its task IDs and must not attach old notes to the new steps.
+  Map<String, FlowLink> _linksForPlan(
+    Map<String, FlowLink> links,
+    FlowPlan? plan,
+  ) {
+    final ids = plan?.tasks.map((t) => t.id).toSet() ?? const <String>{};
+    return links.map((key, link) {
+      final id = link.noteTaskId;
+      if (id == null || ids.contains(id)) return MapEntry(key, link);
+      return MapEntry(
+        key,
+        FlowLink.fromJson(link.toJson()..remove('noteTaskId')),
+      );
+    });
+  }
+
   late final Map<String, FlowRound> history = {
     for (final r in rounds)
       for (final k in r.keys) k: r,
@@ -811,9 +842,12 @@ class SampleRoute {
   int get stageCount =>
       plan?.stages.where((s) => s.tasks.every((t) => handled(t.id))).length ??
       0;
+  FlowTask? taskById(String taskId) =>
+      plan?.tasks.where((t) => t.id == taskId).firstOrNull;
+
   FlowTask? pendingTask(String taskId) {
     if (status != '进行中' || handled(taskId)) return null;
-    return plan?.tasks.where((t) => t.id == taskId).firstOrNull;
+    return taskById(taskId);
   }
 
   FlowTask? get next => plan?.tasks.where((t) => !handled(t.id)).firstOrNull;
@@ -1036,7 +1070,7 @@ class FlowWorkspace {
           updated.recipe != old.recipe &&
               jsonEncode(updated.recipe?.toJson()) !=
                   jsonEncode(old.recipe?.toJson())) {
-        _checkDraft(id, old.id);
+        _checkDraft(id, old.id, removing: updated == null);
       }
     }
     String signature(FlowPlan p) => jsonEncode([
@@ -1048,8 +1082,11 @@ class FlowWorkspace {
     await _write(changed: {id: r.state.edit(plan: plan)});
   }
 
-  void _checkDraft(String id, String taskId) {
-    if (store.readDraft(flowDraftKey(project, id, taskId)) != null) {
+  void _checkDraft(String id, String taskId, {bool removing = false}) {
+    if (store.readDraft(flowDraftKey(project, id, taskId)) != null ||
+        removing &&
+            store.readDraft(flowDraftKey(project, id, taskId, note: true)) !=
+                null) {
       throw const FormatException('这一步有未保存的草稿，请先保存记录或放弃草稿。');
     }
   }
@@ -1080,7 +1117,7 @@ class FlowWorkspace {
     for (final key in removed) {
       if (r.state.skipped.containsKey(key))
         throw StateError('请先将跳过的步骤恢复为待做，再移除。');
-      _checkDraft(id, key);
+      _checkDraft(id, key, removing: true);
     }
     final kept = stage.tasks.where((t) => !removed.contains(t.id)).toList();
     final stages = [
@@ -1213,9 +1250,16 @@ class FlowWorkspace {
 
   // A shared record must link to the chosen task on each sample. Independent
   // copies of a plan may use different IDs, so require an unambiguous match.
-  FlowTask? matchingTask(String sourceId, String sampleId, FlowTask task) {
+  FlowTask? matchingTask(
+    String sourceId,
+    String sampleId,
+    FlowTask task, {
+    bool note = false,
+  }) {
+    FlowTask? eligible(SampleRoute r, String id) =>
+        note ? r.taskById(id) : r.pendingTask(id);
     final source = route(sourceId);
-    final selected = source.pendingTask(task.id);
+    final selected = eligible(source, task.id);
     if (selected == null || selected.name != task.name) return null;
     if (sourceId == sampleId) return selected;
     final target = route(sampleId);
@@ -1226,14 +1270,14 @@ class FlowWorkspace {
         t.name == task.name && p.stageOf(t.id).name == stage;
     final exact = plan.tasks.where((t) => t.id == task.id).firstOrNull;
     if (exact != null) {
-      return matches(plan, exact) ? target.pendingTask(exact.id) : null;
+      return matches(plan, exact) ? eligible(target, exact.id) : null;
     }
     final candidates = plan.tasks.where((t) => matches(plan, t)).toList();
     if (candidates.length != 1 ||
         source.plan!.tasks.where((t) => matches(source.plan!, t)).length != 1) {
       return null;
     }
-    return target.pendingTask(candidates.single.id);
+    return eligible(target, candidates.single.id);
   }
 
   // Commit the new task together with its first execution. A pending task
@@ -1311,24 +1355,31 @@ class FlowWorkspace {
       throw StateError('请核对记录的样品。');
     final changed = <String, FlowState>{};
     final execution = task != null && first.kind == 'process' && !repair;
-    if (task != null && route(id).pendingTask(task.id) == null) {
+    final note = task != null && first.kind == 'note' && !repair;
+    if (task != null && matchingTask(id, id, task, note: note) == null) {
       throw StateError('这一步已记录或方案已变化，请重新核对。');
     }
     final stage = task == null ? '' : route(id).plan!.stageOf(task.id).name;
     for (final key in first.sampleIds) {
       final r = route(key);
-      final matched = execution ? matchingTask(id, key, task) : null;
-      if (execution && matched == null) {
-        throw StateError('所选样品没有唯一匹配的待记录步骤，请重新核对。');
+      final matched = execution || note
+          ? matchingTask(id, key, task, note: note)
+          : null;
+      if ((execution || note) && matched == null) {
+        throw StateError('所选样品没有唯一匹配的步骤，请重新核对。');
       }
-      final pending = matched == null ? '' : r.sheet.pendingReason(matched.id);
+      final pending = execution ? r.sheet.pendingReason(matched!.id) : '';
       final links = {...r.state.links};
       for (final s in entries.where((s) => s.sampleIds.contains(key))) {
         links[s.id] = FlowLink(
-          extra: pending.isNotEmpty && s == first
-              ? {'issueReason': pending, 'reportedIssue': true}
-              : const {},
-          task: matched?.id ?? '',
+          extra: {
+            if (note && s == first) 'noteTaskId': matched!.id,
+            if (pending.isNotEmpty && s == first) ...{
+              'issueReason': pending,
+              'reportedIssue': true,
+            },
+          },
+          task: execution ? matched!.id : '',
           recipe: execution && s == first ? task.recipe : null,
           stage: stage,
           parent: s == first ? '' : first.id,

@@ -432,6 +432,7 @@ void main() {
     expect(store.drafts, isEmpty);
     await tap('1.1　匀胶');
     await tap('记录详情与附件');
+    await pressNav(t, find.byTooltip('记录操作'));
     await tap('另存为新步骤');
     await tap('保存 步骤');
     expect(

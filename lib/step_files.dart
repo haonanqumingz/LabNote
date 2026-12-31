@@ -302,16 +302,20 @@ class _StepFilesState extends State<StepFiles> with WindowsFileDrop {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Divider(height: 24),
-            Text('关联文件', style: Theme.of(context).textTheme.titleSmall),
+            if (groups.isNotEmpty)
+              Text('关联文件', style: Theme.of(context).textTheme.titleSmall),
             for (final group in groups) _group(record, group),
             if (canAdd) ...[
               Wrap(
                 spacing: 10,
                 children: [
-                  TextButton.icon(
-                    onPressed: _progress != null ? null : () => _add(),
-                    icon: const Icon(Icons.attach_file, size: 18),
-                    label: const Text('添加文件'),
+                  Tooltip(
+                    message: dropsEnabled ? '也可拖入文件或文件夹' : '',
+                    child: TextButton.icon(
+                      onPressed: _progress != null ? null : () => _add(),
+                      icon: const Icon(Icons.attach_file, size: 18),
+                      label: const Text('添加文件'),
+                    ),
                   ),
                   TextButton.icon(
                     onPressed: _progress != null
@@ -325,7 +329,6 @@ class _StepFilesState extends State<StepFiles> with WindowsFileDrop {
                   ),
                 ],
               ),
-              if (dropsEnabled) const Text('也可将文件或一个文件夹拖到此窗口。'),
               if (_progress != null) Text(_progress!),
               if (_error != null)
                 Text(
